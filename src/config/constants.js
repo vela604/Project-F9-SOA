@@ -10,7 +10,7 @@ function deepFreeze(obj) {
 
 // ---------------------------------------------------------------- Time
 
-/** Simulation tick rate [Hz]. Must be a whole multiple of GUIDANCE_HZ. */
+/** Simulation tick rate [Hz]. */
 export const SIM_HZ = 80;
 
 /** Guidance update rate [Hz]. */
