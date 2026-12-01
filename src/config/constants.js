@@ -14,17 +14,23 @@ function deepFreeze(obj) {
 export const SIM_HZ = 80;
 
 /** Guidance update rate [Hz]. */
-export const GUIDANCE_HZ = 10;
+export const GUIDANCE_HZ = 80;
 
 /** Fixed timestep [s]. */
 export const DT = 1 / SIM_HZ;
 
-/** Simulation ticks per guidance update. */
+/** Average simulation ticks per guidance update; may be fractional. */
 export const GUIDANCE_EVERY_N_TICKS = SIM_HZ / GUIDANCE_HZ;
 
-if (!Number.isInteger(GUIDANCE_EVERY_N_TICKS) || GUIDANCE_EVERY_N_TICKS < 1) {
+if (
+  !Number.isInteger(SIM_HZ) ||
+  SIM_HZ < 1 ||
+  !Number.isInteger(GUIDANCE_HZ) ||
+  GUIDANCE_HZ < 1 ||
+  GUIDANCE_HZ > SIM_HZ
+) {
   throw new RangeError(
-    `SIM_HZ (${SIM_HZ}) must be a positive whole multiple of GUIDANCE_HZ (${GUIDANCE_HZ})`,
+    `SIM_HZ (${SIM_HZ}) and GUIDANCE_HZ (${GUIDANCE_HZ}) must be positive integer rates with GUIDANCE_HZ <= SIM_HZ`,
   );
 }
 
@@ -44,12 +50,14 @@ export function SECONDS(tick) {
   return tick * DT;
 }
 
-/** True on ticks where guidance runs (tick 0 included). */
+/** True when the rational guidance schedule selects this zero-based simulation tick. */
 export function isGuidanceTick(tick) {
-  if (!Number.isInteger(tick)) {
-    throw new RangeError(`isGuidanceTick: tick must be an integer, got ${tick}`);
+  if (!Number.isSafeInteger(tick) || tick < 0) {
+    throw new RangeError(`isGuidanceTick: tick must be a non-negative safe integer, got ${tick}`);
   }
-  return tick % GUIDANCE_EVERY_N_TICKS === 0;
+  // Integer phase accumulation: exactly GUIDANCE_HZ updates per SIM_HZ ticks.
+  const phase = ((tick % SIM_HZ) * GUIDANCE_HZ) % SIM_HZ;
+  return phase + GUIDANCE_HZ >= SIM_HZ;
 }
 
 // ---------------------------------------------------------------- Physical

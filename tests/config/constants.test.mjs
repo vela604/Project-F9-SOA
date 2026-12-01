@@ -6,9 +6,12 @@ const close = (a, b, rel = 1e-9) =>
   assert.ok(Math.abs(a - b) <= rel * Math.abs(b), `${a} not within ${rel} of ${b}`);
 
 test('time values are derived from the primaries', () => {
+  assert.equal(C.SIM_HZ, 80);
+  assert.equal(C.GUIDANCE_HZ, 80);
   assert.equal(C.DT, 1 / C.SIM_HZ);
+  assert.equal(C.GUIDANCE_EVERY_N_TICKS, 1);
   assert.equal(C.GUIDANCE_EVERY_N_TICKS, C.SIM_HZ / C.GUIDANCE_HZ);
-  assert.ok(Number.isInteger(C.GUIDANCE_EVERY_N_TICKS));
+  assert.ok(Number.isFinite(C.GUIDANCE_EVERY_N_TICKS));
 });
 
 test('TICKS gives whole ticks, rounded to the nearest', () => {
@@ -30,11 +33,23 @@ test('SECONDS is tick * DT and TICKS inverts it', () => {
   assert.throws(() => C.SECONDS(1.5), RangeError);
 });
 
-test('isGuidanceTick fires every N ticks, starting at tick 0', () => {
-  const span = 3 * C.GUIDANCE_EVERY_N_TICKS;
-  const fired = [...Array(span).keys()].filter(C.isGuidanceTick);
-  assert.deepEqual(fired, [0, C.GUIDANCE_EVERY_N_TICKS, 2 * C.GUIDANCE_EVERY_N_TICKS]);
+test('isGuidanceTick fires every tick at the locked 80/80 rate', () => {
+  const fired = [...Array(100).keys()].filter(C.isGuidanceTick);
+  assert.equal(fired.length, 100);
+  assert.deepEqual(fired.slice(0, 3), [0, 1, 2]);
   assert.throws(() => C.isGuidanceTick(0.5), RangeError);
+  assert.throws(() => C.isGuidanceTick(-1), RangeError);
+});
+
+test('100/80 rational schedule produces exactly 80 evenly distributed updates', async () => {
+  const fast = await importConstants({ SIM_HZ: 100 });
+  const fired = [...Array(100).keys()].filter(fast.isGuidanceTick);
+  assert.equal(fired.length, 80);
+  assert.equal(fired[0], 1);
+  assert.equal(fired.at(-1), 99);
+  const gaps = fired.slice(1).map((tick, i) => tick - fired[i]);
+  assert.ok(gaps.every((gap) => gap === 1 || gap === 2));
+  assert.equal(gaps.filter((gap) => gap === 2).length, 19);
 });
 
 test('changing SIM_HZ from 80 to 100 changes SIM_HZ, DT, GUIDANCE_EVERY_N_TICKS only', async () => {
@@ -46,15 +61,18 @@ test('changing SIM_HZ from 80 to 100 changes SIM_HZ, DT, GUIDANCE_EVERY_N_TICKS 
   );
   assert.deepEqual(changed.sort(), ['DT', 'GUIDANCE_EVERY_N_TICKS', 'SIM_HZ']);
   assert.equal(fast.DT, 0.01);
-  assert.equal(fast.GUIDANCE_EVERY_N_TICKS, 10);
-  assert.equal(slow.GUIDANCE_EVERY_N_TICKS, 8);
+  assert.equal(fast.GUIDANCE_EVERY_N_TICKS, 1.25);
+  assert.equal(slow.GUIDANCE_EVERY_N_TICKS, 1);
   assert.equal(fast.TICKS(2), 200);
   assert.equal(slow.TICKS(2), 160);
 });
 
-test('a SIM_HZ that guidance does not divide is rejected at load', async () => {
-  await assert.rejects(importConstants({ SIM_HZ: 85 }), /whole multiple of GUIDANCE_HZ/);
-  await assert.rejects(importConstants({ SIM_HZ: 5 }), /whole multiple of GUIDANCE_HZ/);
+test('invalid simulation and guidance rates are rejected at load', async () => {
+  await assert.rejects(importConstants({ SIM_HZ: 0 }), /positive integer rates/);
+  await assert.rejects(importConstants({ SIM_HZ: 80.5 }), /positive integer rates/);
+  await assert.rejects(importConstants({ SIM_HZ: 40 }), /GUIDANCE_HZ <= SIM_HZ/);
+  await assert.rejects(importConstants({ GUIDANCE_HZ: 0 }), /positive integer rates/);
+  await assert.rejects(importConstants({ GUIDANCE_HZ: 81 }), /GUIDANCE_HZ <= SIM_HZ/);
 });
 
 test('G0 and WGS84 values match the published standards', () => {
