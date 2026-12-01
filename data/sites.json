@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "note": "Real-location-inspired and approximate (about 0.01 deg), not surveyed. Angles in degrees, lengths in metres. Heights are above the WGS84 ellipsoid; the sea surface is modelled as the ellipsoid (flat geoid), so ground heights are small nominal values. `heading` is a true bearing clockwise from north: the launch azimuth for pads, the long axis for landing zones and the droneship.",
+  "sites": [
+    {
+      "id": "launch-f9-fl",
+      "name": "Florida launch pad (Falcon 9 flavour)",
+      "type": "launchPad",
+      "lat": 28.562,
+      "lon": -80.577,
+      "alt": 5,
+      "heading": 90,
+      "compatibleVehicles": ["f9b5"],
+      "parts": ["tower", "strongback", "clamps", "flameTrench"]
+    },
+    {
+      "id": "launch-fh-fl",
+      "name": "Florida launch pad (Falcon Heavy flavour)",
+      "type": "launchPad",
+      "lat": 28.608,
+      "lon": -80.604,
+      "alt": 5,
+      "heading": 90,
+      "compatibleVehicles": ["fh", "f9b5"],
+      "parts": ["tower", "strongback", "clamps", "flameTrench"]
+    },
+    {
+      "id": "launch-starship-tx",
+      "name": "Texas launch mount (Starship flavour)",
+      "type": "launchPad",
+      "lat": 25.997,
+      "lon": -97.157,
+      "alt": 3,
+      "heading": 95,
+      "compatibleVehicles": ["starship"],
+      "parts": ["launchMount", "catchTower", "catchArms"]
+    },
+    {
+      "id": "lz-fl-1",
+      "name": "Florida landing zone 1",
+      "type": "landingZone",
+      "lat": 28.486,
+      "lon": -80.544,
+      "alt": 3,
+      "heading": 0,
+      "compatibleVehicles": ["f9b5", "fh"],
+      "parts": ["landingPad"]
+    },
+    {
+      "id": "lz-fl-2",
+      "name": "Florida landing zone 2",
+      "type": "landingZone",
+      "lat": 28.4875,
+      "lon": -80.544,
+      "alt": 3,
+      "heading": 0,
+      "compatibleVehicles": ["f9b5", "fh"],
+      "parts": ["landingPad"]
+    },
+    {
+      "id": "lz-ca-4",
+      "name": "California landing zone 4",
+      "type": "landingZone",
+      "lat": 34.633,
+      "lon": -120.615,
+      "alt": 30,
+      "heading": 0,
+      "compatibleVehicles": ["f9b5"],
+      "parts": ["landingPad"]
+    },
+    {
+      "id": "droneship-atlantic",
+      "name": "Atlantic droneship spawn",
+      "type": "droneship",
+      "lat": 31.5,
+      "lon": -75.5,
+      "alt": 0,
+      "heading": 90,
+      "compatibleVehicles": ["f9b5", "fh"],
+      "parts": ["deck", "thrusters", "octagrabber"]
+    }
+  ],
+  "oceanAreas": [
+    {
+      "id": "ocean-atlantic-west",
+      "name": "Western Atlantic recovery area",
+      "lat": 31.0,
+      "lon": -75.0,
+      "radius": 600000
+    }
+  ]
+}

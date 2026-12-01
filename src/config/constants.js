@@ -117,6 +117,104 @@ export const AIR = deepFreeze({
   sutherlandS: 110.4, //              [K]
 });
 
+// ---------------------------------------------------------------- Atmosphere (US76)
+// U.S. Standard Atmosphere 1976, 0-86 km geometric (layers defined in geopotential altitude H).
+// Base temperatures and pressures are DERIVED from these primaries in atmosphere-us76.js.
+
+export const US76 = deepFreeze({
+  effectiveRadius: 6356766, //        r0: radius used to convert geometric <-> geopotential [m]
+  lowerGeometricAltitude: -5000, //   lowest tabulated altitude [m]; models clamp below it
+  topGeometricAltitude: 86000, //     end of the table [m]; models extrapolate above it
+  // Layer bases: geopotential altitude [m] and temperature gradient dT/dH [K/m].
+  // Each layer extends to the next base; the last extends to the table top.
+  layers: [
+    { H: 0, lapse: -0.0065 },
+    { H: 11000, lapse: 0 },
+    { H: 20000, lapse: 0.001 },
+    { H: 32000, lapse: 0.0028 },
+    { H: 47000, lapse: 0 },
+    { H: 51000, lapse: -0.0028 },
+    { H: 71000, lapse: -0.002 },
+  ],
+});
+
+// ---------------------------------------------------------------- Wind data
+
+export const WIND = deepFreeze({
+  // Representative mid-latitude westerly profile (illustrative, not a measured sounding).
+  // `fromDeg` is the meteorological direction the wind blows FROM, clockwise from north [deg].
+  defaultProfile: {
+    altitudes: [0, 1000, 3000, 5000, 8000, 11000, 13000, 16000, 20000, 26000, 32000, 50000], // [m]
+    speeds: [4, 7, 11, 15, 24, 35, 38, 26, 15, 10, 10, 8], //                                  [m/s]
+    fromDeg: [200, 230, 250, 260, 270, 270, 270, 270, 270, 270, 270, 270],
+  },
+  // Gust model: sum of `components` sinusoids per horizontal axis (see wind.js).
+  gust: {
+    components: 8, //             sinusoids per axis [-]
+    sigmaFloor: 0.5, //           rms gust at zero mean wind [m/s]
+    sigmaFraction: 0.1, //        rms gust added per unit mean wind speed [-]
+    periodMin: 4, //              shortest temporal period [s]
+    periodMax: 120, //            longest temporal period [s]
+    wavelengthMin: 150, //        shortest vertical wavelength [m]
+    wavelengthMax: 3000, //       longest vertical wavelength [m]
+  },
+  // Seeded shear layers: smooth steps of the horizontal wind across a layer.
+  shear: {
+    layers: 3, //                 count [-]
+    altitudeMin: 3000, //         centre range [m]
+    altitudeMax: 20000,
+    thicknessMin: 400, //         layer thickness range [m]
+    thicknessMax: 2000,
+    sigma: 2.5, //                rms step change per axis [m/s]
+  },
+});
+
+// ---------------------------------------------------------------- Ephemeris data
+// Low-precision Sun and Moon (Astronomical Almanac low-precision formulas, a few hundredths
+// of a degree for the Sun, a few tenths for the Moon). Angles in degrees; rates per day (sun,
+// gmst) or per Julian century (moon). d = days since J2000.0, T = Julian centuries.
+
+export const EPHEMERIS = deepFreeze({
+  jd2000: 2451545.0, //               Julian date of J2000.0 [days]
+  daysPerCentury: 36525, //           [days]
+  gmst: { deg0: 280.46061837, degPerDay: 360.98564736629 }, // Greenwich mean sidereal angle [deg]
+  sun: {
+    meanLongitude: { deg0: 280.46, degPerDay: 0.9856474 },
+    meanAnomaly: { deg0: 357.528, degPerDay: 0.9856003 },
+    longitudeTerms: [1.915, 0.02], //   coefficients of sin(g), sin(2g) [deg]
+    obliquity: { deg0: 23.439, degPerDay: -0.0000004 },
+    distanceAu: [1.00014, -0.01671, -0.00014], // c0 + c1 cos(g) + c2 cos(2g) [AU]
+  },
+  // Each term: amp * sin(phase + rate * T) for longitude/latitude, amp * cos(...) for parallax.
+  moon: {
+    meanLongitude: { deg0: 218.32, degPerCentury: 481267.881 },
+    longitudeTerms: [
+      { amp: 6.29, phase: 135.0, rate: 477198.87 },
+      { amp: -1.27, phase: 259.3, rate: -413335.36 },
+      { amp: 0.66, phase: 235.7, rate: 890534.22 },
+      { amp: 0.21, phase: 269.9, rate: 954397.74 },
+      { amp: -0.19, phase: 357.5, rate: 35999.05 },
+      { amp: -0.11, phase: 186.5, rate: 966404.03 },
+    ],
+    latitudeTerms: [
+      { amp: 5.13, phase: 93.3, rate: 483202.02 },
+      { amp: 0.28, phase: 228.2, rate: 960400.89 },
+      { amp: -0.28, phase: 318.3, rate: 6003.15 },
+      { amp: -0.17, phase: 217.6, rate: -407332.21 },
+    ],
+    parallax: {
+      deg0: 0.9508,
+      terms: [
+        { amp: 0.0518, phase: 135.0, rate: 477198.87 },
+        { amp: 0.0095, phase: 259.3, rate: -413335.36 },
+        { amp: 0.0078, phase: 235.7, rate: 890534.22 },
+        { amp: 0.0028, phase: 269.9, rate: 954397.74 },
+      ],
+    },
+    radius: 1737400, //                 mean lunar radius [m]
+  },
+});
+
 // ---------------------------------------------------------------- Defaults
 // Provisional engineering defaults. Rates are in Hz and lengths in seconds or counts,
 // never in ticks, so that changing SIM_HZ does not change them.
