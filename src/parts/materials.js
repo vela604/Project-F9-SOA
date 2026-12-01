@@ -28,11 +28,10 @@ const NE = 'not established';
 const URL_NASA_EMIT = 'https://ntrs.nasa.gov/api/citations/19740010393/downloads/19740010393.pdf';
 const NOTE_NASA_EMIT = 'NASA CR-134554, Appendix Table B1 (surface emittance)';
 const URL_AIAA = 'https://www.cs.odu.edu/~mln/ltrs-pdfs/NASA-aiaa-99-0835.pdf';
-const URL_WANG = 'https://pmc.ncbi.nlm.nih.gov/articles/PMC8999360/';
+const URL_ECSS_AL_LI = 'https://ecss.nl/wp-content/uploads/handbooks/ecss-e-hb/ECSS-E-HB-32-20_Part5A.pdf';
 const URL_SUN = 'https://www.mdpi.com/2073-4352/16/8/502';
 const URL_AL_LI_MELT = 'https://www.degruyterbrill.com/document/doi/10.1515/htmp-2021-0043/html';
-const URL_HEXTOW = 'https://www.hexcel.com/wp-content/uploads/2025/12/IM7_HexTow_DataSheet.pdf';
-const URL_HEXPLY = 'https://media.knowde.com/image/upload/v1598875497/production/Collateral/181630/HexPly_8552_EU_Technical_Data_Sheet.pdf';
+const URL_HEXPLY = 'https://www.hexcel.com/wp-content/uploads/2025/12/HexPly_8552_eu_DataSheet1.pdf';
 const URL_ULU = 'https://digital.library.ncat.edu/theses/264';
 const URL_NIST_TI = 'https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=928052';
 const URL_NASA_SNP = 'https://ntrs.nasa.gov/api/citations/20240004217/downloads/SNP-HDBK-0008_SNP-Material-Handbook.pdf';
@@ -141,16 +140,18 @@ const RECORDS = [
     name: 'Al-Li alloy 2195',
     designation: 'Aluminum-lithium alloy 2195',
     category: 'metal',
+    nominalFibreVolume: null,
     scopeNote: 'Grade-specific 2195; temper and product form are only given where a source states them.',
     densityKgM3: scalar({
-      value: 2719,
-      range: [2710, 2719],
-      valueBasis: 'NASA Langley nominal 0.098 lb/in^3; 2,710 is the commonly rounded literature value',
-      condition: '2195 plate, nominal, tested at 45 deg to the longitudinal axis',
+      value: 2713,
+      range: [2710, 2720],
+      valueBasis: '0.098 lb/in^3 converts to 2,712.63 kg/m^3 and is stored rounded to 2,713; range is a cross-source spread, not statistical uncertainty',
+      condition: 'published reference values for alloy 2195; AIAA table is a nominal 45-deg plate dataset, while the ECSS and Sun references are general alloy data',
       evidence: 'approximate',
       confidence: 'medium',
       sourceUrl: URL_AIAA,
-      sourceNote: 'NASA Langley AIAA 99-0835 Table 3 gives 0.098 lb/in^3 (~2,719 kg/m^3); the 2,710 kg/m^3 rounding comes from NASA/ECSS space-material literature (no separate URL in the brief).',
+      corroboratingSourceUrls: [URL_ECSS_AL_LI, URL_SUN],
+      sourceNote: 'NASA Langley AIAA 99-0835 Table 3 reports 0.098 lb/in^3 (2,712.63 kg/m^3); ECSS-E-HB-32-20 Part 5A Table 46.5-1 gives 2,710 kg/m^3; Sun et al. 2026 Table 4 gives 2.72 g/cm^3 (2,720 kg/m^3) at 25 C. The 2,710-2,720 span is a cross-source reference spread, not measurement uncertainty.',
     }),
     yieldStrengthPa: yieldStrength({
       value: 455e6,
@@ -176,7 +177,6 @@ const RECORDS = [
       confidence: 'medium',
       sourceUrl: URL_SUN,
       sourceNote: 'Study/model thermophysical table for 2195 (Sun et al. 2026, Table 4); not a certified material specification. Samples only: do not interpolate beyond 298-873 K.',
-      sourceAmbiguity: `Brief lists two candidate tables (Sun 2026 Table 4, ${URL_WANG} Table 2) without saying which printed this curve.`,
     }),
     emissivityObservations: [
       proxyEmissivity('6061-T6 aluminum', 'polished', 294, 0.031),
@@ -213,6 +213,14 @@ const RECORDS = [
     name: 'Hexcel IM7/8552 carbon/epoxy laminate',
     designation: 'HexTow IM7 fiber / HexPly 8552 epoxy matrix',
     category: 'composite',
+    nominalFibreVolume: {
+      valuePercent: 57.70,
+      condition: 'nominal cured unidirectional IM7/8552 laminate, HexPly 8552/35%/134 product system',
+      evidence: 'direct',
+      confidence: 'high',
+      sourceUrl: URL_HEXPLY,
+      sourceNote: 'Hexcel HexPly 8552 UD Carbon Prepregs data sheet, IM7 column: nominal fibre volume 57.70%. This is product-system-specific, not a universal CFRP value.',
+    },
     scopeNote: 'Orthotropic laminate; strengths are direction- and test-specific. No metal-style yield or melting point.',
     densityKgM3: scalar({
       value: 1570,
@@ -236,29 +244,26 @@ const RECORDS = [
       directional({
         mode: 'tensile', direction: '0 deg (fiber)', valuePa: 2724e6,
         basis: 'typical test value',
-        condition: 'unidirectional IM7/8552, room temperature; fiber volume and test standard not established',
-        productForm: 'unidirectional laminate', evidence: 'approximate',
-        sourceUrl: URL_HEXPLY,
-        sourceNote: 'HexPly 8552 data sheet, ~2,724 MPa 0 deg tensile. Typical, not a design allowable.',
-        sourceAmbiguity: `Brief also lists ${URL_HEXTOW} as a typical-property source; which sheet printed each strength is not stated.`,
+        condition: 'unidirectional IM7/8552, nominal fibre volume 57.70%, 25 C, dry',
+        productForm: 'unidirectional laminate (HexPly 8552/35%/134)', temperatureK: 298.15,
+        evidence: 'approximate', sourceUrl: URL_HEXPLY,
+        sourceNote: 'Hexcel HexPly 8552 UD Carbon Prepregs data sheet, IM7 column: 2,724 MPa 0 deg tensile at 25 C, dry. Typical, not a design allowable.',
       }),
       directional({
         mode: 'tensile', direction: '90 deg (transverse)', valuePa: 64e6,
         basis: 'typical test value',
-        condition: 'unidirectional IM7/8552, room temperature; fiber volume and test standard not established',
-        productForm: 'unidirectional laminate', evidence: 'approximate',
-        sourceUrl: URL_HEXPLY,
-        sourceNote: 'HexPly 8552 data sheet, ~64 MPa 90 deg tensile. Typical, not a design allowable.',
-        sourceAmbiguity: `Brief also lists ${URL_HEXTOW}; which sheet printed each strength is not stated.`,
+        condition: 'unidirectional IM7/8552, nominal fibre volume 57.70%, 25 C, dry',
+        productForm: 'unidirectional laminate (HexPly 8552/35%/134)', temperatureK: 298.15,
+        evidence: 'approximate', sourceUrl: URL_HEXPLY,
+        sourceNote: 'Hexcel HexPly 8552 UD Carbon Prepregs data sheet, IM7 column: 64 MPa 90 deg tensile at 25 C, dry. Typical, not a design allowable.',
       }),
       directional({
         mode: 'compressive', direction: '0 deg (fiber)', valuePa: 1483e6,
         basis: 'typical test value',
-        condition: 'unidirectional IM7/8552, room temperature; fiber volume and test standard not established',
-        productForm: 'unidirectional laminate', evidence: 'approximate',
-        sourceUrl: URL_HEXPLY,
-        sourceNote: 'HexPly 8552 data sheet, ~1,483 MPa 0 deg compression. Typical, not a design allowable.',
-        sourceAmbiguity: `Brief also lists ${URL_HEXTOW}; which sheet printed each strength is not stated.`,
+        condition: 'unidirectional IM7/8552, nominal fibre volume 57.70%, 91 C, dry',
+        productForm: 'unidirectional laminate (HexPly 8552/35%/134)', temperatureK: 364.15,
+        evidence: 'approximate', sourceUrl: URL_HEXPLY,
+        sourceNote: 'Hexcel HexPly 8552 UD Carbon Prepregs data sheet, IM7 column: 1,483 MPa 0 deg compression at 91 C, dry. Typical, not a design allowable.',
       }),
     ],
     specificHeat: specificHeat('curve', [
@@ -320,16 +325,18 @@ const RECORDS = [
     name: 'Titanium Ti-6Al-4V (Grade 5)',
     designation: 'Ti-6Al-4V Grade 5',
     category: 'metal',
+    nominalFibreVolume: null,
     scopeNote: 'Reference values from an additive-manufacturing thermophysical table and a NASA handbook; not a universal Grade 5 allowable.',
     densityKgM3: scalar({
       value: 4429,
       range: [4428, 4430],
-      valueBasis: 'midpoint of the reported 4,428-4,430 range',
-      condition: 'reference value; product form and heat treatment not established',
+      valueBasis: 'midpoint of two independently reported source values; not an experimental average; NIST AM-model temperature is unstated',
+      condition: 'NIST additive-manufacturing model input (temperature not stated) and NASA room-temperature handbook reference; product form and heat treatment not established',
       evidence: 'approximate',
       confidence: 'medium',
       sourceUrl: URL_NIST_TI,
-      sourceNote: 'NIST/Vanderbilt paper Table 1 (density, solidus/liquidus, yield).',
+      corroboratingSourceUrls: [URL_NASA_SNP],
+      sourceNote: 'NIST/Vanderbilt Table 1 reports 4,428 kg/m^3; NASA Space Nuclear Propulsion Material Property Handbook §1.2.1 reports room-temperature density 4,430 kg/m^3. The 4,428-4,430 span is a cross-source spread, not measurement uncertainty.',
     }),
     yieldStrengthPa: yieldStrength({
       value: 825e6,
@@ -381,6 +388,7 @@ const RECORDS = [
     name: 'ATI 304L stainless steel (UNS S30403)',
     designation: 'UNS S30403',
     category: 'metal',
+    nominalFibreVolume: null,
     scopeNote: 'ATI 304L product data; the yield value is a specification minimum for plate/sheet.',
     densityKgM3: scalar({
       value: 7900,
@@ -445,6 +453,7 @@ const RECORDS = [
     name: 'INCONEL alloy 718 (UNS N07718)',
     designation: 'UNS N07718',
     category: 'metal',
+    nominalFibreVolume: null,
     scopeNote: 'Alloy 718 only; not a universal Inconel-class value.',
     densityKgM3: scalar({
       value: 8220,
@@ -480,11 +489,10 @@ const RECORDS = [
     emissivityObservations: [
       emissivity({
         value: null, range: [0.24, 0.33], temperatureRangeK: [473.15, 1273.15],
-        surfaceCondition: 'as-received (per brief); oxidation raises emissivity',
+        surfaceCondition: 'unoxidized, as-received',
         evidence: 'approximate', confidence: 'medium',
         sourceUrl: URL_GREEN,
-        sourceNote: 'Green et al. (2000), total hemispherical emissivity of Inconel 718, roughly 200-1000 C.',
-        sourceAmbiguity: 'The paper title says oxidized Inconel 718 over 300-1000 C; the brief says as-received over roughly 200-1000 C. Surface state and exact span unresolved.',
+        sourceNote: 'Green et al. (2000): unoxidized, as-received Inconel 718 had total hemispherical emissivity 0.24-0.33 over 200-1000 C.',
       }),
       proxyEmissivity('generic Inconel', 'polished', 294, 0.25, ' Older generic Inconel table, not 718-specific.'),
       proxyEmissivity('generic Inconel', 'oxidized', 294, 0.63, ' Older generic Inconel table, not 718-specific.'),
@@ -516,6 +524,7 @@ const RECORDS = [
     name: 'NASA LI-900 rigid silica tile',
     designation: 'Shuttle LI-900 (100% silica fibrous rigid tile)',
     category: 'thermal-protection-tile',
+    nominalFibreVolume: null,
     scopeNote: 'Shuttle-era LI-900 only; not a Starship/PICA-X/modern reusable TPS and not a generic heat-shield tile.',
     densityKgM3: scalar({
       value: 144,

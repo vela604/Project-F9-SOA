@@ -141,10 +141,20 @@ test('property sources are not blanket-shared: a record cites several distinct U
 
 test('density values are SI kg/m^3 at source precision', () => {
   const rho = (id) => m(id).densityKgM3;
-  assert.equal(rho('al-li-2195').value, 2719);
-  assert.deepEqual(rho('al-li-2195').range, [2710, 2719]);
+  assert.equal(rho('al-li-2195').value, 2713);
+  assert.deepEqual(rho('al-li-2195').range, [2710, 2720]);
+  assert.match(rho('al-li-2195').sourceNote, /2,712\.63 kg\/m\^3/);
+  assert.deepEqual(rho('al-li-2195').corroboratingSourceUrls, [
+    'https://ecss.nl/wp-content/uploads/handbooks/ecss-e-hb/ECSS-E-HB-32-20_Part5A.pdf',
+    'https://www.mdpi.com/2073-4352/16/8/502',
+  ]);
   assert.equal(rho('carbon-epoxy-im7-8552').value, 1570);
+  assert.equal(rho('titanium-ti-6al-4v').value, 4429);
   assert.deepEqual(rho('titanium-ti-6al-4v').range, [4428, 4430]);
+  assert.match(rho('titanium-ti-6al-4v').sourceNote, /NIST.*4,428.*NASA.*4,430/s);
+  assert.deepEqual(rho('titanium-ti-6al-4v').corroboratingSourceUrls, [
+    'https://ntrs.nasa.gov/api/citations/20240004217/downloads/SNP-HDBK-0008_SNP-Material-Handbook.pdf',
+  ]);
   assert.equal(rho('stainless-304l').value, 7900);
   assert.equal(rho('inconel-718').value, 8220);
   assert.equal(rho('silica-tile-li-900').value, 144);
@@ -198,8 +208,17 @@ test('IM7/8552 and LI-900 have null yield with a reason and directional strength
   const im7 = m('carbon-epoxy-im7-8552').directionalStrengthsPa;
   const find = (mode, dir) => im7.find((s) => s.mode === mode && s.direction.startsWith(dir));
   assert.equal(find('tensile', '0 deg').valuePa, 2724e6);
+  assert.equal(find('tensile', '0 deg').temperatureK, 298.15);
+  assert.match(find('tensile', '0 deg').condition, /25 C, dry/);
   assert.equal(find('tensile', '90 deg').valuePa, 64e6);
+  assert.equal(find('tensile', '90 deg').temperatureK, 298.15);
+  assert.match(find('tensile', '90 deg').condition, /25 C, dry/);
   assert.equal(find('compressive', '0 deg').valuePa, 1483e6);
+  assert.equal(find('compressive', '0 deg').temperatureK, 364.15);
+  assert.match(find('compressive', '0 deg').condition, /91 C, dry/);
+  assert.equal(m('carbon-epoxy-im7-8552').nominalFibreVolume.valuePercent, 57.70);
+  assert.match(m('carbon-epoxy-im7-8552').nominalFibreVolume.sourceUrl, /hexcel\.com/);
+  assert.equal(m('carbon-epoxy-im7-8552').nominalFibreVolume.evidence, 'direct');
 
   const li = m('silica-tile-li-900').directionalStrengthsPa;
   const get = (mode, dir) => li.find((s) => s.mode === mode && s.direction === dir);
@@ -222,6 +241,7 @@ test('no strength is labelled a design allowable; every record says so explicitl
 test('specific-heat curves preserve the brief samples', () => {
   const al = m('al-li-2195').specificHeat;
   assert.equal(al.kind, 'curve');
+  assert.equal(al.sourceAmbiguity, null);
   assert.deepEqual(al.samples.map((s) => s.valueJPerKgK), [740, 780, 820, 860, 970, 970, 1140, 1200]);
   assert.deepEqual(al.samples.map((s) => s.temperatureK),
     [298.15, 323.15, 373.15, 473.15, 573.15, 673.15, 773.15, 873.15]);
@@ -315,7 +335,9 @@ test('other emissivity proxies and direct readings match the brief', () => {
   assert.equal(direct.length, 1);
   assert.deepEqual(direct[0].range, [0.24, 0.33]);
   assert.deepEqual(direct[0].temperatureRangeK, [473.15, 1273.15]);
-  assert.ok(direct[0].sourceAmbiguity);
+  assert.equal(direct[0].sourceAmbiguity, null);
+  assert.equal(direct[0].surfaceCondition, 'unoxidized, as-received');
+  assert.match(direct[0].sourceNote, /200-1000 C/);
   assert.deepEqual(proxy.map((e) => [e.surfaceCondition, e.value, e.temperatureK]), [['polished', 0.25, 294], ['oxidized', 0.63, 294]]);
 
   const li = m('silica-tile-li-900').emissivityObservations;
