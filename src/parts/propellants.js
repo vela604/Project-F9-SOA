@@ -10,21 +10,27 @@
  *   fuel, oxidizer | null     component: { name, phase, molarMassKgMol, densityKgM3,
  *                                          storageTemperatureK, normalBoilingPointK,
  *                                          heatCapacityRatio? }
- *   mixtureRatio              { value: O/F by mass, range } or value null (single component)
- *   pressurant                null (optional per Plan 4.4; none catalogued yet)
+ *   mixtureRatio              bipropellant: { value: O/F by mass, basis, referenceEngine, scope,
+ *                             chamber?, gasGenerator? }; otherwise value null + reason
+ *   pressurant                null, or a full component (same checks as fuel/oxidizer)
  *   notEstablished            [{ property, reason }]
  *
  * Every number is a `quantity`: value, optional range, the condition it holds at, an
  * evidence level ('direct' | 'approximate' | 'unverified' | 'placeholder'), a confidence,
- * and where it came from. A null value always carries a reason.
+ * and where it came from. A null value always carries a reason. A range always says what
+ * it is (`rangeMeaning`): a spread between sources, an estimate, a physical range, a design
+ * spread or a measurement uncertainty are different things and are never mixed. A 'direct'
+ * or 'approximate' value must name a source (URL or note).
  *
  * Honest limits: densities of LOX, LCH4 and the cryogen boiling points follow published
  * reference tables. RP-1 density is a typical value (the grade varies lot to lot). Chilled
- * values and every design O/F are reported/engine-typical figures that were NOT re-checked
- * against a primary source. The hydrazine entry is a placeholder.
+ * densities come from a secondary source. The hydrazine entry is a placeholder.
  *
- * O/F is a property of an engine's design point; the value here is the default an engine
- * definition may override.
+ * O/F is NOT a constant of a propellant pair. It is a property of one engine design point,
+ * so `mixtureRatio` is an engine-specific reference default (named by `referenceEngine`,
+ * `basis` 'overall-engine' = total oxidizer flow / total fuel flow including any gas
+ * generator or preburner). The chamber O/F is a different number and is kept separately in
+ * `mixtureRatio.chamber` when known. Engine definitions (S07) own the real design point.
  */
 
 import { R_GAS } from '../config/constants.js';
@@ -37,6 +43,8 @@ const URL_FNAL_CRYO = 'https://uspas.fnal.gov/materials/21onlineSBU/Cryo/2021%20
 const URL_LOX_WIKI = 'https://en.wikipedia.org/wiki/Liquid_oxygen';
 const URL_RP1_WIKI = 'https://en.wikipedia.org/wiki/RP-1';
 const URL_KEROSENE_TABLE = 'https://www.mao.kiev.ua/biblio/jscans/knit/2018-24/knit-2018-24-2-02-mykhalchyshyn.pdf';
+const URL_MERLIN_EIA = 'https://bahamasfalcon9.com/wp-content/uploads/2025/09/2024.022-X06-6.1EN-SpaceX-EIA-Revision-2-August-29-2025-compressed.pdf';
+const URL_RAPTOR_EA = 'https://netspublic.grc.nasa.gov/main/20190807_Final_DRAFT_EA_SpaceX_Starship.pdf';
 const URL_NISTIR_6646 = 'https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nistir6646.pdf';
 
 const KINDS = Object.freeze(['bipropellant', 'monopropellant', 'cold-gas']);
@@ -44,12 +52,22 @@ const STATUSES = Object.freeze(['reference', 'placeholder']);
 const PHASES = Object.freeze(['liquid', 'gas']);
 const EVIDENCE = Object.freeze(['direct', 'approximate', 'unverified', 'placeholder']);
 const CONFIDENCE = Object.freeze(['low', 'medium', 'high']);
+const RANGE_MEANINGS = Object.freeze([
+  'cross-source-spread', //     different published values for the same thing
+  'estimated-spread', //        author's estimate of a plausible band, not a measurement
+  'physical-range', //          the property itself spans a range (e.g. a boiling range)
+  'design-point-spread', //     spread across engine design points
+  'measurement-uncertainty', // stated uncertainty of a measurement
+]);
+const BASES = Object.freeze(['overall-engine', 'chamber']);
+const SCOPE = 'engine-specific-reference';
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
 /** A number with provenance. `value: null` requires `reason`. */
 const quantity = (fields) => ({
   value: null,
   range: null,
+  rangeMeaning: null,
   condition: NE,
   evidence: 'unverified',
   confidence: 'low',
@@ -93,6 +111,7 @@ const LOX_AT_NBP = liquidOxygen(
   quantity({
     value: 1141,
     range: [1141, 1142.2],
+    rangeMeaning: 'cross-source-spread',
     condition: 'saturated liquid at the normal boiling point, 90.19 K, 1 bar',
     evidence: 'direct',
     confidence: 'high',
@@ -105,15 +124,66 @@ const LOX_AT_NBP = liquidOxygen(
 const LOX_CHILLED = liquidOxygen(
   quantity({
     value: 1250,
-    range: [1240, 1260],
-    condition: 'sub-cooled to about -207 C (66.1 K)',
+    condition: 'sub-cooled liquid at about -207 C (66.15 K); pressure not stated by the source',
     evidence: 'approximate',
     confidence: 'low',
     sourceUrl: URL_LOX_WIKI,
-    sourceNote: 'Secondary source reports ~1250 kg/m^3 at -207 C for the SpaceX use. Range is an estimate from a linear interpolation between the triple point (1306) and boiling point (1141); not a primary measurement.',
+    sourceNote: 'Secondary source: about 1250 kg/m^3 at -207 C, quoted as ~10 % denser than at the boiling point. The source gives no pressure. The saturation pressure of O2 at this temperature is well below ambient, so the liquid is sub-cooled and its density is set by temperature; any pressure effect is small but was not quantified. A straight line between the two tabulated end points (1306 kg/m^3 at the 54.36 K triple point, 1141 at the 90.19 K boiling point) gives about 1252, consistent with 1250; that is a plausibility check only (the true curve is not linear and was not tabulated here), not a derivation. No range is given because none is supported.',
   }),
   celsiusToKelvin(-207),
 );
+
+/* O/F reference defaults: engine-specific, never a property of the propellant pair itself. */
+
+const MERLIN_MIXTURE_RATIO = {
+  ...quantity({
+    value: 2.356,
+    condition: 'overall engine O/F by mass (total flows, including the gas generator)',
+    evidence: 'approximate',
+    confidence: 'medium',
+    sourceUrl: URL_MERLIN_EIA,
+    sourceNote: 'Reported (reviewer-supplied citation): Merlin overall engine O/F 2.356, chamber 2.576, gas-generator 0.423, from an engine report cited in the SpaceX Bahamas EIA Rev. 2. This session could not open the cited appendix (the EIA table of contents lists a different Appendix C), so the exact table was not re-read. Independent secondary sources agree on the level: about 2.35 overall and 2.58 chamber (AIAA launch-vehicle guide), 2.36 (comparison table).',
+  }),
+  basis: 'overall-engine',
+  referenceEngine: 'SpaceX Merlin 1D (Falcon 9 / Falcon Heavy)',
+  scope: SCOPE,
+  chamber: quantity({
+    value: 2.576,
+    condition: 'main thrust chamber only; excludes the fuel-rich gas generator',
+    evidence: 'approximate',
+    confidence: 'medium',
+    sourceUrl: URL_MERLIN_EIA,
+    sourceNote: 'Same report as the overall value. Higher than the overall O/F because the gas generator burns fuel-rich; do not use it as the tank-draw ratio.',
+  }),
+  gasGenerator: quantity({
+    value: 0.423,
+    condition: 'gas generator only (fuel-rich)',
+    evidence: 'approximate',
+    confidence: 'low',
+    sourceUrl: URL_MERLIN_EIA,
+    sourceNote: 'Same report; single source, no corroboration found.',
+  }),
+};
+
+const RAPTOR_MIXTURE_RATIO = {
+  ...quantity({
+    value: 3.6,
+    condition: 'nominal engine O/F by mass, Raptor booster configuration',
+    evidence: 'approximate',
+    confidence: 'low',
+    sourceUrl: URL_RAPTOR_EA,
+    sourceNote: 'Reported (reviewer-supplied citation): nominal Raptor booster engine O/F 3.60, from an engine report cited in the NASA Starship environmental assessment. This session did not open the cited document; the value also matches the prior recollection. Overall vs chamber O/F is not distinguished in what was seen.',
+  }),
+  basis: 'overall-engine',
+  referenceEngine: 'SpaceX Raptor (booster)',
+  scope: SCOPE,
+  chamber: quantity({
+    reason: 'Not established: no separate chamber O/F was found. For a full-flow staged-combustion engine the overall and chamber values should not be assumed identical.',
+  }),
+  gasGenerator: quantity({
+    reason: 'Not applicable: Raptor is not a gas-generator engine.',
+  }),
+};
 
 /* ------------------------------------------------------------------ records */
 
@@ -132,6 +202,7 @@ const RECORDS = [
       densityKgM3: quantity({
         value: 810,
         range: [800, 820],
+        rangeMeaning: 'estimated-spread',
         condition: 'about 15 C, 1 atm; typical value, varies by lot',
         evidence: 'approximate',
         confidence: 'medium',
@@ -141,6 +212,7 @@ const RECORDS = [
       storageTemperatureK: celsiusToKelvin(15),
       normalBoilingPointK: quantity({
         range: [450, 547],
+        rangeMeaning: 'physical-range',
         condition: 'distillation range',
         evidence: 'approximate',
         confidence: 'low',
@@ -149,14 +221,7 @@ const RECORDS = [
       }),
     },
     oxidizer: LOX_AT_NBP,
-    mixtureRatio: quantity({
-      value: 2.36,
-      range: [2.2, 2.6],
-      condition: 'typical kerosene/LOX engine design O/F by mass',
-      evidence: 'unverified',
-      confidence: 'low',
-      sourceNote: 'Typed from recollection of published engine figures; not re-checked in this session. Engine definitions (S07) own the real design point.',
-    }),
+    mixtureRatio: MERLIN_MIXTURE_RATIO,
     pressurant: null,
     notEstablished: [
       notEstablished('vapour pressure curves', 'Not catalogued; needed only if ullage/boil-off modelling is added.'),
@@ -177,6 +242,7 @@ const RECORDS = [
       densityKgM3: quantity({
         value: 835,
         range: [830, 842],
+        rangeMeaning: 'estimated-spread',
         condition: 'about -7 C, 1 atm',
         evidence: 'approximate',
         confidence: 'low',
@@ -186,6 +252,7 @@ const RECORDS = [
       storageTemperatureK: celsiusToKelvin(-7),
       normalBoilingPointK: quantity({
         range: [450, 547],
+        rangeMeaning: 'physical-range',
         condition: 'distillation range',
         evidence: 'approximate',
         confidence: 'low',
@@ -194,14 +261,7 @@ const RECORDS = [
       }),
     },
     oxidizer: LOX_CHILLED,
-    mixtureRatio: quantity({
-      value: 2.36,
-      range: [2.2, 2.6],
-      condition: 'same engine design O/F as the standard pair',
-      evidence: 'unverified',
-      confidence: 'low',
-      sourceNote: 'Chilling changes density, not the engine mixture ratio. Not re-checked.',
-    }),
+    mixtureRatio: MERLIN_MIXTURE_RATIO,
     pressurant: null,
     notEstablished: [
       notEstablished('vapour pressure curves', 'Not catalogued.'),
@@ -228,6 +288,7 @@ const RECORDS = [
       densityKgM3: quantity({
         value: 422.4,
         range: [422.4, 422.6],
+        rangeMeaning: 'cross-source-spread',
         condition: 'saturated liquid at the normal boiling point, 111.67 K, 1 bar',
         evidence: 'direct',
         confidence: 'high',
@@ -238,6 +299,7 @@ const RECORDS = [
       normalBoilingPointK: quantity({
         value: 111.67,
         range: [111.51, 111.67],
+        rangeMeaning: 'cross-source-spread',
         condition: '1 bar',
         evidence: 'direct',
         confidence: 'high',
@@ -246,14 +308,7 @@ const RECORDS = [
       }),
     },
     oxidizer: LOX_AT_NBP,
-    mixtureRatio: quantity({
-      value: 3.6,
-      range: [3.2, 3.8],
-      condition: 'typical methalox engine design O/F by mass (stoichiometric is about 4)',
-      evidence: 'unverified',
-      confidence: 'low',
-      sourceNote: 'Typed from recollection of published engine figures; not re-checked. Engine definitions (S07) own the real design point.',
-    }),
+    mixtureRatio: RAPTOR_MIXTURE_RATIO,
     pressurant: null,
     notEstablished: [
       notEstablished('sub-cooled methane density', 'Only the saturated value is catalogued.'),
@@ -369,6 +424,18 @@ function checkQuantity(q, path, errors, { positive = true } = {}) {
     else if (typeof q.value === 'number' && (q.value < q.range[0] || q.value > q.range[1])) {
       fail('value_outside_range', `value ${q.value} is outside its range [${q.range[0]}, ${q.range[1]}]`);
     }
+    if (!RANGE_MEANINGS.includes(q.rangeMeaning)) {
+      fail('bad_range_meaning', `a range must say what it is: rangeMeaning must be one of ${RANGE_MEANINGS.join(', ')}, got ${String(q.rangeMeaning)}`);
+    }
+  } else if (q.rangeMeaning !== null && q.rangeMeaning !== undefined) {
+    fail('range_meaning_without_range', 'rangeMeaning is set but there is no range');
+  }
+  for (const field of ['sourceUrl', 'sourceNote', 'reason']) {
+    if (q[field] !== null && q[field] !== undefined && typeof q[field] !== 'string') fail('bad_text', `${field} must be a string or null`);
+  }
+  const hasSource = [q.sourceUrl, q.sourceNote].some((t) => typeof t === 'string' && t.trim() !== '');
+  if (q.value !== null && (q.evidence === 'direct' || q.evidence === 'approximate') && !hasSource) {
+    fail('missing_source', `evidence "${q.evidence}" needs a sourceUrl or sourceNote`);
   }
   if (!EVIDENCE.includes(q.evidence)) fail('bad_evidence', `evidence must be one of ${EVIDENCE.join(', ')}, got ${String(q.evidence)}`);
   if (!CONFIDENCE.includes(q.confidence)) fail('bad_confidence', `confidence must be one of ${CONFIDENCE.join(', ')}, got ${String(q.confidence)}`);
@@ -441,7 +508,21 @@ export function checkPropellantRecord(record) {
     }
     const mr = record.mixtureRatio;
     checkQuantity(mr, 'mixtureRatio', sub);
-    if (isObject(mr) && mr.value === null) fail('mixtureRatio', 'missing_mixture_ratio', 'a bipropellant needs an O/F value');
+    if (isObject(mr)) {
+      if (mr.value === null) fail('mixtureRatio', 'missing_mixture_ratio', 'a bipropellant needs an O/F value');
+      if (typeof mr.referenceEngine !== 'string' || mr.referenceEngine.trim() === '') {
+        fail('mixtureRatio.referenceEngine', 'missing_reference_engine', 'O/F is engine-specific: name the reference engine it comes from');
+      }
+      if (!BASES.includes(mr.basis)) {
+        fail('mixtureRatio.basis', 'bad_basis', `basis must be one of ${BASES.join(', ')}, got ${String(mr.basis)}`);
+      }
+      if (mr.scope !== SCOPE) {
+        fail('mixtureRatio.scope', 'bad_scope', `scope must be "${SCOPE}": an O/F is not a constant of the propellant pair`);
+      }
+      for (const part of ['chamber', 'gasGenerator']) {
+        if (mr[part] !== undefined) checkQuantity(mr[part], `mixtureRatio.${part}`, sub);
+      }
+    }
   } else if (KINDS.includes(record.kind)) {
     if (record.oxidizer !== null) fail('oxidizer', 'unexpected_oxidizer', `a ${record.kind} has no oxidizer; it must be null`);
     checkQuantity(record.mixtureRatio, 'mixtureRatio', sub);
@@ -454,10 +535,35 @@ export function checkPropellantRecord(record) {
   if (record.status === 'placeholder' && isObject(record.fuel) && isObject(record.fuel.densityKgM3)) {
     if (record.fuel.densityKgM3.confidence !== 'low') fail('fuel.densityKgM3', 'placeholder_confidence', 'a placeholder record must not claim more than low confidence');
   }
-  if (record.pressurant !== null && record.pressurant !== undefined && !isObject(record.pressurant)) {
-    fail('pressurant', 'bad_pressurant', 'must be null or a component object');
+  if (typeof record.description !== 'string' || record.description.trim() === '') {
+    fail('description', 'bad_description', 'must be a non-empty string');
   }
-  if (!Array.isArray(record.notEstablished)) fail('notEstablished', 'bad_not_established', 'must be an array of { property, reason }');
+  if (record.pressurant === undefined) {
+    fail('pressurant', 'missing_pressurant', 'must be null or a component object (use null when there is none)');
+  } else if (record.pressurant !== null) {
+    const pressurantErrors = [];
+    checkComponent(record.pressurant, 'pressurant', pressurantErrors, 'pressurant', record.kind);
+    for (const e of pressurantErrors) errors.push({ path: `${label}.${e.path}`, code: e.code, message: `${label}.${e.message}` });
+  }
+  if (!Array.isArray(record.notEstablished)) {
+    fail('notEstablished', 'bad_not_established', 'must be an array of { property, reason }');
+  } else {
+    record.notEstablished.forEach((entry, i) => {
+      const where = `notEstablished[${i}]`;
+      if (!isObject(entry)) {
+        fail(where, 'bad_not_established_entry', 'must be an object { property, reason }');
+        return;
+      }
+      for (const field of ['property', 'reason']) {
+        if (typeof entry[field] !== 'string' || entry[field].trim() === '') {
+          fail(`${where}.${field}`, 'bad_not_established_entry', 'must be a non-empty string');
+        }
+      }
+      for (const key of Object.keys(entry)) {
+        if (key !== 'property' && key !== 'reason') fail(`${where}.${key}`, 'unknown_field', 'unknown field; only property and reason are allowed');
+      }
+    });
+  }
   return errors;
 }
 
