@@ -140,7 +140,9 @@ export function createWind(config = {}) {
   const model = { mode, steadyEast: 0, steadyNorth: 0, profile: null, gusts: null, shear: null };
   if (mode === 'steady') {
     const { speed, from } = config.steady ?? {};
-    if (!(speed >= 0)) throw new RangeError('wind: steady.speed must be >= 0');
+    if (!(Number.isFinite(speed) && speed >= 0)) {
+      throw new RangeError('wind: steady.speed must be a finite number >= 0');
+    }
     checkFinite('steady.from', from);
     const v = windComponents(new Float64Array(3), speed, from);
     model.steadyEast = v[0];

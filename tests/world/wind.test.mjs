@@ -45,6 +45,18 @@ test('steady is constant in altitude and time', () => {
   assert.throws(() => createWind({ mode: 'steady' }), RangeError);
 });
 
+test('steady rejects non-finite speeds (Infinity, -Infinity, NaN) with a RangeError', () => {
+  for (const speed of [Infinity, -Infinity, NaN]) {
+    assert.throws(
+      () => createWind({ mode: 'steady', steady: { speed, from: 0 } }),
+      (error) => error instanceof RangeError && /steady\.speed/.test(error.message),
+      `speed ${speed}`,
+    );
+  }
+  // a large finite speed is still accepted
+  assert.equal(createWind({ mode: 'steady', steady: { speed: 1e6, from: 0 } }).mode, 'steady');
+});
+
 test('profile reproduces the table at its nodes and interpolates linearly between', () => {
   const p = defaultWindProfile();
   const w = createWind({ mode: 'profile' });
