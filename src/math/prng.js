@@ -23,10 +23,16 @@ export function hashString(text) {
   return h >>> 0;
 }
 
+const INT32_MIN = -(2 ** 31);
+
 function toSeed(seed) {
   if (typeof seed === 'string') return hashString(seed);
-  if (!Number.isSafeInteger(seed)) {
-    throw new RangeError(`createPrng: seed must be a safe integer or a string, got ${seed}`);
+  // The state is 32 bits. A wider integer would silently collide with a narrower one
+  // (2^32 + 5 and 5 giving the same stream), so it is rejected: use a string seed instead.
+  if (!Number.isInteger(seed) || seed < INT32_MIN || seed >= TWO_POW_32) {
+    throw new RangeError(
+      `createPrng: seed must be an integer in [-2^31, 2^32) or a string, got ${seed}`,
+    );
   }
   return seed >>> 0;
 }

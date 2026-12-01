@@ -123,13 +123,25 @@ export function distance(a, b) {
   return Math.sqrt(distanceSq(a, b));
 }
 
+// Lengths inside (SAFE_MIN, SAFE_MAX) can be squared without underflow or overflow.
+const SAFE_MIN = 1e-150;
+const SAFE_MAX = 1e150;
+
 /**
  * Writes the unit vector into out and returns true; returns false (out untouched) for a zero or
- * non-finite vector. Pre-scales by the largest component so 1e-200 or 1e200 vectors survive
- * (squaring them would underflow to 0 or overflow to Infinity).
+ * non-finite vector. Fast path for ordinary lengths; otherwise pre-scales by the largest
+ * component so 1e-200 or 1e200 vectors survive (squaring them would underflow to 0 or overflow).
  */
 function tryNormalize(out, a) {
   const x = a[0], y = a[1], z = a[2];
+  const n = Math.sqrt(x * x + y * y + z * z);
+  if (n > SAFE_MIN && n < SAFE_MAX) {
+    const k = 1 / n;
+    out[0] = x * k;
+    out[1] = y * k;
+    out[2] = z * k;
+    return true;
+  }
   const big = Math.max(Math.abs(x), Math.abs(y), Math.abs(z));
   if (!(big > 0) || !Number.isFinite(big)) return false;
   const sx = x / big, sy = y / big, sz = z / big;
@@ -172,12 +184,18 @@ export function reject(out, a, from) {
   return out;
 }
 
-/** Angle between two vectors [rad], 0..pi. Accurate near 0 and pi (atan2 form). */
+/**
+ * Angle between two vectors [rad], 0..pi. Accurate near 0 and pi (atan2 form).
+ * NaN when either vector is zero (the angle is undefined; 0 would hide the bug).
+ */
 export function angleBetween(a, b) {
   const cx = a[1] * b[2] - a[2] * b[1];
   const cy = a[2] * b[0] - a[0] * b[2];
   const cz = a[0] * b[1] - a[1] * b[0];
-  return Math.atan2(Math.sqrt(cx * cx + cy * cy + cz * cz), dot(a, b));
+  const c = Math.sqrt(cx * cx + cy * cy + cz * cz);
+  const d = dot(a, b);
+  if (c === 0 && d === 0) return NaN;
+  return Math.atan2(c, d);
 }
 
 /** Some unit vector perpendicular to `a` (deterministic). */

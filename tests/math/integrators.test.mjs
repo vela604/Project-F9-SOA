@@ -163,3 +163,17 @@ test('packed quaternion in an rk4 state: renormalizeQuats restores unit length',
   for (let i = 0; i < 4; i += 1) near(got[i], sign * exact[i], 1e-8);
   assert.throws(() => I.renormalizeQuats(new Float64Array(4), [0]), RangeError);
 });
+
+test('renormalizeQuats works in place, handles several quaternions, validates offsets', () => {
+  const y = Float64Array.of(2, 0, 0, 0, 9, 0, 3, 0, 0, 4, 0, 0, 5);
+  const same = I.renormalizeQuats(y, [0, 5]);
+  assert.equal(same, y);
+  assert.deepEqual([...y.subarray(0, 4)], [1, 0, 0, 0]);
+  near(q.norm(y.subarray(5, 9)), 1, 1e-15);
+  assert.equal(y[4], 9); // untouched element between the two quaternions
+  assert.equal(y[12], 5);
+  assert.throws(() => I.renormalizeQuats(y, [10]), RangeError); // would run past the end
+  assert.throws(() => I.renormalizeQuats(y, [-1]), RangeError);
+  assert.throws(() => I.renormalizeQuats(y, [1.5]), RangeError);
+  assert.throws(() => I.renormalizeQuats(Float64Array.of(NaN, 0, 0, 0), [0]), RangeError);
+});

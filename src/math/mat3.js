@@ -127,27 +127,45 @@ export function maxAbs(a) {
   return m;
 }
 
-/** Inverse by adjugate. Throws when (numerically) singular: |det| <= EPS * maxAbs^3. */
+// The determinant of a matrix whose entries carry round-off is only known to within about
+// eps * (sum of the absolute values of its six product terms). A determinant inside that band
+// is noise: the matrix is numerically singular and any "inverse" would be garbage that merely
+// looks plausible (its cofactors are noise too, so a condition estimate taken from it would be
+// meaningless). Scale-aware, unlike a bound on |det| alone: diag(1e6, 1, 1e-6) is accepted.
+const DET_NOISE = 16 * Number.EPSILON;
+
+/**
+ * Inverse by adjugate. Throws (leaving `out` untouched, also when it aliases `a`) when the matrix
+ * is singular, non-finite, or its determinant is within round-off of zero (|det| <= 16 eps times
+ * the sum of the absolute values of the determinant's six terms). Badly scaled but exactly
+ * invertible matrices, e.g. diag(1e6, 1, 1e-6), are accepted.
+ */
 export function invert(out, a) {
   const a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3], a4 = a[4], a5 = a[5], a6 = a[6], a7 = a[7], a8 = a[8];
   const c0 = a4 * a8 - a5 * a7;
   const c1 = a5 * a6 - a3 * a8;
   const c2 = a3 * a7 - a4 * a6;
   const det = a0 * c0 + a1 * c1 + a2 * c2;
-  const m = maxAbs(a);
-  if (!(Math.abs(det) > EPS * m * m * m) || !Number.isFinite(det)) {
-    throw new RangeError('mat3.invert: matrix is singular or non-finite');
+  const terms =
+    Math.abs(a0) * (Math.abs(a4 * a8) + Math.abs(a5 * a7)) +
+    Math.abs(a1) * (Math.abs(a3 * a8) + Math.abs(a5 * a6)) +
+    Math.abs(a2) * (Math.abs(a3 * a7) + Math.abs(a4 * a6));
+  if (!(Math.abs(det) > DET_NOISE * terms) || !Number.isFinite(det)) {
+    throw new RangeError('mat3.invert: matrix is singular or numerically singular');
   }
-  const inv = 1 / det;
-  out[0] = c0 * inv;
-  out[1] = (a2 * a7 - a1 * a8) * inv;
-  out[2] = (a1 * a5 - a2 * a4) * inv;
-  out[3] = c1 * inv;
-  out[4] = (a0 * a8 - a2 * a6) * inv;
-  out[5] = (a2 * a3 - a0 * a5) * inv;
-  out[6] = c2 * inv;
-  out[7] = (a1 * a6 - a0 * a7) * inv;
-  out[8] = (a0 * a4 - a1 * a3) * inv;
+  const k = 1 / det;
+  const i1 = (a2 * a7 - a1 * a8) * k, i2 = (a1 * a5 - a2 * a4) * k;
+  const i4 = (a0 * a8 - a2 * a6) * k, i5 = (a2 * a3 - a0 * a5) * k;
+  const i7 = (a1 * a6 - a0 * a7) * k, i8 = (a0 * a4 - a1 * a3) * k;
+  out[0] = c0 * k;
+  out[1] = i1;
+  out[2] = i2;
+  out[3] = c1 * k;
+  out[4] = i4;
+  out[5] = i5;
+  out[6] = c2 * k;
+  out[7] = i7;
+  out[8] = i8;
   return out;
 }
 
@@ -220,13 +238,20 @@ export function rotationZ(out, angle) {
   return set(out, c, -s, 0, s, c, 0, 0, 0, 1);
 }
 
+/** |a[i][j] - a[j][i]| <= tol (absolute). NaN -> false. */
 export function isSymmetric(a, tol = EPS) {
   return (
     Math.abs(a[1] - a[3]) <= tol && Math.abs(a[2] - a[6]) <= tol && Math.abs(a[5] - a[7]) <= tol
   );
 }
 
+/**
+ * True when every |a[i] - b[i]| <= tol (ABSOLUTE tolerance: scale `tol` for large-magnitude
+ * data such as inertia tensors). NaN or Infinity anywhere -> false, so an invalid matrix can
+ * never pass as "equal", even to another invalid one. Written as !(diff <= tol) because
+ * `diff > tol` is false for NaN.
+ */
 export function equalsApprox(a, b, tol = EPS) {
-  for (let i = 0; i < 9; i += 1) if (Math.abs(a[i] - b[i]) > tol) return false;
+  for (let i = 0; i < 9; i += 1) if (!(Math.abs(a[i] - b[i]) <= tol)) return false;
   return true;
 }

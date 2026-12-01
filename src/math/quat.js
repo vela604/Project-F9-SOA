@@ -8,6 +8,18 @@ import { DEFAULTS } from '../config/constants.js';
 const EPS = DEFAULTS.tolerance.absolute;
 const SMALL_ANGLE = Math.sqrt(EPS);
 
+// Lengths inside (SAFE_MIN, SAFE_MAX) can be squared without underflow or overflow.
+const SAFE_MIN = 1e-150;
+const SAFE_MAX = 1e150;
+
+// fromTwoVectors: below this (|u+v| and |u x v| both under ANTIPARALLEL_FLOOR) the inputs are
+// antiparallel to within unit-vector round-off, so no direction can be recovered from them.
+// Measured: with the axis made exactly perpendicular to u, the generic formula stays accurate
+// to ~5e-16 rad down to 1e-15 rad from antiparallel; 4 epsilon is the noise edge.
+const ANTIPARALLEL_FLOOR = 4 * Number.EPSILON;
+const _u = new Float64Array(3); // module scratch for fromTwoVectors (no allocation per call)
+const _w = new Float64Array(3);
+
 export function create(w = 1, x = 0, y = 0, z = 0) {
   const q = new Float64Array(4);
   q[0] = w;
@@ -57,17 +69,31 @@ export function norm(q) {
   return Math.sqrt(dot(q, q));
 }
 
-/** Scale to unit length. Throws on a zero or non-finite quaternion. */
+/**
+ * Scale to unit length. Throws on a zero or non-finite quaternion. Ordinary lengths take a fast
+ * path; extreme ones (1e-200, 1e200) are pre-scaled so squaring cannot underflow or overflow.
+ */
 export function normalize(out, q) {
-  const n = norm(q);
-  if (!(n > 0) || !Number.isFinite(n)) {
-    throw new RangeError(`quat.normalize: cannot normalise [${q[0]}, ${q[1]}, ${q[2]}, ${q[3]}]`);
+  const w = q[0], x = q[1], y = q[2], z = q[3];
+  const n = Math.sqrt(w * w + x * x + y * y + z * z);
+  if (n > SAFE_MIN && n < SAFE_MAX) {
+    const k = 1 / n;
+    out[0] = w * k;
+    out[1] = x * k;
+    out[2] = y * k;
+    out[3] = z * k;
+    return out;
   }
-  const k = 1 / n;
-  out[0] = q[0] * k;
-  out[1] = q[1] * k;
-  out[2] = q[2] * k;
-  out[3] = q[3] * k;
+  const big = Math.max(Math.abs(w), Math.abs(x), Math.abs(y), Math.abs(z));
+  if (!(big > 0) || !Number.isFinite(big)) {
+    throw new RangeError(`quat.normalize: cannot normalise [${w}, ${x}, ${y}, ${z}]`);
+  }
+  const sw = w / big, sx = x / big, sy = y / big, sz = z / big;
+  const sn = Math.sqrt(sw * sw + sx * sx + sy * sy + sz * sz);
+  out[0] = sw / sn;
+  out[1] = sx / sn;
+  out[2] = sy / sn;
+  out[3] = sz / sn;
   return out;
 }
 
@@ -88,15 +114,27 @@ export function conjugate(out, q) {
   return out;
 }
 
-/** General inverse (works for non-unit quaternions). */
+/** General inverse (works for non-unit quaternions). Throws on zero or non-finite input. */
 export function invert(out, q) {
-  const n2 = normSq(q);
-  if (!(n2 > 0) || !Number.isFinite(n2)) throw new RangeError('quat.invert: zero or non-finite');
-  const k = 1 / n2;
-  out[0] = q[0] * k;
-  out[1] = -q[1] * k;
-  out[2] = -q[2] * k;
-  out[3] = -q[3] * k;
+  const w = q[0], x = q[1], y = q[2], z = q[3];
+  const n2 = w * w + x * x + y * y + z * z;
+  if (n2 > SAFE_MIN * SAFE_MIN && n2 < SAFE_MAX * SAFE_MAX) {
+    const k = 1 / n2;
+    out[0] = w * k;
+    out[1] = -x * k;
+    out[2] = -y * k;
+    out[3] = -z * k;
+    return out;
+  }
+  // q^-1 = conj(q) / |q|^2 ; with s = q / big this is conj(s) / |s|^2 / big.
+  const big = Math.max(Math.abs(w), Math.abs(x), Math.abs(y), Math.abs(z));
+  if (!(big > 0) || !Number.isFinite(big)) throw new RangeError('quat.invert: zero or non-finite');
+  const sw = w / big, sx = x / big, sy = y / big, sz = z / big;
+  const sn2 = sw * sw + sx * sx + sy * sy + sz * sz;
+  out[0] = sw / sn2 / big;
+  out[1] = -sx / sn2 / big;
+  out[2] = -sy / sn2 / big;
+  out[3] = -sz / sn2 / big;
   return out;
 }
 
@@ -140,16 +178,26 @@ export function rotateInverse(out, q, v) {
 
 /** Rotation of `angle` [rad] about `axis` (any non-zero length). */
 export function fromAxisAngle(out, axis, angle) {
-  const len = Math.sqrt(axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]);
-  if (!(len > 0) || !Number.isFinite(len)) {
-    throw new RangeError('quat.fromAxisAngle: axis has zero or non-finite length');
+  const ax = axis[0], ay = axis[1], az = axis[2];
+  let len = Math.sqrt(ax * ax + ay * ay + az * az);
+  let kx = ax, ky = ay, kz = az;
+  if (!(len > SAFE_MIN && len < SAFE_MAX)) {
+    // Extreme magnitude: pre-scale so the squares neither underflow nor overflow.
+    const big = Math.max(Math.abs(ax), Math.abs(ay), Math.abs(az));
+    if (!(big > 0) || !Number.isFinite(big)) {
+      throw new RangeError('quat.fromAxisAngle: axis has zero or non-finite length');
+    }
+    kx = ax / big;
+    ky = ay / big;
+    kz = az / big;
+    len = Math.sqrt(kx * kx + ky * ky + kz * kz);
   }
   const half = angle / 2;
   const s = Math.sin(half) / len;
   out[0] = Math.cos(half);
-  out[1] = axis[0] * s;
-  out[2] = axis[1] * s;
-  out[3] = axis[2] * s;
+  out[1] = kx * s;
+  out[2] = ky * s;
+  out[3] = kz * s;
   return out;
 }
 
@@ -298,19 +346,59 @@ export function fromMat3(out, m) {
   return normalize(out, out);
 }
 
+/** Unit vector of `a` into `out` (scaled for extreme magnitudes); false if zero or non-finite. */
+function unit3(out, a) {
+  const x = a[0], y = a[1], z = a[2];
+  const n = Math.sqrt(x * x + y * y + z * z);
+  if (n > SAFE_MIN && n < SAFE_MAX) {
+    out[0] = x / n;
+    out[1] = y / n;
+    out[2] = z / n;
+    return true;
+  }
+  const big = Math.max(Math.abs(x), Math.abs(y), Math.abs(z));
+  if (!(big > 0) || !Number.isFinite(big)) return false;
+  const sx = x / big, sy = y / big, sz = z / big;
+  const sn = Math.sqrt(sx * sx + sy * sy + sz * sz);
+  out[0] = sx / sn;
+  out[1] = sy / sn;
+  out[2] = sz / sn;
+  return true;
+}
+
 /**
  * Shortest rotation taking direction `from` onto direction `to` (neither needs to be unit).
- * Antiparallel vectors give a half turn about a deterministic perpendicular axis.
+ *
+ * With unit u, v the shortest-arc quaternion is (1 + u.v, u x v), normalised. Two details keep it
+ * accurate right up to antiparallel, where a naive version loses everything:
+ *   - 1 + u.v is computed as |u+v|^2 / 2 (no cancellation of u.v ~ -1);
+ *   - the axis u x v is re-projected perpendicular to u. The computed cross product is only
+ *     perpendicular to u to ~1e-16 absolute, i.e. a relative error 1e-16 / delta at angle
+ *     delta from antiparallel, which for a near half-turn becomes a mapping error of the same
+ *     size. Removing the u component restores ~5e-16 rad accuracy for every delta.
+ * Only when both |u+v| and |u x v| are at round-off level (within ~4 epsilon of exactly
+ * antiparallel) is the direction unrecoverable; then a deterministic half turn about an axis
+ * perpendicular to u is returned (error below ~1e-15 rad).
  */
 export function fromTwoVectors(out, from, to) {
-  const lf = Math.sqrt(from[0] * from[0] + from[1] * from[1] + from[2] * from[2]);
-  const lt = Math.sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
-  if (!(lf > 0) || !(lt > 0)) throw new RangeError('quat.fromTwoVectors: zero-length vector');
-  const ux = from[0] / lf, uy = from[1] / lf, uz = from[2] / lf;
-  const vx = to[0] / lt, vy = to[1] / lt, vz = to[2] / lt;
-  const d = ux * vx + uy * vy + uz * vz;
-  if (d < -1 + EPS) {
-    // Half turn about any axis perpendicular to u.
+  if (!unit3(_u, from) || !unit3(_w, to)) {
+    throw new RangeError('quat.fromTwoVectors: zero-length or non-finite vector');
+  }
+  const ux = _u[0], uy = _u[1], uz = _u[2];
+  const wx = _w[0], wy = _w[1], wz = _w[2];
+  const sx = ux + wx, sy = uy + wy, sz = uz + wz;
+  let cx = uy * wz - uz * wy;
+  let cy = uz * wx - ux * wz;
+  let cz = ux * wy - uy * wx;
+  const k = cx * ux + cy * uy + cz * uz;
+  cx -= k * ux;
+  cy -= k * uy;
+  cz -= k * uz;
+  const ss = sx * sx + sy * sy + sz * sz;
+  const cc = cx * cx + cy * cy + cz * cz;
+
+  if (!(Math.max(ss, cc) > ANTIPARALLEL_FLOOR * ANTIPARALLEL_FLOOR)) {
+    // Antiparallel within round-off: half turn about an axis perpendicular to u.
     const ax = Math.abs(ux), ay = Math.abs(uy), az = Math.abs(uz);
     let px, py, pz;
     if (ax <= ay && ax <= az) { px = 0; py = -uz; pz = uy; }
@@ -323,11 +411,13 @@ export function fromTwoVectors(out, from, to) {
     out[3] = pz / pl;
     return out;
   }
-  out[0] = 1 + d;
-  out[1] = uy * vz - uz * vy;
-  out[2] = uz * vx - ux * vz;
-  out[3] = ux * vy - uy * vx;
-  return normalize(out, out);
+  const sw = 0.5 * ss;
+  const n = Math.sqrt(sw * sw + cc);
+  out[0] = sw / n;
+  out[1] = cx / n;
+  out[2] = cy / n;
+  out[3] = cz / n;
+  return out;
 }
 
 /** Spherical interpolation, always along the shorter arc. Falls back to nlerp for tiny angles. */

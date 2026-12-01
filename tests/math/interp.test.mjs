@@ -1,4 +1,5 @@
 import * as T from '../../src/math/interp.js';
+import { createPrng } from '../../src/math/prng.js';
 import { assert, test } from '../harness.mjs';
 import { near } from './approx.mjs';
 
@@ -138,4 +139,35 @@ test('2D: invalid tables are rejected', () => {
   assert.throws(() => T.createTable2D([1, 0], [0, 1], [[1, 2], [3, 4]]), RangeError);
   assert.throws(() => T.createTable2D([0, 1], [0, 1], [[1, 2], [3, NaN]]), RangeError);
   assert.throws(() => T.createTable2D([0, 1], [], [[], []]), RangeError);
+});
+
+test('NaN input gives NaN even on one-point tables and degenerate axes (found by audit)', () => {
+  assert.ok(Number.isNaN(T.interp1D(T.createTable1D([0], [7]), NaN)));
+  assert.ok(Number.isNaN(T.slope1D(T.createTable1D([0], [7]), NaN)));
+  assert.ok(Number.isNaN(T.interp2D(T.createTable2D([0], [0], [[9]]), NaN, 0)));
+  assert.ok(Number.isNaN(T.interp2D(T.createTable2D([0], [0], [[9]]), 0, NaN)));
+  assert.ok(Number.isNaN(T.interp2D(T.createTable2D([0, 1], [0], [[1], [2]]), 0.5, NaN)));
+});
+
+test('an unknown lookup mode is rejected instead of silently extrapolating', () => {
+  const t = T.createTable1D([0, 1], [0, 1]);
+  assert.throws(() => T.interp1D(t, 5, 'clamped'), RangeError);
+  assert.throws(() => T.interp1D(t, 5, 'Clamp'), RangeError);
+  assert.throws(() => T.slope1D(t, 5, 'extrapolate'), RangeError);
+  assert.equal(T.interp1D(t, 5, 'clamp'), 1);
+  assert.equal(T.interp1D(t, 5, 'linear'), 5);
+});
+
+test('table values are reproduced exactly at every node, for arbitrary floats', () => {
+  const rng = createPrng(3);
+  for (let k = 0; k < 300; k += 1) {
+    const xs = [0, rng.uniform(0.1, 1), rng.uniform(1.1, 3)];
+    const ys = xs.map(() => rng.uniform(-1, 1));
+    const yAxis = [0, 0.5, 2];
+    const t = T.createTable1D(xs, ys);
+    for (const mode of ['clamp', 'linear']) xs.forEach((x, i) => assert.equal(T.interp1D(t, x, mode), ys[i]));
+    const z = xs.map(() => yAxis.map(() => rng.uniform(-1, 1)));
+    const t2 = T.createTable2D(xs, yAxis, z);
+    xs.forEach((x, i) => yAxis.forEach((y, j) => assert.equal(T.interp2D(t2, x, y), z[i][j])));
+  }
 });

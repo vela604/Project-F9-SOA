@@ -112,3 +112,18 @@ test('isFinite3 and equalsApprox', () => {
   assert.ok(!v.equalsApprox(v.create(1, 2, 3), v.create(1, 2, 3.1)));
   assert.ok(v.equalsApprox(v.create(1, 2, 3), v.create(1, 2, 3.1), 0.2));
 });
+
+test('angleBetween with a zero vector is NaN, not a silent 0', () => {
+  assert.ok(Number.isNaN(v.angleBetween(v.create(), v.create(1, 0, 0))));
+  assert.ok(Number.isNaN(v.angleBetween(v.create(1, 0, 0), v.create())));
+  assert.ok(Number.isNaN(v.angleBetween(v.create(), v.create())));
+});
+
+test('normalize: fast path and extreme-magnitude path agree and stay unit', () => {
+  const out = v.create();
+  for (const scale of [1e-300, 1e-200, 1e-150, 1e-100, 1, 1e100, 1e150, 1e200, 1e300]) {
+    v.normalize(out, v.create(3 * scale, 4 * scale, 12 * scale));
+    near(v.length(out), 1, 1e-15, `scale ${scale}`);
+    vecNear(out, [3 / 13, 4 / 13, 12 / 13], 1e-15, `scale ${scale}`);
+  }
+});

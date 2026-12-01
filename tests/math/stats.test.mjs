@@ -109,3 +109,39 @@ test('RunningStats: n < 2 variance is NaN; merge equals pushing everything', () 
   a.merge(new S.RunningStats());
   assert.equal(a.n, all.n);
 });
+
+// ---- NaN / Infinity handling (found by audit) ----
+
+test('min and max return NaN if any value is NaN, wherever it sits', () => {
+  for (const xs of [[NaN, 1, 2], [1, NaN, 2], [1, 2, NaN], [NaN]]) {
+    assert.ok(Number.isNaN(S.min(xs)), `min ${xs}`);
+    assert.ok(Number.isNaN(S.max(xs)), `max ${xs}`);
+    assert.ok(Number.isNaN(S.median(xs)), `median ${xs}`);
+    assert.ok(Number.isNaN(S.mean(xs)), `mean ${xs}`);
+  }
+  assert.equal(S.min([3, -Infinity, 2]), -Infinity);
+  assert.equal(S.max([3, Infinity, 2]), Infinity);
+});
+
+test('sum with Infinity is Infinity (not NaN); opposite infinities and NaN stay NaN', () => {
+  assert.equal(S.sum([Infinity]), Infinity);
+  assert.equal(S.sum([1, Infinity, 2]), Infinity);
+  assert.equal(S.sum([1, -Infinity]), -Infinity);
+  assert.ok(Number.isNaN(S.sum([Infinity, -Infinity])));
+  assert.ok(Number.isNaN(S.sum([1, NaN])));
+});
+
+test('histogram does not count NaN and never adds stray properties', () => {
+  const h = S.histogram([NaN, 0.25, 0.75, NaN, Infinity, -Infinity], 2, 0, 1);
+  assert.deepEqual(h, [1, 1]);
+  assert.deepEqual(Object.keys(h), ['0', '1']);
+});
+
+test('RunningStats: one NaN poisons mean, variance, min and max consistently', () => {
+  const r = new S.RunningStats();
+  r.push(1);
+  r.push(NaN);
+  r.push(2);
+  assert.ok(Number.isNaN(r.mean) && Number.isNaN(r.min) && Number.isNaN(r.max));
+  assert.ok(Number.isNaN(r.variance()));
+});

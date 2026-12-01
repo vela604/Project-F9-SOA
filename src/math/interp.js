@@ -63,9 +63,17 @@ export function createTable1D(xs, ys) {
   return Object.freeze({ xs: Float64Array.from(xs), ys: Float64Array.from(ys), n: xs.length });
 }
 
-/** Value at x. mode: 'clamp' (default) or 'linear' (extrapolate end segments). */
+function checkMode(mode) {
+  if (mode !== 'clamp' && mode !== 'linear') {
+    throw new RangeError(`interp: mode must be 'clamp' or 'linear', got '${mode}'`);
+  }
+}
+
+/** Value at x. mode: 'clamp' (default) or 'linear' (extrapolate end segments). NaN x -> NaN. */
 export function interp1D(table, x, mode = 'clamp') {
+  checkMode(mode);
   const { xs, ys, n } = table;
+  if (Number.isNaN(x)) return NaN;
   if (n === 1) return ys[0];
   if (mode === 'clamp') {
     if (x <= xs[0]) return ys[0];
@@ -78,7 +86,9 @@ export function interp1D(table, x, mode = 'clamp') {
 
 /** Slope dy/dx of the segment containing x (0 outside the range in clamp mode). */
 export function slope1D(table, x, mode = 'clamp') {
+  checkMode(mode);
   const { xs, ys, n } = table;
+  if (Number.isNaN(x)) return NaN;
   if (n === 1) return 0;
   if (mode === 'clamp' && (x < xs[0] || x > xs[n - 1])) return 0;
   const i = findInterval(xs, x);
@@ -112,9 +122,10 @@ export function createTable2D(xs, ys, values) {
 /** Bilinear lookup, clamped on both axes. */
 export function interp2D(table, x, y) {
   const { xs, ys, z, nx, ny } = table;
+  // Checked explicitly: on a one-point axis the weight is forced to 0 and would hide the NaN.
+  if (Number.isNaN(x) || Number.isNaN(y)) return NaN;
   const cx = clamp(x, xs[0], xs[nx - 1]);
   const cy = clamp(y, ys[0], ys[ny - 1]);
-  // NaN survives clamp() as NaN and poisons the result below, as intended.
   const i = findInterval(xs, cx);
   const j = findInterval(ys, cy);
   const i1 = nx === 1 ? 0 : i + 1;

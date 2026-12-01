@@ -15,7 +15,10 @@ export function sum(xs) {
     c += Math.abs(s) >= Math.abs(x) ? s - t + x : x - t + s;
     s = t;
   }
-  return s + c;
+  const total = s + c;
+  // With an Infinity in the data the compensation term is NaN; the plain sum is then the answer
+  // (+-Infinity, or NaN if the data really contained NaN or opposite infinities).
+  return Number.isFinite(total) ? total : s;
 }
 
 export function mean(xs) {
@@ -43,17 +46,25 @@ export function rms(xs) {
   return Math.sqrt(acc / xs.length);
 }
 
+/** Smallest value; NaN if any value is NaN (never depends on where the NaN sits). */
 export function min(xs) {
   need(xs, 1, 'min');
   let m = xs[0];
-  for (let i = 1; i < xs.length; i += 1) if (xs[i] < m) m = xs[i];
+  for (let i = 0; i < xs.length; i += 1) {
+    if (Number.isNaN(xs[i])) return NaN;
+    if (xs[i] < m) m = xs[i];
+  }
   return m;
 }
 
+/** Largest value; NaN if any value is NaN. */
 export function max(xs) {
   need(xs, 1, 'max');
   let m = xs[0];
-  for (let i = 1; i < xs.length; i += 1) if (xs[i] > m) m = xs[i];
+  for (let i = 0; i < xs.length; i += 1) {
+    if (Number.isNaN(xs[i])) return NaN;
+    if (xs[i] > m) m = xs[i];
+  }
   return m;
 }
 
@@ -66,6 +77,7 @@ export function quantile(xs, f) {
   need(xs, 1, 'quantile');
   if (!(f >= 0 && f <= 1)) throw new RangeError(`quantile: f must be in [0, 1], got ${f}`);
   const sorted = Float64Array.from(xs).sort();
+  if (Number.isNaN(sorted[sorted.length - 1])) return NaN; // NaN sorts last
   const pos = f * (sorted.length - 1);
   const lo = Math.floor(pos);
   const hi = Math.min(lo + 1, sorted.length - 1);
@@ -91,7 +103,10 @@ export function correlation(xs, ys) {
   return covariance(xs, ys) / (stddev(xs) * stddev(ys));
 }
 
-/** Equal-width histogram over [lo, hi]; values outside are ignored, hi goes in the last bin. */
+/**
+ * Equal-width histogram over [lo, hi]. Values outside the range, and NaN, are not counted;
+ * hi goes in the last bin.
+ */
 export function histogram(xs, bins, lo, hi) {
   if (!Number.isInteger(bins) || bins < 1) throw new RangeError('histogram: bins must be >= 1');
   if (!(hi > lo)) throw new RangeError('histogram: need hi > lo');
@@ -99,7 +114,7 @@ export function histogram(xs, bins, lo, hi) {
   const width = (hi - lo) / bins;
   for (let i = 0; i < xs.length; i += 1) {
     const x = xs[i];
-    if (x < lo || x > hi) continue;
+    if (!(x >= lo && x <= hi)) continue; // also skips NaN (would otherwise index counts[NaN])
     counts[Math.min(Math.floor((x - lo) / width), bins - 1)] += 1;
   }
   return counts;
@@ -124,8 +139,9 @@ export class RunningStats {
     const d = x - this.mean;
     this.mean += d / this.n;
     this.m2 += d * (x - this.mean);
-    if (x < this.min) this.min = x;
-    if (x > this.max) this.max = x;
+    // Math.min/max propagate NaN, like the mean and variance do.
+    this.min = Math.min(this.min, x);
+    this.max = Math.max(this.max, x);
   }
 
   /** Sample variance (n-1), NaN for n < 2. */

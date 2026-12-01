@@ -7,8 +7,6 @@
 //   const ws = createWorkspace(y.length);       // once
 //   rk4(f, t, y, h, ws);                        // y advanced in place
 
-import * as quat from './quat.js';
-
 const HALF = 0.5;
 const SIXTH = 1 / 6;
 
@@ -93,11 +91,26 @@ export function velocityVerlet(accel, x, v, a, dt, aNew) {
   }
 }
 
-/** Renormalise the quaternions packed in y at each offset (each occupies y[o..o+3]). */
+/**
+ * Renormalise the quaternions packed in y at each offset (each occupies y[o..o+3]).
+ * Works in place without allocating (no subarray views). Throws on a zero or non-finite
+ * quaternion: in an integrator state that is a failed run, not something to rescue.
+ */
 export function renormalizeQuats(y, offsets) {
-  for (const o of offsets) {
-    const q = y.subarray(o, o + 4);
-    quat.normalize(q, q);
+  for (let i = 0; i < offsets.length; i += 1) {
+    const o = offsets[i];
+    if (!(o >= 0 && o + 4 <= y.length && Number.isInteger(o))) {
+      throw new RangeError(`renormalizeQuats: bad offset ${o} for state length ${y.length}`);
+    }
+    const n = Math.sqrt(y[o] * y[o] + y[o + 1] * y[o + 1] + y[o + 2] * y[o + 2] + y[o + 3] * y[o + 3]);
+    if (!(n > 0) || !Number.isFinite(n)) {
+      throw new RangeError(`renormalizeQuats: cannot normalise quaternion at offset ${o}`);
+    }
+    const k = 1 / n;
+    y[o] *= k;
+    y[o + 1] *= k;
+    y[o + 2] *= k;
+    y[o + 3] *= k;
   }
   return y;
 }

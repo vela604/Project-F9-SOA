@@ -128,3 +128,11 @@ test('split: reproducible, independent of draws on the parent, distinct per labe
   assert.notDeepEqual(take(a.split('imu'), 8), take(createPrng(11).split('imu'), 8));
   assert.ok(a.split('x') instanceof Prng);
 });
+
+test('seeds wider than 32 bits are rejected instead of silently colliding', () => {
+  for (const bad of [2 ** 32, 2 ** 32 + 5, 2 ** 40, -(2 ** 31) - 1]) {
+    assert.throws(() => createPrng(bad), RangeError, String(bad));
+  }
+  for (const ok of [0, 5, 2 ** 31, 2 ** 32 - 1, -(2 ** 31), -1]) assert.doesNotThrow(() => createPrng(ok));
+  assert.notDeepEqual(take(createPrng(5), 4), take(createPrng('5'), 4)); // string seeds are hashed
+});

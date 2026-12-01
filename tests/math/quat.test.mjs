@@ -1,6 +1,7 @@
 import * as m3 from '../../src/math/mat3.js';
 import * as q from '../../src/math/quat.js';
 import * as v from '../../src/math/vec3.js';
+import { createPrng } from '../../src/math/prng.js';
 import { assert, test } from '../harness.mjs';
 import { near, quatSame, vecNear } from './approx.mjs';
 
@@ -194,7 +195,7 @@ test('fromTwoVectors: generic, parallel, antiparallel, non-unit inputs, zero thr
   const nearly = v.create(-1, 1e-8, 0);
   const rn = q.fromTwoVectors(q.create(), v.create(1, 0, 0), nearly);
   near(q.norm(rn), 1, 1e-15);
-  vecNear(q.rotate(v.create(), rn, v.create(1, 0, 0)), v.normalize(v.create(), nearly), 1e-8);
+  vecNear(q.rotate(v.create(), rn, v.create(1, 0, 0)), v.normalize(v.create(), nearly), 1e-14);
   assert.throws(() => q.fromTwoVectors(q.create(), v.create(), a), RangeError);
 });
 
@@ -293,4 +294,98 @@ test('without renormalising, round-off drift is small but real (why the core ren
   for (let k = 0; k < 1_000_000; k += 1) q.integrateBodyRates(a, a, omega, 1e-3);
   const drift = Math.abs(q.norm(a) - 1);
   assert.ok(drift < 1e-10, `norm error ${drift}`); // measured ~7e-12: above the 1e-12 target
+});
+
+// ---- fromTwoVectors near antiparallel (independent review, concern 1) ----
+
+/** Unit vector at angle `delta` from -u, in a direction chosen by `phase` around u. */
+function nearAntiparallel(u, delta, phase) {
+  const p1 = v.perpendicular(v.create(), u);
+  const p2 = v.cross(v.create(), u, p1);
+  const dir = v.add(v.create(), v.scale(v.create(), p1, Math.cos(phase)), v.scale(v.create(), p2, Math.sin(phase)));
+  return v.add(v.create(), v.scale(v.create(), u, -Math.cos(delta)), v.scale(v.create(), dir, Math.sin(delta)));
+}
+const mapError = (from, to) => {
+  const r = q.fromTwoVectors(q.create(), from, to);
+  near(q.norm(r), 1, 1e-15, '|q|');
+  const u = v.normalize(v.create(), from);
+  return v.angleBetween(q.rotate(v.create(), r, u), v.normalize(v.create(), to));
+};
+
+test('fromTwoVectors keeps a 1e-5 / 3e-5 rad offset from antiparallel (reviewer counterexample)', () => {
+  for (const delta of [1e-5, 3e-5]) {
+    for (const from of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 2, 3], [-0.3, 0.2, 5]]) {
+      const u = v.normalize(v.create(), v.create(...from));
+      const to = nearAntiparallel(u, delta, 0.7);
+      // The old half-turn fallback was off by exactly delta (1e-5 / 3e-5); now ~1e-16.
+      assert.ok(mapError(v.create(...from), to) < 1e-14, `delta ${delta} from ${from}`);
+    }
+  }
+  // Literally the reviewer's input.
+  assert.ok(mapError(v.create(1, 0, 0), v.create(-Math.cos(1e-5), Math.sin(1e-5), 0)) < 1e-14);
+});
+
+test('fromTwoVectors is accurate for every offset from 1e-15 to 1 rad, any direction and length', () => {
+  const rng = createPrng('antiparallel-sweep');
+  for (const exponent of [-15, -14, -12, -10, -9, -8, -7, -6, -5, -4.35, -4, -3, -2, -1, 0]) {
+    let worst = 0;
+    for (let i = 0; i < 300; i += 1) {
+      const scaleA = 10 ** rng.uniform(-3, 3);
+      const from = v.create(rng.gaussian() * scaleA, rng.gaussian() * scaleA, rng.gaussian() * scaleA);
+      const u = v.normalize(v.create(), from);
+      const delta = 10 ** exponent * rng.uniform(0.5, 1.5);
+      const to = v.scale(v.create(), nearAntiparallel(u, delta, rng.uniform(0, 2 * Math.PI)), 10 ** rng.uniform(-3, 3));
+      worst = Math.max(worst, mapError(from, to));
+    }
+    // Round-off level everywhere; the tolerance is far below every tested offset >= 1e-12.
+    assert.ok(worst < 5e-15, `offset 1e${exponent}: worst error ${worst}`);
+  }
+});
+
+test('fromTwoVectors: below round-off it returns a unit half turn perpendicular to the input', () => {
+  for (const to of [[-1, 0, 0], [-1, 1e-17, 0], [-1, 1e-16, 1e-16]]) {
+    const r = q.fromTwoVectors(q.create(), v.create(1, 0, 0), v.create(...to));
+    near(q.norm(r), 1, 1e-15);
+    near(r[0], 0, 1e-15);
+    near(r[1], 0, 1e-15); // axis perpendicular to +X, so +X goes to -X
+  }
+  const exact = q.fromTwoVectors(q.create(), v.create(1, 2, 3), v.create(-1, -2, -3));
+  vecNear(q.rotate(v.create(), exact, v.normalize(v.create(), v.create(1, 2, 3))),
+    v.normalize(v.create(), v.create(-1, -2, -3)), 1e-15);
+});
+
+test('fromTwoVectors handles extreme magnitudes and still rejects zero / non-finite input', () => {
+  assert.ok(mapError(v.create(1e-200, 0, 0), v.create(-1e-200, 1e-210, 0)) < 1e-14);
+  assert.ok(mapError(v.create(1e200, 0, 0), v.create(0, 1e200, 0)) < 1e-14);
+  assert.throws(() => q.fromTwoVectors(q.create(), v.create(), v.create(1, 0, 0)), RangeError);
+  assert.throws(() => q.fromTwoVectors(q.create(), v.create(1, 0, 0), v.create(NaN, 0, 0)), RangeError);
+  assert.throws(() => q.fromTwoVectors(q.create(), v.create(Infinity, 0, 0), v.create(1, 0, 0)), RangeError);
+});
+
+test('fromTwoVectors is accurate for generic random pairs', () => {
+  const rng = createPrng('generic-pairs');
+  let worst = 0;
+  for (let i = 0; i < 5000; i += 1) {
+    const a = v.create(rng.gaussian(), rng.gaussian(), rng.gaussian());
+    const b = v.create(rng.gaussian(), rng.gaussian(), rng.gaussian());
+    worst = Math.max(worst, mapError(a, b));
+  }
+  assert.ok(worst < 5e-15, `worst ${worst}`);
+});
+
+// ---- magnitude robustness (found by audit) ----
+
+test('normalize, invert and fromAxisAngle survive extreme magnitudes', () => {
+  vecNear(q.normalize(q.create(), q.create(1e-200, 0, 0, 0)), [1, 0, 0, 0], 1e-15);
+  vecNear(q.normalize(q.create(), q.create(1e200, 1e200, 0, 0)), [SQRT_HALF, SQRT_HALF, 0, 0], 1e-15);
+  const tiny = q.create(1e-200, 2e-200, 0, 0);
+  const inv = q.invert(q.create(), tiny);
+  quatSame(q.multiply(q.create(), tiny, inv), q.create(), 1e-14);
+  const huge = q.create(1e200, -2e200, 3e200, 0);
+  quatSame(q.multiply(q.create(), huge, q.invert(q.create(), huge)), q.create(), 1e-14);
+  quatSame(axisAngle([1e-200, 0, 0], 1), axisAngle([1, 0, 0], 1), 1e-15);
+  quatSame(axisAngle([1e200, 1e200, 0], 1), axisAngle([1, 1, 0], 1), 1e-15);
+  assert.throws(() => q.invert(q.create(), q.create(0, 0, 0, 0)), RangeError);
+  assert.throws(() => q.invert(q.create(), q.create(Infinity, 0, 0, 0)), RangeError);
+  assert.throws(() => axisAngle([NaN, 0, 0], 1), RangeError);
 });

@@ -143,3 +143,82 @@ test('isSymmetric, equalsApprox', () => {
   assert.ok(!m3.isSymmetric(M(1, 2, 3, 0, 5, 6, 3, 6, 9)));
   assert.ok(!m3.equalsApprox(m3.create(), m3.identity(m3.create())));
 });
+
+// ---- equalsApprox must reject NaN / Infinity (independent review, concern 2) ----
+
+test('equalsApprox is false whenever either matrix holds NaN', () => {
+  const id = m3.identity(m3.create());
+  const allNaN = m3.create().fill(NaN);
+  assert.equal(m3.equalsApprox(allNaN, id), false);
+  assert.equal(m3.equalsApprox(id, allNaN), false);
+  assert.equal(m3.equalsApprox(allNaN, allNaN), false);
+  for (let i = 0; i < 9; i += 1) {
+    const one = m3.clone(id);
+    one[i] = NaN;
+    assert.equal(m3.equalsApprox(one, id), false, `NaN at ${i} in a`);
+    assert.equal(m3.equalsApprox(id, one), false, `NaN at ${i} in b`);
+  }
+});
+
+test('equalsApprox is false for Infinity, even Infinity vs Infinity (matches vec3)', () => {
+  const id = m3.identity(m3.create());
+  const inf = m3.create().fill(Infinity);
+  assert.equal(m3.equalsApprox(inf, inf), false); // Inf - Inf is NaN
+  assert.equal(m3.equalsApprox(inf, m3.scale(m3.create(), inf, -1)), false);
+  assert.equal(m3.equalsApprox(inf, id), false);
+  assert.equal(v.equalsApprox(v.create(Infinity, 0, 0), v.create(Infinity, 0, 0)), false);
+});
+
+test('equalsApprox: a NaN tolerance never matches; finite cases unchanged', () => {
+  const id = m3.identity(m3.create());
+  assert.equal(m3.equalsApprox(id, id, NaN), false);
+  assert.equal(m3.equalsApprox(id, id, 0), true);
+  assert.equal(m3.equalsApprox(id, m3.scale(m3.create(), id, 1 + 1e-10), 1e-9), true);
+  assert.equal(m3.equalsApprox(id, m3.scale(m3.create(), id, 1 + 1e-8), 1e-9), false);
+});
+
+test('a NaN produced upstream cannot satisfy the identity / symmetry checks', () => {
+  const a = M(2, 1, 0, 1, 3, 1, 0, 1, 4);
+  const poisoned = m3.invert(m3.create(), a);
+  poisoned[0] = NaN;
+  assert.equal(m3.equalsApprox(m3.multiply(m3.create(), a, poisoned), m3.identity(m3.create()), 1e-12), false);
+  assert.equal(m3.isSymmetric(m3.create().fill(NaN)), false);
+  assert.equal(v.equalsApprox(v.create(NaN, 0, 0), v.create(0, 0, 0)), false);
+});
+
+// ---- invert conditioning (found by audit) ----
+
+test('invert accepts badly scaled but exactly invertible matrices', () => {
+  vecNear(m3.invert(m3.create(), m3.diag(m3.create(), 1, 1, 1e-10)), [1, 0, 0, 0, 1, 0, 0, 0, 1e10], 1e-3);
+  vecNear(m3.invert(m3.create(), m3.diag(m3.create(), 1e6, 1, 1e-6)), [1e-6, 0, 0, 0, 1, 0, 0, 0, 1e6], 1e-9);
+  vecNear(m3.invert(m3.create(), m3.diag(m3.create(), 1, 1, 1e-17)), [1, 0, 0, 0, 1, 0, 0, 0, 1e17], 1e5);
+  // Inertia-like tensor with a large axial/lateral disparity.
+  const inertia = m3.diag(m3.create(), 5e6, 5e6, 1e4);
+  assert.ok(m3.equalsApprox(m3.multiply(m3.create(), inertia, m3.invert(m3.create(), inertia)),
+    m3.identity(m3.create()), 1e-12));
+});
+
+test('invert rejects matrices that are singular only through round-off', () => {
+  // Rank 1 (outer product): its computed determinant is ~2e-21 of pure round-off. A condition
+  // estimate taken from the garbage adjugate would accept it; the determinant-noise bound does not.
+  const rank1 = m3.outer(m3.create(), v.create(0.1, 0.2, 0.3), v.create(0.7, 0.11, 0.13));
+  assert.notEqual(m3.determinant(rank1), 0);
+  assert.throws(() => m3.invert(m3.create(), rank1), RangeError);
+  // Rotated rank-2 matrix R diag(1, 1, 0) R^T built by multiplication.
+  const r = m3.multiply(m3.create(), m3.rotationZ(m3.create(), 0.7), m3.rotationX(m3.create(), -1.1));
+  const flat = m3.multiply(m3.create(), m3.multiply(m3.create(), r, m3.diag(m3.create(), 1, 1, 0)),
+    m3.transpose(m3.create(), r));
+  assert.throws(() => m3.invert(m3.create(), flat), RangeError);
+  // The same matrix made full rank is fine.
+  const full = m3.multiply(m3.create(), m3.multiply(m3.create(), r, m3.diag(m3.create(), 1, 1, 1e-3)),
+    m3.transpose(m3.create(), r));
+  assert.ok(m3.equalsApprox(m3.multiply(m3.create(), full, m3.invert(m3.create(), full)),
+    m3.identity(m3.create()), 1e-9));
+});
+
+test('a failed invert leaves out untouched, even when out aliases the input', () => {
+  const singular = M(1, 2, 3, 2, 4, 6, 1, 1, 1);
+  const copy = Float64Array.from(singular);
+  assert.throws(() => m3.invert(singular, singular), RangeError);
+  assert.deepEqual([...singular], [...copy]);
+});
