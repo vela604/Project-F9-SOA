@@ -1,5 +1,5 @@
 {
-  "_comment": "F9B5 structure part definitions (S06b). Dimensions marked 'assumption' are placeholders chosen for plausible size, NOT published values. Every `published` block is UNVERIFIED recollection: no network access when this file was written. Verify each against the cited source before trusting any errorPct, then update `evidence`.",
+  "_comment": "F9B5 structure part definitions (S06b). Assumed dimensions/subsystem masses are not published values. `references` distinguishes source-backed research estimates from unestablished figures; none is a SpaceX fairing mass specification. The fairing core thickness is sourced from the September 2021 Falcon User's Guide. Vehicle-level dry-mass comparisons stay uncomputed until complete component coverage exists.",
   "parts": [
     {
       "id": "f9b5-fairing-half",
@@ -17,7 +17,7 @@
         "minGauge": { "unit": "m", "min": 0.0001, "max": 0.05, "default": 0.0014 },
         "stabilityKnockdown": { "unit": "-", "min": 0.01, "max": 1, "default": 0.3 },
         "stiffenerFactor": { "unit": "-", "min": 1, "max": 3, "default": 1 },
-        "coreThickness": { "unit": "m", "min": 0.001, "max": 0.2, "default": 0.038 },
+        "coreThickness": { "unit": "m", "min": 0.001, "max": 0.2, "default": 0.0254, "label": "Aluminium honeycomb core thickness", "description": "0.0254 m (1 in.) per SpaceX Falcon User's Guide, September 2021, §4.3.8, p.38. The guide applies to the 5.2 m Falcon fairing configuration and describes the core construction; it does not give a Block 5 drawing-level tolerance. Source: https://www.spacex.com/media/falcon-users-guide-2021-09.pdf" },
         "coreDensity": { "unit": "kg/m3", "min": 10, "max": 500, "default": 48 }
       },
       "structure": {
@@ -29,12 +29,12 @@
           { "name": "acoustic blankets and paint", "massKg": 40, "at": 0.5, "radiusFraction": 1, "basis": "assumption" }
         ],
         "calibration": {
-          "reference": "F9 fairing half, published mass",
-          "expectedKg": 950,
+          "reference": "F9 fairing half mass (no standalone mass reference)",
+          "expectedKg": null,
           "residualKg": 0,
           "sourceUrl": null,
-          "evidence": "UNVERIFIED: about 1,900 kg for both halves, from memory; verify against SpaceX Falcon User's Guide / payload fairing page",
-          "note": "residualKg is set from the first mass-report run (see tests/mass-report.mjs --suggest); change it only with a reason"
+          "evidence": "No standalone published mass for one fairing half is established. SpaceX's User's Guide specifies construction and envelope dimensions, not mass. The aggregate literature estimate is kept separately under references[].",
+          "note": "No per-half L3 calibration target. Keep residualKg at 0 unless a defensible half-level mass reference or measured breakdown is found."
         }
       },
       "capabilities": { "structure": true, "separable": true }
@@ -164,9 +164,9 @@
       "capabilities": { "structure": true, "deployable": true }
     }
   ],
-  "published": [
-    { "id": "f9b5-booster-dry", "name": "F9B5 first stage dry mass", "massKg": 22200, "evidence": "UNVERIFIED recollection (commonly cited ~22.2 t)", "sourceUrl": null, "coverage": "needs tanks (S06a), engines (S07), assembly (S08)" },
-    { "id": "f9b5-stage2-dry", "name": "F9 second stage dry mass", "massKg": 4000, "evidence": "UNVERIFIED recollection (commonly cited ~4 t)", "sourceUrl": null, "coverage": "needs tanks, engine, assembly" },
-    { "id": "f9b5-fairing-pair", "name": "F9 fairing, both halves", "massKg": 1900, "evidence": "UNVERIFIED recollection (~1.9 t)", "sourceUrl": null, "coverage": "structures only: covered by f9b5-fairing-half x2" }
+  "references": [
+    { "id": "f9b5-booster-dry", "name": "F9B5 first stage dry mass", "massKg": null, "referenceKind": "not-established", "evidence": "Not established: the previous ~22.2 t value was an unverified recollection, not a source-backed published reference. Retained as a coverage target only.", "sourceUrl": null, "coverage": "needs tanks (S06a), engines (S07), assembly (S08)" },
+    { "id": "f9b5-stage2-dry", "name": "F9 second stage dry mass", "massKg": null, "referenceKind": "not-established", "evidence": "Not established: the previous ~4.0 t value was an unverified recollection, not a source-backed published reference. Retained as a coverage target only.", "sourceUrl": null, "coverage": "needs tanks, engine, assembly" },
+    { "id": "f9b5-fairing-pair", "name": "F9 fairing, both halves (research estimate)", "massKg": 1700, "referenceKind": "research-estimate", "evidence": "Research-derived Falcon 9 payload fairing (PLF) mass estimate: 1,700 kg in Table 5 of Lee et al., “Economic Analysis of NewSpace Small Launch Vehicles and Small Reusable Launch Vehicles” (2025). This is a reverse-design / literature estimate, not a SpaceX manufacturer-published or measured fairing mass; the paper cites a 2017 conference study for the Falcon 9 analysis.", "sourceUrl": "https://doi.org/10.6108/KSPE.2025.29.5.047", "coverage": "structures only: explicit mapping to f9b5-fairing-half x2; aggregate literature estimate, not a manufacturer specification", "components": [{ "partId": "f9b5-fairing-half", "count": 2 }] }
   ]
 }
