@@ -743,3 +743,94 @@ export function createBodyOfRevolution(shapes, { name = 'body' } = {}) {
     shellProperties,
   });
 }
+
+// ---------------------------------------------------------------------------- lattice (S06b)
+
+const LATTICE_MIN_LONGERONS = 3; // fewer than 3 longerons is not axisymmetric: Ixx = Iyy would not hold
+
+function memberGroup(spec, name, { minCount }) {
+  if (spec === undefined || spec === null) return { count: 0, area: 0 };
+  if (typeof spec !== 'object') throw new TypeError(`lattice.${name}: must be an object { count, area }`);
+  const count = spec.count;
+  if (!Number.isInteger(count) || count < minCount) {
+    throw new RangeError(`lattice.${name}.count: must be an integer >= ${minCount}, got ${count}`);
+  }
+  positive(spec.area, `lattice.${name}.area`);
+  return { count, area: spec.area };
+}
+
+/**
+ * Axisymmetric lattice (truss) cylinder, for interstage trusses, thrust structures and any
+ * open framework whose members are given by cross-section area rather than a solid wall.
+ *
+ *   longerons: { count >= 3, area }   straight members parallel to the axis, evenly spaced
+ *   hoops:     { count >= 1, area }   rings at the middle of `count` equal bays
+ *   diagonals: { count >= 1, area, sweepAngle? }  helical braces; each spans the full length
+ *              and turns through `sweepAngle` [rad] (default: one longeron bay)
+ *
+ * Members lie on the cylinder of `radius`, so Izz = m r^2 exactly. Transverse inertia treats
+ * longerons and diagonals as uniform along z (Ixx = m (r^2/2 + L^2/12), valid for >= 3
+ * evenly spaced members) and hoops as rings at their own z. Joints and gussets are not
+ * modelled (the caller adds them as a named subsystem mass). The object is a solid-like
+ * primitive: solidProperties(density) is the same record the other shapes return, but
+ * `surfaceArea()` is the ENVELOPE area 2 pi r L (aerodynamic/thermal use), not member area.
+ */
+export function lattice({ radius, length, z = 0, longerons, hoops, diagonals } = {}) {
+  positive(radius, 'lattice.radius');
+  positive(length, 'lattice.length');
+  finiteNumber(z, 'lattice.z');
+  const long = memberGroup(longerons, 'longerons', { minCount: LATTICE_MIN_LONGERONS });
+  if (long.count === 0) throw new TypeError('lattice.longerons: required (a lattice needs axial members)');
+  const hoop = memberGroup(hoops, 'hoops', { minCount: 1 });
+  const diag = memberGroup(diagonals, 'diagonals', { minCount: 1 });
+  const sweepAngle = diag.count > 0
+    ? (diagonals.sweepAngle === undefined ? (2 * Math.PI) / long.count : finiteNumber(diagonals.sweepAngle, 'lattice.diagonals.sweepAngle'))
+    : 0;
+  const diagonalLength = Math.hypot(length, radius * sweepAngle);
+
+  const members = Object.freeze([
+    Object.freeze({ kind: 'longeron', count: long.count, area: long.area, memberLength: length, volume: long.count * long.area * length }),
+    ...(hoop.count > 0
+      ? [Object.freeze({ kind: 'hoop', count: hoop.count, area: hoop.area, memberLength: 2 * Math.PI * radius, volume: hoop.count * hoop.area * 2 * Math.PI * radius })]
+      : []),
+    ...(diag.count > 0
+      ? [Object.freeze({ kind: 'diagonal', count: diag.count, area: diag.area, memberLength: diagonalLength, volume: diag.count * diag.area * diagonalLength })]
+      : []),
+  ]);
+  const totalVolume = members.reduce((sum, member) => sum + member.volume, 0);
+
+  function solidProperties(density) {
+    positive(density, 'density');
+    const zc = z + length / 2;
+    const r2 = radius * radius;
+    const axialRod = (volume) => ({ m: density * volume, Ixx: density * volume * (r2 / 2 + (length * length) / 12), Izz: density * volume * r2 });
+    const items = [];
+    for (const member of members) {
+      if (member.kind === 'hoop') {
+        const each = density * member.area * member.memberLength;
+        for (let i = 0; i < member.count; i += 1) {
+          const zi = z + ((i + 0.5) * length) / member.count;
+          items.push({ mass: each, centroidZ: zi, inertia: { Ixx: (each * r2) / 2, Iyy: (each * r2) / 2, Izz: each * r2 } });
+        }
+      } else {
+        const rod = axialRod(member.volume);
+        items.push({ mass: rod.m, centroidZ: zc, inertia: { Ixx: rod.Ixx, Iyy: rod.Ixx, Izz: rod.Izz } });
+      }
+    }
+    const combined = combineMassProperties(items);
+    return Object.freeze({ ...combined, volume: totalVolume });
+  }
+
+  return Object.freeze({
+    kind: 'lattice',
+    zMin: z,
+    zMax: z + length,
+    length,
+    radius,
+    curved: false,
+    members,
+    volume: () => totalVolume,
+    surfaceArea: () => 2 * Math.PI * radius * length,
+    solidProperties,
+  });
+}
