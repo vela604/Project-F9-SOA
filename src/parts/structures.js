@@ -134,6 +134,7 @@ function buildShellPart(definition, v, options) {
   const type = definition.geometry.type;
   const { densityKgM3, allowablePa, basis, material } = resolveStructureMaterial(v.material, spec.allowableStressPa, label);
   const geo = shellGeometry(type, v);
+  // ringFraction scales retained mass only; axialLoad is specified for the complete 360-degree ring.
   const fraction = ringFraction(v);
   const construction = spec.construction;
   let primaryProps;
@@ -143,7 +144,7 @@ function buildShellPart(definition, v, options) {
   if (construction === 'monocoque' || construction === 'sandwich') {
     const faceCount = construction === 'sandwich' ? 2 : 1;
     const solved = sizeThickness({
-      loadN: v.axialLoad / fraction,
+      loadN: v.axialLoad,
       radius: geo.loadRadius,
       cosAlpha: geo.cosAlpha,
       safetyFactor: v.safetyFactor,
@@ -188,7 +189,7 @@ function buildShellPart(definition, v, options) {
       : [{ name: 'skin', massKg: primaryProps.mass, basis: `t ${(faceThickness * 1e3).toFixed(2)} mm, ${solved.governing} governs; ${material.id}` }];
   } else if (construction === 'lattice') {
     if (type !== 'cylinder') throw new RangeError(`${label}: lattice construction needs a cylinder geometry, got "${type}"`);
-    const requiredArea = (v.axialLoad / fraction * v.safetyFactor) / (allowablePa * v.stabilityKnockdown * v.longeronCount);
+    const requiredArea = (v.axialLoad * v.safetyFactor) / (allowablePa * v.stabilityKnockdown * v.longeronCount);
     const longeronArea = Math.max(requiredArea, v.minLongeronArea);
     const frame = lattice({
       radius: v.radius,

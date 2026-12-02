@@ -208,11 +208,30 @@ test('shell residual (positive/negative): L1 excludes it, total = L1+L2+L3, mass
   }
 });
 
-test('ring fraction (fairing half): load per full ring, mass scales with the fraction', () => {
-  const full = buildStructure(def('monocoque'), { axialLoad: 4e6, minGauge: 1e-5, ringFraction: 1 });
-  const half = buildStructure(def('monocoque'), { axialLoad: 4e6, minGauge: 1e-5, ringFraction: 0.5 });
-  close(half.report.totalKg / full.report.totalKg, 0.5, 1e-6);
-  inertiaValid(half.properties);
+test('ring fraction: full-ring load sizing is unchanged; retained structural mass scales with the fraction', () => {
+  // Monocoque: the same full-ring load gives the same wall thickness for a complete or half ring.
+  const monoFull = buildStructure(def('monocoque'), { axialLoad: 4e6, minGauge: 1e-5, ringFraction: 1 });
+  const monoHalf = buildStructure(def('monocoque'), { axialLoad: 4e6, minGauge: 1e-5, ringFraction: 0.5 });
+  close(monoHalf.sizing.thicknessM, monoFull.sizing.thicknessM);
+  close(monoHalf.report.layers.physical.totalKg, monoFull.report.layers.physical.totalKg * 0.5);
+  close(monoHalf.report.totalKg / monoFull.report.totalKg, 0.5, 1e-6);
+  close(monoHalf.properties.inertia.Izz / monoFull.properties.inertia.Izz, 0.5, 1e-6);
+  inertiaValid(monoHalf.properties);
+
+  // Sandwich: both face sheets use the same full-ring load; both sheets' mass is then halved.
+  const sandwichFull = buildStructure(def('sandwich'), { axialLoad: 4e6, minGauge: 1e-5, ringFraction: 1 });
+  const sandwichHalf = buildStructure(def('sandwich'), { axialLoad: 4e6, minGauge: 1e-5, ringFraction: 0.5 });
+  close(sandwichHalf.sizing.faceSheetThicknessM, sandwichFull.sizing.faceSheetThicknessM);
+  close(sandwichHalf.report.totalKg / sandwichFull.report.totalKg, 0.5, 1e-6);
+  inertiaValid(sandwichHalf.properties);
+
+  // Lattice: full-ring axial load determines longeron area; the half-ring retains half the members' mass.
+  const latticeFull = buildStructure(latticeDef(), { axialLoad: 4e6, ringFraction: 1 });
+  const latticeHalf = buildStructure(latticeDef(), { axialLoad: 4e6, ringFraction: 0.5 });
+  close(latticeHalf.sizing.longeronAreaM2, latticeFull.sizing.longeronAreaM2);
+  close(latticeHalf.report.layers.physical.totalKg, latticeFull.report.layers.physical.totalKg * 0.5);
+  close(latticeHalf.report.totalKg / latticeFull.report.totalKg, 0.5, 1e-6);
+  inertiaValid(latticeHalf.properties);
 });
 
 test('every shipped part builds with defaults, reports its 3 layers and a valid inertia', () => {
