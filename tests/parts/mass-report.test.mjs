@@ -18,6 +18,12 @@ test('mass-report prints shipped structures and evidence-classified external ref
   assert.ok(result.stdout.includes('F9 fairing, both halves (research estimate)'));
   assert.ok(result.stdout.includes('Reference type: research estimate (not a SpaceX manufacturer specification)'));
   assert.ok(result.stdout.includes('Reference mass: 1700.0 kg'));
+  assert.ok(result.stdout.includes('Reference mass: 1800.0 kg'));
+  assert.ok(result.stdout.includes('Reference mass: 1900.0 kg'));
+  assert.ok(result.stdout.includes('thesis engineering estimate (not a SpaceX manufacturer specification)'));
+  assert.ok(result.stdout.includes('F9 fairing, both halves (nominal thesis estimate)'));
+  assert.ok(result.stdout.includes('F9 fairing and payload adapter (thesis subtotal)'));
+  assert.ok(result.stdout.includes('f9b5-fairing-half x 2, f9b5-payload-adapter x 1'));
   assert.ok(result.stdout.includes('25.4 mm at 48 kg/m^3'));
   assert.ok(result.stdout.includes('not established'));
   assert.ok(!result.stdout.includes('Published: 1900.0 kg'));

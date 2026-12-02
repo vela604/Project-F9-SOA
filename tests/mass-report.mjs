@@ -102,6 +102,7 @@ function printPartReports(reports) {
 
 const REFERENCE_KIND_LABELS = Object.freeze({
   'research-estimate': 'research estimate (not a SpaceX manufacturer specification)',
+  'thesis-estimate': 'thesis engineering estimate (not a SpaceX manufacturer specification)',
   'not-established': 'not established',
 });
 

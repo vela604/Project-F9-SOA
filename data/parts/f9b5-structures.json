@@ -165,8 +165,72 @@
     }
   ],
   "references": [
-    { "id": "f9b5-booster-dry", "name": "F9B5 first stage dry mass", "massKg": null, "referenceKind": "not-established", "evidence": "Not established: the previous ~22.2 t value was an unverified recollection, not a source-backed published reference. Retained as a coverage target only.", "sourceUrl": null, "coverage": "needs tanks (S06a), engines (S07), assembly (S08)" },
-    { "id": "f9b5-stage2-dry", "name": "F9 second stage dry mass", "massKg": null, "referenceKind": "not-established", "evidence": "Not established: the previous ~4.0 t value was an unverified recollection, not a source-backed published reference. Retained as a coverage target only.", "sourceUrl": null, "coverage": "needs tanks, engine, assembly" },
-    { "id": "f9b5-fairing-pair", "name": "F9 fairing, both halves (research estimate)", "massKg": 1700, "referenceKind": "research-estimate", "evidence": "Research-derived Falcon 9 payload fairing (PLF) mass estimate: 1,700 kg in Table 5 of Lee et al., “Economic Analysis of NewSpace Small Launch Vehicles and Small Reusable Launch Vehicles” (2025). This is a reverse-design / literature estimate, not a SpaceX manufacturer-published or measured fairing mass; the paper cites a 2017 conference study for the Falcon 9 analysis.", "sourceUrl": "https://doi.org/10.6108/KSPE.2025.29.5.047", "coverage": "structures only: explicit mapping to f9b5-fairing-half x2; aggregate literature estimate, not a manufacturer specification", "components": [{ "partId": "f9b5-fairing-half", "count": 2 }] }
+    {
+      "id": "f9b5-fairing-pair-low",
+      "name": "F9 fairing, both halves (research estimate)",
+      "massKg": 1700,
+      "referenceKind": "research-estimate",
+      "evidence": "Lee et al. (2025), Table 5, Mission reverse-design of Falcon 9 (Payload Fairing, PLF), lists 1,700 kg. This is a research reverse-design estimate, not a SpaceX manufacturer specification.",
+      "sourceUrl": "https://doi.org/10.6108/KSPE.2025.29.5.047",
+      "coverage": "Complete fairing pair; explicit mapping to two fairing halves",
+      "components": [
+        {
+          "partId": "f9b5-fairing-half",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "f9b5-fairing-pair-nominal",
+      "name": "F9 fairing, both halves (nominal thesis estimate)",
+      "massKg": 1800,
+      "referenceKind": "thesis-estimate",
+      "evidence": "Gonçalo Vera-Cruz (2022), TU Delft MSc thesis, Reliability and Cost Modeling of Reusable Launch Vehicles, Table 5.1, lists Payload Fairing at 1,800 kg, quantity 1. This is an engineering mass estimate, not a SpaceX measurement or manufacturer specification.",
+      "sourceUrl": "https://resolver.tudelft.nl/uuid:35d791b1-d613-4c2e-9faf-a0f67b435d2d",
+      "coverage": "Complete fairing pair; explicit mapping to two fairing halves; nominal comparison reference",
+      "components": [
+        {
+          "partId": "f9b5-fairing-half",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "id": "f9b5-fairing-adapter-subtotal",
+      "name": "F9 fairing and payload adapter (thesis subtotal)",
+      "massKg": 1900,
+      "referenceKind": "thesis-estimate",
+      "evidence": "TU Delft thesis Table 5.1: Payload Fairing 1,800 kg plus Payload Adapter 100 kg, subtotal 1,900 kg. Engineering estimate, not a SpaceX measurement or manufacturer specification.",
+      "sourceUrl": "https://resolver.tudelft.nl/uuid:35d791b1-d613-4c2e-9faf-a0f67b435d2d",
+      "coverage": "Fairing pair plus one payload adapter; explicit component mapping",
+      "components": [
+        {
+          "partId": "f9b5-fairing-half",
+          "count": 2
+        },
+        {
+          "partId": "f9b5-payload-adapter",
+          "count": 1
+        }
+      ]
+    },
+    {
+      "id": "f9b5-booster-dry",
+      "name": "F9B5 first stage dry mass",
+      "massKg": null,
+      "referenceKind": "not-established",
+      "evidence": "Not established: the previous ~22.2 t value was an unverified recollection, not a source-backed published reference. Retained as a coverage target only.",
+      "sourceUrl": null,
+      "coverage": "needs tanks (S06a), engines (S07), assembly (S08)"
+    },
+    {
+      "id": "f9b5-stage2-dry",
+      "name": "F9 second stage dry mass",
+      "massKg": null,
+      "referenceKind": "not-established",
+      "evidence": "Not established: the previous ~4.0 t value was an unverified recollection, not a source-backed published reference. Retained as a coverage target only.",
+      "sourceUrl": null,
+      "coverage": "needs tanks, engine, assembly"
+    }
   ]
 }
