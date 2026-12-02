@@ -7,6 +7,7 @@ import {
   ogive,
   ring,
   combineMassProperties,
+  subtractMassProperties,
   createBodyOfRevolution,
 } from '../../src/math/geometry.js';
 
@@ -246,4 +247,41 @@ test('shapes and bodies reject invalid geometry with readable errors', () => {
   );
   const shape = cylinder({ radius: 1, length: 1 });
   assert.throws(() => shape.volume(0.5, 0.5), /empty axial region/);
+});
+
+test('gaussLegendre hands out a defensive copy, so callers cannot corrupt the cache', () => {
+  const first = gaussLegendre(12);
+  const node = first.points[0];
+  const weight = first.weights[0];
+  first.points[0] = 42;
+  first.weights[0] = 42;
+  const second = gaussLegendre(12);
+  close(second.points[0], node, 0, 'node unchanged after caller mutation');
+  close(second.weights[0], weight, 0, 'weight unchanged after caller mutation');
+  assert.notEqual(second.points, first.points, 'each call returns fresh arrays');
+
+  // Integrations must keep using the uncorrupted rule.
+  close(ring({ outerRadius: 1, innerRadius: 0, length: 1 }).volume(), Math.PI, 1e-12, 'disc volume');
+  second.points.fill(0);
+  second.weights.fill(0);
+  close(cylinder({ radius: 1, length: 2 }).volume(), 2 * Math.PI, 1e-12, 'later integration');
+  close(gaussLegendre(12).weights.reduce((sum, w) => sum + w, 0), 2, 1e-12, 'later rule');
+});
+
+test('subtractMassProperties removes a part and recombines exactly with the parallel-axis theorem', () => {
+  const total = cylinder({ radius: 1, length: 2, z: 0 }).solidProperties(RHO);
+  const part = ring({ outerRadius: 1, innerRadius: 0.4, length: 0.1, z: 1.6 }).solidProperties(RHO);
+  const remainder = subtractMassProperties(total, part);
+  close(remainder.mass, total.mass - part.mass, 1e-12, 'remaining mass');
+  close(remainder.volume, total.volume - part.volume, 1e-12, 'remaining volume');
+  assert.ok(remainder.centroidZ < total.centroidZ, 'removing forward mass lowers the centroid');
+  const recombined = combineMassProperties([remainder, part]);
+  close(recombined.mass, total.mass, 1e-12, 'mass recombines');
+  close(recombined.centroidZ, total.centroidZ, 1e-12, 'centroid recombines');
+  close(recombined.inertia.Ixx, total.inertia.Ixx, 1e-12, 'transverse inertia recombines');
+  close(recombined.inertia.Izz, total.inertia.Izz, 1e-12, 'polar inertia recombines');
+  assert.throws(
+    () => subtractMassProperties(part, total),
+    /leaves no mass/,
+  );
 });

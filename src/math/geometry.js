@@ -51,9 +51,18 @@ function finiteNumber(value, name) {
 /**
  * Gauss-Legendre nodes and weights on [-1, 1], computed once per order by Newton iteration
  * on the Legendre polynomial (no stored magic table).
- * @returns {{ points: Float64Array, weights: Float64Array }}
+ *
+ * The cached rule is private to this module, and every call returns a fresh copy: a caller
+ * that writes into `points` or `weights` can never change the nodes later integrations use.
+ * @returns {{ points: Float64Array, weights: Float64Array }} a defensive copy
  */
 export function gaussLegendre(order = QUADRATURE_ORDER) {
+  const { points, weights } = internalRule(order);
+  return Object.freeze({ points: Float64Array.from(points), weights: Float64Array.from(weights) });
+}
+
+/** Validated, privately cached quadrature rule; never returned to callers. */
+function internalRule(order) {
   if (!Number.isInteger(order) || order < 1) {
     throw new RangeError(`gaussLegendre: order must be a positive integer, got ${order}`);
   }
@@ -99,7 +108,7 @@ function integrateAll(integrands, tA, tB) {
   const totals = new Array(integrands.length).fill(0);
   const span = tB - tA;
   if (span === 0) return totals;
-  const { points, weights } = gaussLegendre(QUADRATURE_ORDER);
+  const { points, weights } = internalRule(QUADRATURE_ORDER);
   const step = span / QUADRATURE_DIVISIONS;
   for (let division = 0; division < QUADRATURE_DIVISIONS; division += 1) {
     const mid = tA + step * (division + 0.5);
@@ -409,6 +418,35 @@ export function combineMassProperties(items) {
     volume,
     centroidZ,
     inertia: Object.freeze({ Ixx, Iyy: Ixx, Izz: polar }),
+  });
+}
+
+/**
+ * Mass properties of `total` minus a non-overlapping part that shares the same z axis.
+ * Both inputs are about their own centroids; the result is about its own centroid. Used to
+ * take solid baffles out of the fluid volume without disturbing the cavity's own properties.
+ */
+export function subtractMassProperties(total, part) {
+  if (!total || !part || typeof total !== 'object' || typeof part !== 'object') {
+    throw new TypeError('subtractMassProperties: pass two mass-property objects');
+  }
+  const mass = total.mass - part.mass;
+  if (!(mass > 0)) {
+    throw new RangeError(
+      `subtractMassProperties: removing ${part.mass} kg from ${total.mass} kg leaves no mass`,
+    );
+  }
+  const volume = (Number.isFinite(total.volume) ? total.volume : 0)
+    - (Number.isFinite(part.volume) ? part.volume : 0);
+  const centroidZ = (total.mass * total.centroidZ - part.mass * part.centroidZ) / mass;
+  const polar = total.inertia.Izz - part.inertia.Izz;
+  const transverse = total.inertia.Ixx + total.mass * (total.centroidZ - centroidZ) ** 2
+    - (part.inertia.Ixx + part.mass * (part.centroidZ - centroidZ) ** 2);
+  return Object.freeze({
+    mass,
+    volume,
+    centroidZ,
+    inertia: Object.freeze({ Ixx: transverse, Iyy: transverse, Izz: polar }),
   });
 }
 

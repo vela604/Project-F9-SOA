@@ -1,5 +1,13 @@
 import { test, assert } from '../harness.mjs';
-import { createTank, createTankState, createTankStateFromMasses, tankMassProperties, TANK_PARAMS } from '../../src/parts/tanks.js';
+import {
+  createTank,
+  createTankState,
+  createTankStateFromMasses,
+  tankMassProperties,
+  ellipsoidDomeMembraneForces,
+  TANK_PARAMS,
+} from '../../src/parts/tanks.js';
+import { ellipsoidDome } from '../../src/math/geometry.js';
 import { getMaterial } from '../../src/parts/materials.js';
 import { getPropellant, gasDensityKgM3 } from '../../src/parts/propellants.js';
 
@@ -74,19 +82,35 @@ test('dome membrane forces follow ellipsoid equilibrium and size the dome', () =
   close(tank.wall.forwardDome.thickness, tank.wall.aftDome.thickness, 1e-12, 'symmetric domes');
 });
 
-test('a shallow dome reports equatorial hoop compression and requires a knuckle check', () => {
+test('a shallow dome is sized by the apex meridional resultant, not the equator', () => {
   const p = 3.5e5;
   const radius = 1.83;
   const height = 0.61;
   const tank = createTank(spec({
     params: { outerRadius: radius, barrelLength: 10, aftDomeHeight: height, meop: p },
   }));
-  assert.equal(tank.wall.aftDome.hoopInCompression, true);
-  assert.equal(tank.wall.aftDome.knuckleCheckRequired, true);
-  assert.ok(tank.wall.aftDome.hoopForcePerMetre < 0, 'compressive hoop force');
-  // Sized on the tensile membrane force, not on the compressive hoop force.
-  close(tank.wall.aftDome.membraneThickness, membrane((p * radius) / 2), 1e-12, 'dome thickness');
-  assert.equal(tank.wall.aftDome.governing, 'minimumGauge');
+  const dome = tank.wall.aftDome;
+  // Independent closed forms: cap vertical equilibrium at the apex gives p a^2 / (2 b),
+  // at the equator p a / 2. The apex value is a/b = 3 times larger here.
+  const apex = (p * radius * radius) / (2 * height);
+  const equator = (p * radius) / 2;
+  close(dome.apexMeridionalForcePerMetre, apex, 1e-12, 'apex meridional resultant');
+  close(dome.equatorMeridionalForcePerMetre, equator, 1e-12, 'equator meridional resultant');
+  assert.ok(apex > 2.9 * equator, 'apex resultant is ~a/b times the equatorial one');
+  close(dome.governingForcePerMetre, apex, 1e-12, 'governing resultant is the apex value');
+  assert.equal(dome.governingLocation, 'apex');
+  close(dome.membraneThickness, membrane(apex), 1e-12, 'thickness from the apex resultant');
+  assert.ok(
+    dome.membraneThickness > membrane(equator),
+    'equator-only sizing would have understated the wall',
+  );
+  assert.equal(dome.governing, 'membrane');
+  close(dome.equatorHoopForcePerMetre, p * radius * (1 - (radius * radius) / (2 * height * height)), 1e-12, 'equatorial hoop');
+  assert.equal(dome.hoopInCompression, true);
+  assert.equal(dome.knuckleCheckRequired, true);
+  const onset = (Math.acos(Math.sqrt((radius * radius / 2 - height * height) / (radius * radius - height * height))) * 180) / Math.PI;
+  close(dome.compressionStartAngleDeg, onset, 1e-12, 'compression onset angle');
+  assert.ok(tank.warnings.some((warning) => /knuckle|buckling/.test(warning)), 'unmodelled knuckle is reported');
 });
 
 test('an explicit allowable stress replaces the catalog yield; a material without yield needs one', () => {
@@ -215,7 +239,7 @@ test('independent component masses convert through their own densities', () => {
   close(state.fillFraction, 10000 / LOX_DENSITY / tank.geometry.innerVolume, 1e-9, 'fill fraction from mass');
   assert.equal(state.fuelMass, 0);
   assert.throws(() => createTankStateFromMasses(tank, { fuelMass: 10 }), /holds no fuel/);
-  assert.throws(() => createTankStateFromMasses(tank, { oxidizerMass: 1e9 }), /exceeds the inner volume/);
+  assert.throws(() => createTankStateFromMasses(tank, { oxidizerMass: 1e9 }), /exceeds the fluid-available volume/);
   assert.throws(() => createTankStateFromMasses(tank, { oxidizerMass: -1 }), RangeError);
 });
 
@@ -328,4 +352,306 @@ test('a tank with two domes and no barrel is one ellipsoid cavity', () => {
     () => createTank(spec({ params: { outerRadius: 1, barrelLength: 0, forwardDomeHeight: 1, meop: 3e5 } })),
     /inner cavity/,
   );
+});
+
+test('dome membrane resultants match independent cap equilibrium along the meridian', () => {
+  const p = 3.5e5;
+  const a = 1.83;
+  const b = 0.61;
+  const forces = ellipsoidDomeMembraneForces({ pressure: p, radius: a, height: b });
+  const meridian = ellipsoidDome({ radius: a, height: b, direction: 'aft' });
+  // Vertical equilibrium of the cap above the parallel at theta:
+  //   p * pi r^2 = N_phi * 2 pi r cos(psi),  cos(psi) = tangent component along the axis.
+  for (const theta of [0.15, 0.5, 0.9, 1.3]) {
+    const point = meridian.at(theta / (Math.PI / 2));
+    const cosPsi = point.dz / Math.hypot(point.dz, point.dr);
+    const expected = (p * point.r) / (2 * cosPsi);
+    close(forces.meridionalAt(theta), expected, 1e-12, `N_phi at theta=${theta}`);
+  }
+  // Hoop from normal equilibrium, with both principal radii derived independently from the
+  // ellipse: R_phi = Q^3 / (a b) and R_theta = r / cos(psi).
+  for (const theta of [0.3, 0.8, 1.2]) {
+    const q = Math.hypot(a * Math.cos(theta), b * Math.sin(theta));
+    const r = a * Math.sin(theta);
+    const cosPsi = (b * Math.sin(theta)) / q;
+    const radiusMeridional = q ** 3 / (a * b);
+    const radiusCircumferential = r / cosPsi;
+    const meridional = (p * r) / (2 * cosPsi);
+    const expectedHoop = radiusCircumferential * (p - meridional / radiusMeridional);
+    close(forces.hoopAt(theta), expectedHoop, 1e-12, `N_theta at theta=${theta}`);
+  }
+  close(forces.apex.meridional, forces.apex.hoop, 1e-12, 'apex resultants are equal');
+  close(forces.equator.hoop, p * a * (1 - (a * a) / (2 * b * b)), 1e-12, 'equatorial hoop closed form');
+  assert.equal(forces.maxTension, forces.apex.meridional, 'apex governs an oblate dome');
+  // A hemisphere has no preferred station: both resultants equal p a / 2 everywhere.
+  const hemisphere = ellipsoidDomeMembraneForces({ pressure: p, radius: a, height: a });
+  close(hemisphere.maxTension, (p * a) / 2, 1e-12, 'hemisphere');
+  close(hemisphere.maxHoopTension, (p * a) / 2, 1e-12, 'hemisphere hoop');
+  assert.equal(hemisphere.hoopInCompression, false);
+});
+
+test('a deep dome is governed by the equatorial hoop, not the apex', () => {
+  const p = 5e6;
+  const a = 0.5;
+  const b = 2;
+  const tank = createTank(spec({
+    params: { outerRadius: a, barrelLength: 3, aftDomeHeight: b, meop: p },
+  }));
+  const dome = tank.wall.aftDome;
+  const hoopEquator = p * a * (1 - (a * a) / (2 * b * b));
+  close(dome.equatorHoopForcePerMetre, hoopEquator, 1e-12, 'equatorial hoop');
+  close(dome.governingForcePerMetre, hoopEquator, 1e-12, 'governing resultant');
+  assert.equal(dome.governingLocation, 'equator');
+  close(dome.membraneThickness, membrane(hoopEquator), 1e-12, 'thickness from the equatorial hoop');
+  assert.ok(hoopEquator > (p * a) / 2, 'the deep dome hoop exceeds the equatorial meridional value');
+  assert.equal(dome.hoopInCompression, false);
+  assert.equal(dome.knuckleCheckRequired, false);
+});
+
+test('aft and forward domes of identical shape size identically', () => {
+  const params = { outerRadius: 1, barrelLength: 5, aftDomeHeight: 0.55, forwardDomeHeight: 0.55, meop: 1e6 };
+  const tank = createTank(spec({ params }));
+  close(tank.wall.aftDome.thickness, tank.wall.forwardDome.thickness, 1e-12, 'equal thickness');
+  close(
+    tank.wall.aftDome.governingForcePerMetre,
+    tank.wall.forwardDome.governingForcePerMetre,
+    1e-12,
+    'equal governing resultant',
+  );
+  assert.equal(tank.wall.aftDome.governingLocation, 'apex');
+  assert.equal(tank.wall.forwardDome.governingLocation, 'apex');
+  const forces = ellipsoidDomeMembraneForces({ pressure: 1e6, radius: 1, height: 0.55 });
+  close(tank.wall.aftDome.compressionStartAngleDeg, (forces.compressionStartAngleRad * 180) / Math.PI, 1e-12);
+});
+
+test('a shallow dome that is not shallow enough for compression stays fully in tension', () => {
+  const p = 1e6;
+  const a = 1;
+  const b = 0.8; // b > a / sqrt(2) = 0.707, so N_theta > 0 everywhere
+  const tank = createTank(spec({
+    params: { outerRadius: a, barrelLength: 4, aftDomeHeight: b, forwardDomeHeight: b, meop: p },
+  }));
+  const dome = tank.wall.aftDome;
+  assert.equal(dome.hoopInCompression, false);
+  assert.equal(dome.knuckleCheckRequired, false);
+  assert.equal(dome.governingLocation, 'apex');
+  close(dome.apexMeridionalForcePerMetre, (p * a * a) / (2 * b), 1e-12, 'apex resultant');
+  close(dome.membraneThickness, membrane((p * a * a) / (2 * b)), 1e-12, 'apex-governed thickness');
+  assert.ok(dome.equatorHoopForcePerMetre > 0, 'hoop remains tensile');
+  assert.equal(tank.wall.fullyPressureQualified, true);
+});
+
+test('a low-pressure shallow dome reports minimum gauge while keeping the correct resultant', () => {
+  const p = 1e5;
+  const a = 1;
+  const b = 0.5;
+  const tank = createTank(spec({
+    params: { outerRadius: a, barrelLength: 5, aftDomeHeight: b, meop: p },
+  }));
+  const dome = tank.wall.aftDome;
+  close(dome.governingForcePerMetre, (p * a * a) / (2 * b), 1e-12, 'apex resultant');
+  close(dome.membraneThickness, membrane((p * a * a) / (2 * b)), 1e-12, 'required membrane thickness');
+  close(dome.thickness, tank.params.minimumWallThickness, 1e-12, 'minimum gauge applies');
+  assert.equal(dome.governing, 'minimumGauge');
+});
+
+test('flat bulkheads stay in the mass model but are never reported as pressure-sized', () => {
+  const tank = createTank(spec());
+  const plate = tank.wall.aftBulkhead;
+  assert.equal(plate.pressureQualified, false);
+  assert.equal(plate.sizingBasis, 'unqualified-mass-placeholder');
+  close(plate.thickness, tank.wall.barrel.thickness, 1e-12, 'placeholder is the barrel thickness');
+  assert.equal(tank.wall.forwardBulkhead.pressureQualified, false);
+  assert.equal(tank.wall.fullyPressureQualified, false);
+  const piece = tank.pieces.find((entry) => entry.id === 'aftBulkhead');
+  assert.equal(piece.kind, 'flatBulkhead');
+  assert.equal(piece.pressureQualified, false);
+  assert.ok(
+    tank.warnings.some((warning) => /aftBulkhead/.test(warning) && /not pressure-sized/.test(warning)),
+    'the tank warns that the bulkhead is not pressure-sized',
+  );
+  // No bending/deflection formula is claimed: the status is explicit, not a stress check.
+  assert.equal(plate.stressPa, undefined);
+});
+
+test('domed ends replace the unqualified bulkheads and report full pressure sizing', () => {
+  const tank = createTank(spec({
+    params: { outerRadius: 1, barrelLength: 4, aftDomeHeight: 1, forwardDomeHeight: 1, meop: 3e5 },
+  }));
+  assert.equal(tank.wall.aftBulkhead, null);
+  assert.equal(tank.wall.forwardBulkhead, null);
+  assert.equal(tank.wall.fullyPressureQualified, true);
+  assert.equal(tank.wall.aftDome.pressureQualified, true);
+  assert.equal(tank.pieces.every((piece) => piece.pressureQualified !== false), true);
+  assert.equal(tank.warnings.length, 0);
+});
+
+test('solid baffles are excluded from fluid volume and the volumes conserve', () => {
+  const params = { outerRadius: 1, barrelLength: 6, meop: 3e5 };
+  const plain = createTank(spec({ params }));
+  const baffles = [{ z: 2, holeRadius: 0.25 }, { z: 4, holeRadius: 0.1 }];
+  const baffled = createTank(spec({ params, baffles }));
+  const plateThickness = baffled.params.baffleThickness;
+  const cavityRadius = 1 - baffled.wall.barrel.thickness;
+  const expected = Math.PI * (cavityRadius ** 2 - 0.25 ** 2) * plateThickness
+    + Math.PI * (cavityRadius ** 2 - 0.1 ** 2) * plateThickness;
+  close(baffled.capacity.baffleVolume, expected, 1e-12, 'baffle solid volume');
+  close(baffled.capacity.availableVolume, baffled.capacity.cavityVolume - expected, 1e-12, 'available volume');
+  assert.ok(baffled.capacity.availableVolume < plain.capacity.availableVolume, 'baffles reduce fluid capacity');
+  assert.equal(plain.capacity.baffleVolume, 0);
+
+  // The same solid volume is already in the dry mass: it is not counted twice.
+  close(baffled.dry.mass - plain.dry.mass, expected * DENSITY, 1e-10, 'baffle mass in the dry structure');
+
+  const full = createTankState(baffled, { fillFraction: 1 });
+  close(full.liquidVolume, baffled.capacity.availableVolume, 1e-9, 'full fill uses available volume');
+  assert.ok(full.ullageVolume < 1e-9, 'no ullage when full');
+  close(full.liquidVolume + full.ullageVolume + full.baffleVolume, full.cavityVolume, 1e-9, 'V_liq + V_ull + V_baffle = V_cavity');
+  close(full.oxidizerMass, LOX_DENSITY * baffled.capacity.availableVolume, 1e-9, 'fluid mass excludes baffles');
+
+  const empty = createTankState(baffled, { fillFraction: 0 });
+  close(empty.ullageVolume, baffled.capacity.availableVolume, 1e-12, 'empty tank is all ullage');
+  close(empty.liquidVolume + empty.ullageVolume + empty.baffleVolume, empty.cavityVolume, 1e-9, 'empty conservation');
+
+  const half = createTankState(baffled, { fillFraction: 0.5 });
+  close(half.fillFraction, 0.5, 1e-9, 'fill fraction is measured on available volume');
+  close(half.liquidVolume, 0.5 * baffled.capacity.availableVolume, 1e-9, 'half the available volume');
+  close(half.liquidVolume + half.ullageVolume + half.baffleVolume, half.cavityVolume, 1e-9, 'partial conservation');
+  assert.ok(half.layers[0].volume <= half.liquidVolume + 1e-12);
+});
+
+test('partial fills with baffles keep layer mass, centroid and inertia physical', () => {
+  const tank = createTank(spec({
+    params: { outerRadius: 1, barrelLength: 6, meop: 3e5 },
+    baffles: [{ z: 2, holeRadius: 0.3 }, { z: 4.5, holeRadius: 0.3 }],
+  }));
+  let previousMass = 0;
+  let previousCentroid = -Infinity;
+  for (const fillFraction of [0.1, 0.3, 0.5, 0.7, 0.9, 1]) {
+    const state = createTankState(tank, { fillFraction });
+    assert.ok(state.propellantMass > previousMass, 'propellant mass grows with fill');
+    previousMass = state.propellantMass;
+    const layer = state.layers[0];
+    assert.ok(layer.volume > 0);
+    close(layer.mass, LOX_DENSITY * layer.volume, 1e-9, 'layer mass from its own density');
+    assert.ok(layer.centroidZ > previousCentroid, 'liquid centroid rises with fill');
+    previousCentroid = layer.centroidZ;
+    assert.ok(layer.inertia.Izz > 0 && layer.inertia.Ixx > 0);
+    assert.ok(layer.inertia.Izz <= 2 * layer.inertia.Ixx + 1e-9, 'inertia obeys the triangle inequality');
+    close(state.liquidVolume + state.ullageVolume + state.baffleVolume, state.cavityVolume, 1e-9, 'conservation at every fill');
+  }
+});
+
+test('a flat baffle in a dome is clipped to the cavity envelope instead of crossing the wall', () => {
+  const tank = createTank(spec({
+    params: { outerRadius: 1, barrelLength: 4, aftDomeHeight: 1, forwardDomeHeight: 1, meop: 3e5 },
+    baffles: [{ z: 5.3, holeRadius: 0.1 }],
+  }));
+  const baffle = tank.baffles[0];
+  const inner = tank.geometry.inner;
+  assert.equal(baffle.fit, 'clippedToEnvelope');
+  assert.ok(baffle.outerRadius < baffle.centreRadius, 'the plate is smaller than the centre-plane vacancy');
+  // The plate radius is the minimum cavity radius across the plate, so neither face crosses the wall.
+  assert.ok(baffle.outerRadius <= inner.radiusAt(baffle.z - baffle.thickness / 2) + 1e-12, 'aft face fits');
+  assert.ok(baffle.outerRadius <= inner.radiusAt(baffle.z + baffle.thickness / 2) + 1e-12, 'forward face fits');
+  // Independent hemisphere geometry for the forward inner dome.
+  const innerRadius = 1 - tank.wall.forwardDome.thickness;
+  // The barrel runs from z = 1 to z = 5, so the forward inner dome starts at z = 5.
+  const expected = Math.sqrt(innerRadius ** 2 - (baffle.z + baffle.thickness / 2 - 5) ** 2);
+  close(baffle.outerRadius, expected, 1e-12, 'envelope radius');
+  close(baffle.solidVolume, Math.PI * (baffle.outerRadius ** 2 - 0.1 ** 2) * baffle.thickness, 1e-12, 'clipped plate volume');
+
+  const barrelBaffle = createTank(spec({
+    params: { outerRadius: 1, barrelLength: 6, meop: 3e5 },
+    baffles: [{ z: 3, holeRadius: 0.1 }],
+  })).baffles[0];
+  assert.equal(barrelBaffle.fit, 'fullSpan');
+  assert.equal(barrelBaffle.envelopeGap, 0);
+});
+
+test('baffleThickness may be zero only when no baffles are specified', () => {
+  const params = { outerRadius: 1, barrelLength: 6, meop: 3e5, baffleThickness: 0 };
+  const plain = createTank(spec({ params }));
+  assert.equal(plain.baffles.length, 0);
+  assert.equal(plain.capacity.baffleVolume, 0);
+  assert.throws(
+    () => createTank(spec({ params, baffles: [{ z: 3, holeRadius: 0.1 }] })),
+    /baffleThickness/,
+  );
+});
+
+/** Exact volume of the inward normal offset of one ellipsoidal dome, integrated numerically. */
+function exactOffsetDomeVolume(a, b, wallThickness, divisions = 20000) {
+  const point = (theta) => {
+    const q = Math.hypot(a * Math.cos(theta), b * Math.sin(theta));
+    return [
+      a * Math.sin(theta) - (wallThickness * b * Math.sin(theta)) / q,
+      b * (1 - Math.cos(theta)) + (wallThickness * a * Math.cos(theta)) / q,
+    ];
+  };
+  const dTheta = Math.PI / 2 / divisions;
+  let integral = 0;
+  for (let i = 0; i < divisions; i += 1) {
+    const theta = (i + 0.5) * dTheta;
+    const [radius] = point(theta);
+    const [, zForward] = point(theta + 1e-7);
+    const [, zAft] = point(theta - 1e-7);
+    integral += radius * radius * ((zForward - zAft) / 2e-7) * dTheta;
+  }
+  return Math.PI * integral;
+}
+
+test('the inner dome cavity is a thin-wall approximation, quantified against the exact offset', () => {
+  const a = 1.83;
+  const b = 0.61;
+  const p = 3.5e5;
+  const tank = createTank(spec({
+    params: { outerRadius: a, barrelLength: 0, aftDomeHeight: b, forwardDomeHeight: b, meop: p },
+  }));
+  const thickness = tank.wall.aftDome.thickness;
+  assert.ok(thickness > a * 0.002, 'the dome wall is membrane-governed, not minimum gauge');
+  const exact = 2 * exactOffsetDomeVolume(a, b, thickness);
+  const scaled = 2 * (2 / 3) * Math.PI * (a - thickness) ** 2 * (b - thickness);
+  close(tank.geometry.innerVolume, scaled, 1e-12, 'implementation uses the scaled ellipsoid');
+  const relative = Math.abs(tank.geometry.innerVolume - exact) / exact;
+  assert.ok(relative < 2e-3, `cavity volume error ${(relative * 100).toFixed(3)}% stays below 0.2%`);
+  assert.ok(relative > 0, 'a non-spherical dome offset is not exactly an ellipsoid');
+  assert.equal(tank.geometry.innerOffset.exactNormalOffset, false);
+  assert.equal(tank.geometry.innerOffset.model, 'scaledEllipsoid');
+  close(tank.geometry.innerOffset.thinWallRatio, thickness / b, 1e-12, 'reported thin-wall ratio');
+  assert.equal(tank.geometry.innerOffset.withinThinWallLimit, true);
+
+  // A sphere is the special case where the scaled ellipsoid IS the exact normal offset.
+  const sphere = createTank(spec({
+    params: { outerRadius: 1, barrelLength: 0, aftDomeHeight: 1, forwardDomeHeight: 1, meop: 3e5 },
+  }));
+  const sphereWall = sphere.wall.aftDome.thickness;
+  close(sphere.geometry.innerVolume, 2 * exactOffsetDomeVolume(1, 1, sphereWall), 2e-3, 'sphere offset agrees');
+
+  // Outside the documented limit the tank reports it instead of trusting the cavity silently.
+  const thick = createTank(spec({
+    params: { outerRadius: 1, barrelLength: 2, aftDomeHeight: 0.05, forwardDomeHeight: 0.05, meop: 3.5e5 },
+  }));
+  assert.equal(thick.geometry.innerOffset.withinThinWallLimit, false);
+  assert.ok(thick.warnings.some((warning) => /inner dome offset/.test(warning)));
+});
+
+test('fill inversion matches the fluid volume around a baffle', () => {
+  const tank = createTank(spec({
+    params: { outerRadius: 1, barrelLength: 6, meop: 3e5 },
+    baffles: [{ z: 3, holeRadius: 0.4 }],
+  }));
+  const inner = tank.geometry.inner;
+  for (const fillFraction of [0.2, 0.45, 0.52, 0.8, 1]) {
+    const state = createTankState(tank, { fillFraction });
+    let solid = 0;
+    for (const baffle of tank.baffles) {
+      const lo = Math.max(inner.zMin, baffle.shape.zMin);
+      const hi = Math.min(state.ullage.zFrom, baffle.shape.zMax);
+      if (hi > lo) solid += baffle.shape.volume(lo, hi);
+    }
+    const fluid = inner.volume(inner.zMin, state.ullage.zFrom) - solid;
+    close(fluid, state.liquidVolume, 1e-6, `fluid volume at ${fillFraction}`);
+    if (state.layers.length > 0) close(state.ullage.zFrom, state.layers[state.layers.length - 1].zTo, 1e-12, 'surface is the layer top');
+  }
 });
