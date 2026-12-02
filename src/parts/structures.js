@@ -14,14 +14,18 @@
 //
 // Layer 1 (physical): wall from the axial line load  N' = P / (2 pi r cos(alpha)),
 //   t = max(minGauge, N' SF / (sigma_allow * knockdown)),  then a named stiffener multiplier.
-//   sandwich: both faces share the load; core is areal-mass (core thickness x core density).
-//   lattice: longeron area from the same load; hoops/diagonals as ratios of it.
+//   sandwich: both faces share the load. The solved thickness is PER FACE SHEET (minGauge too);
+//   areal mass = rho (2 t_face) + rho_core t_core, total thickness = 2 t_face + t_core.
+//   lattice: longeron area from the same load; hoops/diagonals as ratios of it. Hoops and
+//   diagonals are optional (count 0 = disabled); symmetry rules live in geometry.js lattice().
 //   legSet:  tube wall from axial strut load. Column buckling is NOT modelled (no modulus in
 //   the materials catalog); `sizing.qualificationGaps` says so on every part.
-// Layer 2/3: see mass-layers.js.
+// Layer 2/3: see mass-layers.js. Layer 1 NEVER contains the calibration residual; the residual
+// appears once in layer 3 and once in the mass properties (distributed pro-rata with the primary
+// structure: same centroid, inertia scaled by the same factor).
 
-import { resolveParams } from './schema.js';
-import { getMaterial } from './materials.js';
+import { defineSchema, resolveParams } from './schema.js';
+import { getMaterial, resolveMaterialRef } from './materials.js';
 import { combineMassProperties, cylinder, frustum, lattice, ogive } from '../math/geometry.js';
 import { buildMassReport } from './mass-layers.js';
 
@@ -31,6 +35,7 @@ const QUALIFICATION_GAPS = Object.freeze([
   'no joints, cut-outs or local load introduction',
   'no thermal, acoustic or dynamic load cases',
 ]);
+const RESIDUAL_DISTRIBUTION = 'pro-rata with the primary structure: same centroid, inertia scaled by (primary + residual) / primary; applied once';
 const LEG_GAPS = Object.freeze([...QUALIFICATION_GAPS, 'no column (Euler) buckling: catalog has no modulus', 'no hinge / lock sizing']);
 
 // ---------------------------------------------------------------------------- material
@@ -146,23 +151,41 @@ function buildShellPart(definition, v, options) {
       knockdown: v.stabilityKnockdown,
       minGauge: v.minGauge,
     });
-    const faceTotal = solved.thickness; // thickness of load-carrying skin (both faces together for a sandwich)
+    const faceThickness = solved.thickness; // per face sheet (the single skin for a monocoque)
+    const faceSheetCount = faceCount;
+    const faceSheetsTotal = faceThickness * faceSheetCount;
     const coreThickness = construction === 'sandwich' ? v.coreThickness : 0;
     const coreDensity = construction === 'sandwich' ? v.coreDensity : 0;
-    const arealMass = densityKgM3 * faceTotal + coreDensity * coreThickness;
-    const totalThickness = faceTotal + coreThickness;
+    const faceArealMass = densityKgM3 * faceSheetsTotal;
+    const coreArealMass = coreDensity * coreThickness;
+    const arealMass = faceArealMass + coreArealMass;
+    const totalThickness = faceSheetsTotal + coreThickness;
     const equivalentDensity = arealMass / totalThickness;
     primaryProps = combineMassProperties(
       geo.shapes.map((shape) => shape.shellProperties({ thickness: totalThickness, density: equivalentDensity })),
     );
-    sizing = { construction, thicknessM: faceTotal, coreThicknessM: coreThickness, governing: solved.governing, lineLoadNPerM: solved.lineLoadNPerM, arealMassKgM2: arealMass };
-    const skinKg = primaryProps.mass * ((densityKgM3 * faceTotal) / arealMass);
+    sizing = construction === 'sandwich'
+      ? {
+        construction,
+        faceSheetThicknessM: faceThickness,
+        faceSheetCount,
+        faceSheetsTotalThicknessM: faceSheetsTotal,
+        coreThicknessM: coreThickness,
+        totalThicknessM: totalThickness,
+        faceSheetArealMassKgM2: faceArealMass,
+        coreArealMassKgM2: coreArealMass,
+        arealMassKgM2: arealMass,
+        governing: solved.governing,
+        lineLoadNPerM: solved.lineLoadNPerM,
+      }
+      : { construction, thicknessM: faceThickness, totalThicknessM: totalThickness, arealMassKgM2: arealMass, governing: solved.governing, lineLoadNPerM: solved.lineLoadNPerM };
+    const skinKg = primaryProps.mass * (faceArealMass / arealMass);
     physicalItems = construction === 'sandwich'
       ? [
-        { name: 'face sheets', massKg: skinKg, basis: `t_total ${(faceTotal * 1e3).toFixed(2)} mm, ${solved.governing} governs; ${material.id}` },
+        { name: 'face sheets', massKg: skinKg, basis: `${faceSheetCount} x ${(faceThickness * 1e3).toFixed(2)} mm per sheet, ${solved.governing} governs; ${material.id}` },
         { name: 'core', massKg: primaryProps.mass - skinKg, basis: `${(coreThickness * 1e3).toFixed(1)} mm at ${coreDensity} kg/m^3` },
       ]
-      : [{ name: 'skin', massKg: primaryProps.mass, basis: `t ${(faceTotal * 1e3).toFixed(2)} mm, ${solved.governing} governs; ${material.id}` }];
+      : [{ name: 'skin', massKg: primaryProps.mass, basis: `t ${(faceThickness * 1e3).toFixed(2)} mm, ${solved.governing} governs; ${material.id}` }];
   } else if (construction === 'lattice') {
     if (type !== 'cylinder') throw new RangeError(`${label}: lattice construction needs a cylinder geometry, got "${type}"`);
     const requiredArea = (v.axialLoad / fraction * v.safetyFactor) / (allowablePa * v.stabilityKnockdown * v.longeronCount);
@@ -171,8 +194,13 @@ function buildShellPart(definition, v, options) {
       radius: v.radius,
       length: v.length,
       longerons: { count: v.longeronCount, area: longeronArea },
-      hoops: { count: v.hoopCount, area: longeronArea * v.hoopAreaRatio },
-      diagonals: { count: v.diagonalCount, area: longeronArea * v.diagonalAreaRatio },
+      // count 0 disables a group (same rule in geometry.js); areas of disabled groups are not used.
+      hoops: { count: v.hoopCount ?? 0, area: longeronArea * (v.hoopAreaRatio ?? 0) },
+      diagonals: {
+        count: v.diagonalCount ?? 0,
+        area: longeronArea * (v.diagonalAreaRatio ?? 0),
+        ...(v.diagonalSweepAngle !== undefined ? { sweepAngle: v.diagonalSweepAngle } : {}),
+      },
     });
     primaryProps = frame.solidProperties(densityKgM3);
     sizing = { construction, longeronAreaM2: longeronArea, governing: requiredArea >= v.minLongeronArea ? 'load' : 'minGauge', members: frame.members.map((m) => ({ kind: m.kind, count: m.count, areaM2: m.area })) };
@@ -192,6 +220,7 @@ function buildShellPart(definition, v, options) {
   // The residual is spread like the shell (same centroid, same inertia radius), so a
   // negative correction can never create a negative mass item.
   const shellScaled = scaleProps(primaryProps, shellMassKg / primaryProps.mass);
+  sizing = { ...sizing, residualKg, residualDistribution: RESIDUAL_DISTRIBUTION };
   for (const item of physical) item.massKg *= fraction;
 
   const subsystems = subsystemItems(spec.subsystems ?? [], options.subsystemOverridesKg, label);
@@ -199,7 +228,7 @@ function buildShellPart(definition, v, options) {
     id: definition.id,
     physical,
     subsystems,
-    calibration: spec.calibration ?? null,
+    calibration: spec.calibration ? { ...spec.calibration, distribution: RESIDUAL_DISTRIBUTION } : null,
     massOverrideKg: options.massOverrideKg,
   });
 
@@ -245,11 +274,12 @@ function buildLegSet(definition, v, options) {
       Izz: n * (iPerp * s * s + iAxial * c * c + legMass * rc * rc),
     },
   };
+  // Residual applied ONCE to mass properties (pro-rata with the tubes); layer 1 keeps the pure tube mass.
   const tubes = { mass: tubes0.mass * tubeScale, centroidZ: tubes0.centroidZ, inertia: { Ixx: tubes0.inertia.Ixx * tubeScale, Iyy: tubes0.inertia.Iyy * tubeScale, Izz: tubes0.inertia.Izz * tubeScale } };
 
-  const physical = [{ name: 'strut tubes', massKg: tubes.mass, basis: `${n} x tube D ${(v.outerDiameter * 1e3).toFixed(0)} mm, wall ${(wall * 1e3).toFixed(2)} mm (${wall > requiredWall ? 'minGauge' : 'load'} governs); ${material.id}` }];
+  const physical = [{ name: 'strut tubes', massKg: tubeKg, basis: `${n} x tube D ${(v.outerDiameter * 1e3).toFixed(0)} mm, wall ${(wall * 1e3).toFixed(2)} mm (${wall > requiredWall ? 'minGauge' : 'load'} governs); ${material.id}` }];
   const subsystems = subsystemItems(spec.subsystems ?? [], options.subsystemOverridesKg, label);
-  const report = buildMassReport({ id: definition.id, physical, subsystems, calibration: spec.calibration ?? null, massOverrideKg: options.massOverrideKg });
+  const report = buildMassReport({ id: definition.id, physical, subsystems, calibration: spec.calibration ? { ...spec.calibration, distribution: RESIDUAL_DISTRIBUTION } : null, massOverrideKg: options.massOverrideKg });
 
   const items = [tubes];
   for (const item of report.layers.subsystems.items) {
@@ -262,7 +292,7 @@ function buildLegSet(definition, v, options) {
     material,
     allowablePa,
     allowableBasis: basis,
-    sizing: { construction: 'strut', strutLoadN: strutLoad, wallM: wall, governing: wall > requiredWall ? 'minGauge' : 'load', legMassKg: legMass },
+    sizing: { construction: 'strut', residualKg, residualDistribution: RESIDUAL_DISTRIBUTION, strutLoadN: strutLoad, wallM: wall, governing: wall > requiredWall ? 'minGauge' : 'load', legMassKg: legMass },
     gaps: LEG_GAPS,
   });
 }
@@ -312,7 +342,13 @@ export function buildStructure(definition, input = {}, options = {}) {
   if (!isObject(definition) || !isObject(definition.geometry) || !isObject(definition.structure)) {
     throw new TypeError('buildStructure: pass a part definition with `geometry` and `structure` objects');
   }
-  const values = resolveParams(definition.params, input, { subject: `structure "${definition.id}" parameters` });
+  // A registry hands over a defined schema; a plain JSON definition carries the raw spec.
+  const schema = Array.isArray(definition.params?.keys) ? definition.params : defineSchema(definition.params, { subject: `structure "${definition.id}" schema` });
+  // resolveRef makes `ref` params (material ids) real: an unknown id is a ValidationError.
+  const values = resolveParams(schema, input, {
+    subject: `structure "${definition.id}" parameters`,
+    resolveRef: resolveMaterialRef,
+  });
   const type = definition.geometry.type;
   if (type === 'legSet') return buildLegSet(definition, values, options);
   if (SHELL_TYPES.has(type)) return buildShellPart(definition, values, options);

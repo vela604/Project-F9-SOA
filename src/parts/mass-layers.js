@@ -10,6 +10,7 @@
 // disagreement stays visible). Every number says which layer and which source produced it.
 //
 // errorPct is (model - expected) / expected * 100, where expected is the published value:
+// Layer 1 never includes the residual; layeredKg = physical + subsystems + residual exactly once.
 //   errorPctBeforeResidual uses layers 1+2 only (how good the physics is),
 //   errorPctAfterResidual uses layers 1+2+3 (how well the stored correction still fits).
 
@@ -88,6 +89,8 @@ export function buildMassReport({ id, physical = [], subsystems = [], calibratio
       sourceUrl: calibration.sourceUrl ?? null,
       evidence: String(calibration.evidence ?? 'not established'),
       note: String(calibration.note ?? ''),
+      // how the part's mass properties spread this residual (set by the part builder)
+      distribution: String(calibration.distribution ?? 'not stated'),
     });
   }
 
