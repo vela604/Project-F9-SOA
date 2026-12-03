@@ -133,15 +133,37 @@ export function buildRcsLayout(definition, { engineLookup = getEngine } = {}) {
 /** Validate a built layout; never throws. Checks ids, counts, unit directions, hull fit. */
 export function validateRcsLayout(layout) {
   const errors = [];
-  const fail = (code, message) => errors.push({ path: layout?.id ?? 'layout', code, message: `${layout.id}: ${message}` });
   if (layout === null || typeof layout !== 'object' || !Array.isArray(layout.thrusters)) {
     return { ok: false, errors: [{ path: 'layout', code: 'malformed_layout', message: 'layout: must be an object with a thrusters array' }] };
   }
+  const layoutId = typeof layout.id === 'string' && layout.id.length > 0 ? layout.id : 'layout';
+  const fail = (code, message) => errors.push({ path: layoutId, code, message: `${layoutId}: ${message}` });
+  if (typeof layout.id !== 'string' || !ID_PATTERN.test(layout.id)) fail('bad_layout_id', `layout id "${layoutId}" is malformed`);
+  if (layout.thrusters.length === 0) fail('empty_thrusters', 'thrusters must not be empty');
+  if (layout.hullRadiusM !== null && layout.hullRadiusM !== undefined
+      && (typeof layout.hullRadiusM !== 'number' || !Number.isFinite(layout.hullRadiusM) || layout.hullRadiusM <= 0)) {
+    fail('bad_hull_radius', 'hullRadiusM must be null or a finite number > 0');
+  }
+  if (layout.expect?.totalThrusters != null
+      && (!Number.isInteger(layout.expect.totalThrusters) || layout.expect.totalThrusters < 0)) {
+    fail('bad_thruster_count', 'expect.totalThrusters must be an integer >= 0');
+  }
   const seen = new Set();
+  const seenUids = new Set();
   for (const t of layout.thrusters) {
-    if (t === null || typeof t !== 'object' || t.position == null || t.direction == null) { fail('malformed_thruster', 'a thruster entry is malformed'); continue; }
+    if (t === null || typeof t !== 'object' || t.position === null || typeof t.position !== 'object'
+        || t.direction === null || typeof t.direction !== 'object') {
+      fail('malformed_thruster', 'a thruster entry is malformed'); continue;
+    }
+    if (typeof t.id !== 'string' || !ID_PATTERN.test(t.id)) fail('bad_thruster_id', `thruster id "${String(t.id)}" is malformed`);
     if (seen.has(t.id)) fail('duplicate_thruster_id', `thruster id "${t.id}" is not unique`);
     seen.add(t.id);
+    if (typeof t.uid !== 'string' || t.uid.length === 0) fail('bad_thruster_uid', `thruster "${t.id}" needs a non-empty uid`);
+    else {
+      if (seenUids.has(t.uid)) fail('duplicate_thruster_uid', `thruster uid "${t.uid}" is not unique`);
+      seenUids.add(t.uid);
+    }
+    if (typeof t.engineId !== 'string' || t.engineId.length === 0) fail('bad_engine_id', `thruster "${t.id}" needs an engineId`);
     const { x, y, z } = t.direction;
     if (![t.position.x, t.position.y, t.position.z, x, y, z].every(Number.isFinite)) fail('non_finite', `thruster "${t.id}" has a non-finite value`);
     if (Math.abs(Math.hypot(x, y, z) - 1) > DEFAULTS.tolerance.absolute) fail('direction_not_unit', `thruster "${t.id}" direction is not a unit vector`);
@@ -149,9 +171,12 @@ export function validateRcsLayout(layout) {
   if (layout.expect?.totalThrusters != null && layout.thrusters.length !== layout.expect.totalThrusters) {
     fail('thruster_count', `expected ${layout.expect.totalThrusters} thrusters, found ${layout.thrusters.length}`);
   }
-  if (layout.hullRadiusM !== null) {
+  if (typeof layout.hullRadiusM === 'number' && Number.isFinite(layout.hullRadiusM) && layout.hullRadiusM > 0) {
     for (const t of layout.thrusters) {
-      if (Math.hypot(t.position.y, t.position.z) > layout.hullRadiusM + DEFAULTS.tolerance.absolute) fail('hull_fit', `thruster "${t.id}" lies outside the hull radius`);
+      if (t?.position && Number.isFinite(t.position.y) && Number.isFinite(t.position.z)
+          && Math.hypot(t.position.y, t.position.z) > layout.hullRadiusM + DEFAULTS.tolerance.absolute) {
+        fail('hull_fit', `thruster "${t.id}" lies outside the hull radius`);
+      }
     }
   }
   return { ok: errors.length === 0, errors };
@@ -167,6 +192,8 @@ export function validateRcsLayout(layout) {
 export function rcsWrench(layout, duties, { ambientPressurePa, comM = { x: 0, y: 0, z: 0 }, acceptLegacy = false, overrides = {} } = {}) {
   const bad = (what) => { throw new RangeError(`rcsWrench: ${what}`); };
   if (layout === null || typeof layout !== 'object' || !Array.isArray(layout.thrusters)) throw new TypeError('rcsWrench: layout must be a built RCS layout');
+  const layoutValidation = validateRcsLayout(layout);
+  if (!layoutValidation.ok) throw new ValidationError('rcs wrench layout', layoutValidation.errors);
   if (duties === null || typeof duties !== 'object' || Array.isArray(duties)) throw new TypeError('rcsWrench: duties must be an object { thrusterId: fraction }');
   if (typeof ambientPressurePa !== 'number' || !Number.isFinite(ambientPressurePa) || ambientPressurePa < 0) bad(`ambientPressurePa must be a finite number >= 0 [Pa] (no default is assumed), got ${String(ambientPressurePa)}`);
   if (comM === null || typeof comM !== 'object' || !['x', 'y', 'z'].every((k) => typeof comM[k] === 'number' && Number.isFinite(comM[k]))) bad('comM must be { x, y, z } of finite numbers [m]');
@@ -207,3 +234,62 @@ export const getRcsLayout = (id) => (typeof id === 'string' ? CATALOG.get(id) : 
 export const hasRcsLayout = (id) => typeof id === 'string' && CATALOG.has(id);
 export const listRcsLayoutIds = () => Object.freeze([...CATALOG.keys()]);
 export const listRcsLayouts = () => Object.freeze([...CATALOG.values()]);
+
+
+/**
+ * Evaluate per-thruster control commands and return the resulting vehicle wrench.
+ *
+ * Commands:
+ *   { mode: 'duty', duty }                         continuous/averaged mass-flow fraction [0,1]
+ *   { mode: 'pwm', duty, frequencyHz, phaseS? }   ideal binary valve pulse at simulation time
+ *   { mode: 'force', forceN }                     requested thrust magnitude along the thruster's fixed direction
+ *
+ * PWM is an ideal deterministic valve gate; valve lag, minimum impulse bit and pulse transients
+ * are not modelled. Direct force is per thruster, not a 6-DOF vehicle-wrench allocator.
+ */
+export function rcsWrenchFromCommands(layout, commands, {
+  ambientPressurePa, timeS, comM = { x: 0, y: 0, z: 0 }, acceptLegacy = false, overrides = {},
+} = {}) {
+  if (commands === null || typeof commands !== 'object' || Array.isArray(commands)) {
+    throw new TypeError('rcsWrenchFromCommands: commands must be an object keyed by thruster id');
+  }
+  const duties = {};
+  for (const [id, command] of Object.entries(commands)) {
+    const thruster = layout?.thrusters?.find((item) => item.id === id);
+    if (!thruster) throw new RangeError('rcsWrenchFromCommands: unknown thruster ' + id);
+    if (command === null || typeof command !== 'object') throw new TypeError('rcsWrenchFromCommands: command for ' + id + ' must be an object');
+    if (command.mode === 'duty') {
+      if (typeof command.duty !== 'number' || !Number.isFinite(command.duty) || command.duty < 0 || command.duty > 1) {
+        throw new RangeError('rcsWrenchFromCommands: duty for ' + id + ' must be finite and in [0, 1]');
+      }
+      duties[id] = command.duty;
+    } else if (command.mode === 'pwm') {
+      const { duty, frequencyHz } = command;
+      const phaseS = command.phaseS ?? 0;
+      if (typeof duty !== 'number' || !Number.isFinite(duty) || duty < 0 || duty > 1) throw new RangeError('rcsWrenchFromCommands: PWM duty for ' + id + ' must be finite and in [0, 1]');
+      if (typeof frequencyHz !== 'number' || !Number.isFinite(frequencyHz) || frequencyHz <= 0) throw new RangeError('rcsWrenchFromCommands: PWM frequency for ' + id + ' must be finite and > 0 Hz');
+      if (typeof phaseS !== 'number' || !Number.isFinite(phaseS) || phaseS < 0 || phaseS >= 1 / frequencyHz) throw new RangeError('rcsWrenchFromCommands: phaseS for ' + id + ' must be in [0, period)');
+      if (typeof timeS !== 'number' || !Number.isFinite(timeS) || timeS < 0) throw new RangeError('rcsWrenchFromCommands: PWM commands require finite timeS >= 0');
+      const periodS = 1 / frequencyHz;
+      const phase = (timeS + phaseS) % periodS;
+      duties[id] = phase < duty * periodS ? 1 : 0;
+    } else if (command.mode === 'force') {
+      const forceN = command.forceN;
+      if (typeof forceN !== 'number' || !Number.isFinite(forceN) || forceN < 0) throw new RangeError('rcsWrenchFromCommands: forceN for ' + id + ' must be finite and >= 0');
+      if (forceN === 0) {
+        duties[id] = 0;
+      } else {
+        const engine = resolveEngine(thruster.engineId, { acceptLegacy, overrides });
+        const full = engineThrust(engine, { massFlowFraction: 1, ambientPressurePa });
+        if (!(full.thrustN > 0) || forceN > full.thrustN + DEFAULTS.tolerance.absolute) {
+          throw new RangeError('rcsWrenchFromCommands: requested ' + forceN + ' N for ' + id + ' exceeds available thrust ' + full.thrustN + ' N');
+        }
+        // Invert F = fraction * mdot_max * Ve_vac - Pa * Ae.
+        duties[id] = Math.min(1, (forceN + full.pressureLossN) / full.vacuumThrustN);
+      }
+    } else {
+      throw new TypeError('rcsWrenchFromCommands: ' + id + ' mode must be duty, pwm or force');
+    }
+  }
+  return { ...rcsWrench(layout, duties, { ambientPressurePa, comM, acceptLegacy, overrides }), duties };
+}

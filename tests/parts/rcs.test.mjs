@@ -1,5 +1,5 @@
 import { test, assert } from '../harness.mjs';
-import { getRcsLayout, listRcsLayoutIds, buildRcsLayout, rcsWrench, defineSeparationPusher } from '../../src/parts/rcs.js';
+import { getRcsLayout, listRcsLayoutIds, buildRcsLayout, validateRcsLayout, rcsWrench, rcsWrenchFromCommands, defineSeparationPusher } from '../../src/parts/rcs.js';
 import { RCS_LAYOUT_DEFINITIONS } from '../../src/parts/rcs-data.js';
 import { listEngineIds } from '../../src/parts/engines.js';
 import { ActuatorDataError } from '../../src/parts/actuators.js';
@@ -59,4 +59,64 @@ test('rcs: a gimbal-capable engine is not accepted as an RCS thruster', () => {
 test('rcs: catalog ids and frozen records', () => {
   assert.deepEqual(listRcsLayoutIds(), ['generic-gn2-acs-reference']);
   assert.ok(Object.isFrozen(layout()) && Object.isFrozen(layout().thrusters));
+});
+
+
+test('rcs: validator rejects malformed layouts, malformed thrusters and invalid hull radii without throwing', () => {
+  assert.equal(validateRcsLayout(null).ok, false);
+  const l = layout();
+  assert.equal(validateRcsLayout({ ...l, hullRadiusM: NaN }).ok, false);
+  assert.equal(validateRcsLayout({ ...l, hullRadiusM: 0 }).ok, false);
+  assert.ok(validateRcsLayout({ ...l, thrusters: [null] }).errors.some((e) => e.code === 'malformed_thruster'));
+  assert.ok(validateRcsLayout({ ...l, thrusters: [l.thrusters[0], l.thrusters[0]] }).errors.some((e) => e.code === 'duplicate_thruster_id'));
+});
+
+test('rcs: builder rejects duplicate cluster identities and duplicate thruster suffixes', () => {
+  const definition = RCS_LAYOUT_DEFINITIONS[0];
+  const c = definition.clusters[0];
+  assert.throws(() => buildRcsLayout({ ...definition, clusters: [c, { ...c }] }), ValidationError);
+  assert.throws(() => buildRcsLayout({
+    ...definition,
+    clusters: [{ ...c, thrusters: [c.thrusters[0], { ...c.thrusters[0] }] }],
+  }), ValidationError);
+});
+
+test('rcs: wrench rejects malformed duties, ambient pressure and centre of mass', () => {
+  const l = layout();
+  for (const duties of [null, [], { 'c1-out': NaN }, { 'c1-out': Infinity }, { 'c1-out': -0.01 }, { 'c1-out': 1.01 }, { missing: 0.5 }]) {
+    assert.throws(() => rcsWrench(l, duties, { ambientPressurePa: 0 }), (e) => e instanceof TypeError || e instanceof RangeError);
+  }
+  assert.throws(() => rcsWrench(l, { 'c1-out': 0.5 }, { ambientPressurePa: NaN }), RangeError);
+  assert.throws(() => rcsWrench(l, { 'c1-out': 0.5 }, { ambientPressurePa: 0, comM: { x: 0, y: NaN, z: 0 } }), RangeError);
+});
+
+test('rcs: duty commands match the continuous wrench API', () => {
+  const l = layout();
+  const direct = rcsWrench(l, { 'c1-out': 0.35 }, { ambientPressurePa: 0 });
+  const command = rcsWrenchFromCommands(l, { 'c1-out': { mode: 'duty', duty: 0.35 } }, { ambientPressurePa: 0 });
+  assert.deepEqual(command.force, direct.force);
+  assert.deepEqual(command.torque, direct.torque);
+  assert.deepEqual(command.duties, { 'c1-out': 0.35 });
+});
+
+test('rcs: PWM commands produce deterministic on/off thrust at the requested phase', () => {
+  const l = layout();
+  const on = rcsWrenchFromCommands(l, { 'c1-out': { mode: 'pwm', duty: 0.5, frequencyHz: 10 } }, { ambientPressurePa: 0, timeS: 0.02 });
+  const off = rcsWrenchFromCommands(l, { 'c1-out': { mode: 'pwm', duty: 0.5, frequencyHz: 10 } }, { ambientPressurePa: 0, timeS: 0.07 });
+  assert.ok(on.force.y > 0);
+  assert.equal(off.force.y, 0);
+  assert.equal(on.duties['c1-out'], 1);
+  assert.equal(off.duties['c1-out'], 0);
+  assert.throws(() => rcsWrenchFromCommands(l, { 'c1-out': { mode: 'pwm', duty: 0.5, frequencyHz: 0 } }, { ambientPressurePa: 0, timeS: 0 }), RangeError);
+  assert.throws(() => rcsWrenchFromCommands(l, { 'c1-out': { mode: 'pwm', duty: 0.5, frequencyHz: 10 } }, { ambientPressurePa: 0 }), RangeError);
+});
+
+test('rcs: direct force commands solve the mass-flow fraction for the requested per-thruster force', () => {
+  const l = layout();
+  const requested = 0.04;
+  const result = rcsWrenchFromCommands(l, { 'c1-out': { mode: 'force', forceN: requested } }, { ambientPressurePa: 0 });
+  assert.ok(Math.abs(result.force.y - requested) < 1e-12);
+  assert.ok(Math.abs(result.duties['c1-out'] - 0.4) < 1e-12);
+  assert.throws(() => rcsWrenchFromCommands(l, { 'c1-out': { mode: 'force', forceN: 1 } }, { ambientPressurePa: 0 }), RangeError);
+  assert.throws(() => rcsWrenchFromCommands(l, { 'c1-out': { mode: 'force', forceN: -1 } }, { ambientPressurePa: 0 }), RangeError);
 });

@@ -263,3 +263,24 @@ test('engine thrust: no default ambient pressure is assumed', () => {
   assert.throws(() => engineThrust('merlin-1d', { massFlowFraction: 1 }), EngineDataError);
   assert.throws(() => engineThrust('merlin-1d', { massFlowFraction: 1, ambientPressurePa: undefined }), EngineDataError);
 });
+
+
+test('engines: current V3 records do not inherit unverified 2024 throttle, transient, ignition or gimbal limits', () => {
+  const sl = getEngine('raptor-3');
+  const vac = getEngine('raptor-3-vacuum');
+  for (const e of [sl, vac]) {
+    assert.equal(e.performance.mixtureRatio.value, null, e.id + ': current mixture ratio must remain unknown');
+    assert.equal(e.throttle.min.value, null, e.id + ': current minimum throttle must remain unknown');
+    assert.equal(e.throttle.rateUp.value, null);
+    assert.equal(e.throttle.rateDown.value, null);
+    assert.equal(e.transients.startup.duration.value, null);
+    assert.equal(e.transients.shutdown.duration.value, null);
+    assert.equal(e.ignition.limit.value, null);
+    assert.equal(e.ignition.restartCapable.value, null, 'a redesigned ignition system does not itself establish relight capability');
+    assert.equal(e.gimbal.maxAngle.value, null);
+    assert.equal(e.gimbal.maxRate.value, null);
+    assert.equal(e.gimbal.maxAccel.value, null);
+  }
+  assert.equal(sl.gimbal.capable, true, 'the layout uses this engine type in gimballed slots; its numeric envelope remains unknown');
+  assert.equal(vac.gimbal.capable, false);
+});
