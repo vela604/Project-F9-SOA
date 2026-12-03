@@ -177,14 +177,34 @@ export function newtonianAxisymmetricShape(segments, alphaDeg, { nz = 64, nphi =
     CN.push(negligible ? 0 : sumN / planform);
     XCP.push(negligible ? null : sumM / sumN / length);
   }
-  // XCP is a 0/0 limit where CN = 0 (alpha = 0 or 180): take the nearest defined neighbour.
+  // XCP is undefined where the resultant normal force is zero (notably alpha = 0/180).
+  // Use the nearest station where XCP is defined. Ties prefer lower alpha.
+  // Do not mask non-finite computed values.
+  const definedXcp = [];
+  for (let i = 0; i < XCP.length; i += 1) {
+    if (XCP[i] === null) continue;
+    if (!Number.isFinite(XCP[i])) {
+      throw new RangeError(`axisymmetric profile produced non-finite XCP at alpha = ${alphaDeg[i]} deg`);
+    }
+    definedXcp.push(i);
+  }
+  if (definedXcp.length === 0) {
+    throw new RangeError('axisymmetric profile has no alpha station with a defined centre of pressure');
+  }
   for (let i = 0; i < XCP.length; i += 1) {
     if (XCP[i] !== null) continue;
-    let j = i;
-    while (j < XCP.length && XCP[j] === null) j += 1;
-    XCP[i] = j < XCP.length ? XCP[j] : null;
+    let nearest = definedXcp[0];
+    let distance = Math.abs(nearest - i);
+    for (let k = 1; k < definedXcp.length; k += 1) {
+      const candidate = definedXcp[k];
+      const candidateDistance = Math.abs(candidate - i);
+      if (candidateDistance < distance) {
+        nearest = candidate;
+        distance = candidateDistance;
+      }
+    }
+    XCP[i] = XCP[nearest];
   }
-  for (let i = XCP.length - 1; i >= 0; i -= 1) if (XCP[i] === null) XCP[i] = XCP[i + 1];
   return { axialArea, planformArea: planform, length, maxRadius: rMax, CA, CN, XCP };
 }
 

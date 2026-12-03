@@ -78,10 +78,9 @@ audio, accounts/backend.
 ### 4.1 Folder & repo layout
 
 ```
-<parent>/PnI/              PROJECT-F9_3D_PLAN.md IMPLEMENTATION_STEPS.md PROTOCOL.md STATE.md
-                           tools/bundle.mjs            (planning files; outside the repo)
-<parent>/_bundle/          generated upload bundles  (S08a-V2__<flat-name>)
-<parent>/Project-F9-SOA/   ← git repo root:
+<parent>/Project-F9-SOA/  ← git repo root:
+  PnI/                     planning files and tools/bundle.mjs
+  _bundle/                 generated upload bundles (git-ignored)
 package.json           (type: module; scripts: serve, test, check)
 tools/                 check-constants.mjs  check-boundaries.mjs  serve.mjs
 src/

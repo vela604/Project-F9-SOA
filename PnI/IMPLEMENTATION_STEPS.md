@@ -1,8 +1,8 @@
 # IMPLEMENTATION_STEPS — Milestone M1 (Simulator)
 
-How to use: see `PROTOCOL.md`. In short: pick the next step, run
-`node PnI/tools/bundle.mjs S08` from the parent folder (Termux), upload the files
-`_bundle/S08-V<n>__*` and paste `_bundle/S08-V<n>__PROMPT.md`. Each step is sized to finish
+How to use: see `PnI/PROTOCOL.md`. In short: from the repository root, run
+`node PnI/tools/bundle.mjs S08a --strip`, then upload the generated
+`_bundle/S08a-V<n>__*` files and its `PROMPT.md`. Each step is sized to finish
 in **one chat session**. If a step is too big for your remaining limit, split it as `S08a / S08b`
 at a green checkpoint and note it in `STATE.md`.
 
@@ -184,24 +184,27 @@ file: package.json
 
 **Context**
 ```context
-doc: PROJECT-F9_3D_PLAN.md#2,4,5
+doc: PROJECT-F9_3D_PLAN.md#2,4.3,5
 file: src/parts/registry.js
 file: src/parts/schema.js:91-118
-file: src/parts/schema.js:303-662
-file: src/parts/structures.js:1-60
-file: src/parts/structures.js:285-369
-file: src/parts/tanks.js:1-118
-file: src/parts/tanks.js:953-1057
-file: src/math/geometry.js:450-590
-file: src/math/mat3.js
-file: src/math/quat.js:142-180
-file: src/math/quat.js:298-325
-file: data/parts/f9b5-structures.json
+file: src/parts/schema.js:500-650
+file: src/parts/structures.js:89-240
+file: src/parts/structures.js:285-370
+file: src/parts/tanks.js:1-35
+file: src/parts/tanks.js:953-1058
+file: src/math/geometry.js:457-565
+file: src/math/mat3.js:1-112
+file: src/math/mat3.js:173-258
+file: src/math/quat.js:118-180
+file: src/math/quat.js:298-313
+file: data/parts/f9b5-structures.json:1-52
 file: tests/harness.mjs
 file: tests/run.mjs
-file: tests/parts/structures.test.mjs:1-110
-file: tests/parts/tanks.test.mjs:125-260
-file: tests/math/geometry.test.mjs:140-288
+file: tests/parts/structures.test.mjs:1-45
+file: tests/parts/structures.test.mjs:245-260
+file: tests/parts/tanks.test.mjs:218-239
+file: tests/math/geometry.test.mjs:184-201
+file: tests/math/geometry.test.mjs:272-288
 file: package.json
 ```
 
@@ -242,17 +245,26 @@ file: package.json
 **Context**
 ```context
 doc: PROJECT-F9_3D_PLAN.md#2,4
-file: src/vehicle/assembly.js
-file: src/vehicle/massprops.js
-file: src/parts/tanks.js:90-118
-file: src/parts/tanks.js:953-1057
-file: src/parts/engines.js
-file: src/parts/propellants.js
-file: src/parts/provenance.js
+file: src/vehicle/assembly.js:111-145
+file: src/vehicle/assembly.js:147-180
+file: src/vehicle/assembly.js:293-309
+file: src/vehicle/assembly.js:391-396
+file: src/vehicle/massprops.js:18-52
+file: src/vehicle/massprops.js:327-388
+file: src/parts/tanks.js:862-1058
+file: src/parts/engines.js:82-110
+file: src/parts/engines.js:213-362
+file: src/parts/engines.js:438-559
+file: src/parts/engine-data.js:100-130
+file: src/parts/engine-data.js:546-580
+file: src/parts/engine-data.js:672-700
+file: src/parts/engine-data.js:736-747
+file: src/parts/propellants.js:1-48
+file: src/parts/propellants.js:130-188
+file: src/parts/propellants.js:190-480
+file: src/parts/propellants.js:590-677
 file: tests/harness.mjs
 file: tests/run.mjs
-file: tests/parts/propellants.test.mjs
-file: tests/parts/engines.test.mjs
 file: package.json
 ```
 
@@ -266,9 +278,23 @@ material limits), starter coefficient data with sources/uncertainty notes.
 and pitch-stability sanity tests; supersonic and subsonic continuity tests.
 ```context
 doc: PROJECT-F9_3D_PLAN.md#4,6,12,13
-glob: src/vehicle/*.js
-glob: src/parts/*.js
+file: src/vehicle/assembly.js
+file: src/parts/registry.js
+file: src/parts/materials.js:1-137
+file: src/parts/materials.js:165-210
+file: src/parts/materials.js:265-325
+file: src/parts/materials.js:639-663
 file: src/world/atmosphere-us76.js
+file: src/config/constants.js
+file: src/math/vec3.js
+file: src/math/quat.js:153-180
+file: src/math/interp.js
+file: src/math/geometry.js:297-465
+file: data/parts/f9b5-structures.json
+file: tests/harness.mjs
+file: tests/vehicle/assembly.test.mjs:1-100
+file: tests/parts/materials.test.mjs:1-80
+file: package.json
 ```
 
 ## S10 — Vehicle data & stack builder (F9B5, FH, legacy)  [M]

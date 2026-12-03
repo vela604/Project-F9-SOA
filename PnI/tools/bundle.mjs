@@ -32,8 +32,8 @@ import { fileURLToPath } from 'node:url';
 
 // ---- the only place folder names / defaults live ----
 const CFG = {
-  repoDir: 'Project-F9-SOA',
-  oldRepoDir: 'Project-Falcon-9',
+  repoDir: '.',
+  oldRepoDir: '../Project-Falcon-9',
   outDir: '_bundle',
   stepsFile: 'IMPLEMENTATION_STEPS.md',
   alwaysDocs: ['PROTOCOL.md', 'STATE.md'],
@@ -42,7 +42,7 @@ const CFG = {
 };
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PNI = path.resolve(HERE, '..');            // PnI/
-const PARENT = path.resolve(PNI, '..');          // folder holding PnI, repo, _bundle
+const PARENT = path.resolve(PNI, '..');          // repository root
 const STEPS_FILE = CFG.stepsFile;
 const ALWAYS_DOCS = CFG.alwaysDocs;
 const SKIP_DIRS = new Set(CFG.skipDirs);
@@ -74,9 +74,9 @@ function usage() {
 if (!opts.step && !opts.clean) { usage(); process.exit(2); }
 if (opts.extra && !opts.step) { console.error('--extra needs a step id (adds to that step\'s latest version)'); process.exit(2); }
 
-const REPO = path.resolve(opts.repo ? path.resolve(process.cwd(), opts.repo) : path.join(PARENT, process.env.F9_REPO || CFG.repoDir));
-const OLD_REPO = path.resolve(opts.old || process.env.OLD_REPO || path.join(PARENT, CFG.oldRepoDir));
-const OUT = path.resolve(opts.out ? path.resolve(process.cwd(), opts.out) : path.join(PARENT, CFG.outDir));
+const REPO = path.resolve(opts.repo ? path.resolve(process.cwd(), opts.repo) : path.resolve(PARENT, process.env.F9_REPO || CFG.repoDir));
+const OLD_REPO = path.resolve(opts.old ? path.resolve(process.cwd(), opts.old) : (process.env.OLD_REPO ? path.resolve(process.env.OLD_REPO) : path.resolve(PARENT, CFG.oldRepoDir)));
+const OUT = path.resolve(opts.out ? path.resolve(process.cwd(), opts.out) : path.resolve(PARENT, CFG.outDir));
 
 // ---------------------------------------------------------------- helpers
 const rd = (p) => fs.readFileSync(p, 'utf8');
@@ -173,11 +173,7 @@ function loadStep(stepId) {
   lines.forEach((ln, i) => { const m = ln.match(/^## (S\d+[a-z]?)\b/); if (m) heads.push({ i, id: m[1] }); });
   let h = heads.find((x) => x.id.toLowerCase() === stepId.toLowerCase());
   let note = '';
-  if (!h) {                                   // S08a -> fall back to S08
-    const base = stepId.replace(/[a-z]$/i, '');
-    h = heads.find((x) => x.id.toLowerCase() === base.toLowerCase());
-    if (h) note = `(No separate "${stepId}" section — using "${base}"; do only the "${stepId}" part as noted in STATE.md.)`;
-  }
+
   if (!h) throw new Error(`Step "${stepId}" not found in ${STEPS_FILE}. Known: ${heads.map((x) => x.id).join(', ')}`);
   const next = lines.findIndex((ln, i) => i > h.i && /^(## |# )/.test(ln));
   const section = lines.slice(h.i, next === -1 ? lines.length : next).join('\n').replace(/\n---\s*$/, '');

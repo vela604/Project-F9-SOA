@@ -8,15 +8,14 @@ without re-uploading the whole repo.
 
 ```
 <parent>/
-  PnI/                  planning files: PROJECT-F9_3D_PLAN.md, IMPLEMENTATION_STEPS.md,
-                        PROTOCOL.md, STATE.md, tools/bundle.mjs      (NOT inside the repo)
-  Project-F9-SOA/       git repo root (src/, tests/, tools/ for check scripts, package.json ...)
-  _bundle/              generated upload bundles, files named  S08a-V2__<flat-name>
+  Project-F9-SOA/       git repo root:
+    PnI/                planning files and tools/bundle.mjs
+    _bundle/            generated upload bundles (git-ignored)
   Project-Falcon-9/     old 2D repo (optional reference)
 ```
 `S08a-V2__` = step id + bundle version (V1, V2, ... a new version per run; old ones are kept).
 A `__` inside a flat name stands for `/` (e.g. `S08a-V2__src__parts__tank.js` = `src/parts/tank.js`).
-Files in `PnI/` are edited in `PnI/` (not in the repo); code goes to `Project-F9-SOA/`.
+Planning files in `Project-F9-SOA/PnI/` are inside the repo; generated bundles in `Project-F9-SOA/_bundle/` are git-ignored.
 
 ## 1. File roles
 
@@ -70,8 +69,8 @@ Also update the status table (`STATE.md → Step status`) and, if relevant, *Ope
 ## 4. Starting a step (the user's routine, in Termux)
 
 ```
-cd <parent>                                   # the folder that contains PnI/ and Project-F9-SOA/
-node PnI/tools/bundle.mjs S08a --strip        # builds _bundle/S08a-V<next>__* (works from any cwd)
+cd <parent>/Project-F9-SOA                  # repository root
+node PnI/tools/bundle.mjs S08a --strip        # builds _bundle/S08a-V<next>__* inside the repository
 ```
 Then in the AI chat: upload the files `_bundle/S08a-V<n>__*` and paste `S08a-V<n>__PROMPT.md`.
 The prompt already says what to read and what to deliver.
