@@ -106,7 +106,7 @@ test('exported objects are deeply frozen', () => {
 });
 
 test('defaults cover tolerances, recorder, UI, trails and dev server', () => {
-  assert.deepEqual(Object.keys(C.DEFAULTS), ['tolerance', 'recorder', 'ui', 'trail', 'devServer']);
+  assert.deepEqual(Object.keys(C.DEFAULTS), ['tolerance', 'angles', 'recorder', 'ui', 'trail', 'devServer']);
   const leaves = (v) => (typeof v === 'object' ? Object.values(v).flatMap(leaves) : [v]);
   for (const v of leaves(C.DEFAULTS)) {
     if (typeof v === 'number') assert.ok(v > 0);
