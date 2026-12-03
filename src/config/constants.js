@@ -225,6 +225,9 @@ export const DEFAULTS = deepFreeze({
     relative: 1e-9,
     quatNorm: 1e-9,
   },
+  angles: {
+  fullTurnDeg: 360,
+  },
   recorder: {
     rateHz: 10,
   },
