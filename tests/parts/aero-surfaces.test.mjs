@@ -431,6 +431,23 @@ test('machContinuityReport exposes gaps and real discontinuities instead of hidi
   assert.ok(Math.abs(above.CN - below.CN) > 0.5, 'a real discontinuity in the evidence is preserved, not smoothed');
 });
 
+test('planar zero-sideslip evidence is distinguished from unsupported spanwise flow', () => {
+  const p = plateSurface({ id: 'p', area: 2, chord: 1 });
+  const zeroSideslip = surfaceLoad(p, { flowDirLocal: unit(1, 0, 1), mach: 10 });
+  assert.equal(zeroSideslip.inDomain, true);
+  assert.equal(zeroSideslip.conditionsWithinEvidence, true);
+  assert.deepEqual(zeroSideslip.evidenceIssues, []);
+  assert.equal(zeroSideslip.withinEvidence, true);
+
+  const sideslip = surfaceLoad(p, { flowDirLocal: unit(1, 1, 1), mach: 10 });
+  assert.ok(Math.abs(sideslip.spanwiseFlow) > 0.5);
+  assert.equal(sideslip.inDomain, true, 'the coefficient axes themselves remain in-domain');
+  assert.equal(sideslip.conditionsWithinEvidence, false);
+  assert.ok(sideslip.evidenceIssues.includes('spanwise-flow-outside-evidence'));
+  assert.ok(sideslip.flags.includes('condition:spanwise-flow-outside-evidence'));
+  assert.equal(sideslip.withinEvidence, false);
+});
+
 test('Newtonian tables stay continuous between their own Mach nodes (interpolation continuity only)', () => {
   const s = cylinderSurface({ id: 'c', radius: 1, length: 3 });
   let prev = surfaceLoad(s, { flowDirLocal: [1, 0, 0], mach: 5 }).CN;

@@ -21,8 +21,9 @@
  *           the velocity component perpendicular to the axis (axisymmetric) or along the surface normal
  *           (planar). Force = q * sector * ( -CA*Sa*a_eff + CN*Sn*dirN ).
  *  Planar   alpha_signed = atan2(u . n_eff, u . a_eff); tables are indexed by |alpha_signed| (thin symmetric
- *           surface: CN odd, CA even in the signed angle). Spanwise flow (u . y) is IGNORED (tables are
- *           zero-sideslip data); it is reported as `spanwiseFlow`. Deflection delta is a rotation of the
+ *           surface: CN odd, CA even in the signed angle). Spanwise flow (u . y) is ignored by the
+ *           coefficient model (tables are zero-sideslip data), reported as `spanwiseFlow`, and explicitly
+ *           marked outside evidence when its magnitude exceeds the absolute tolerance. Deflection delta is a rotation of the
  *           (The in-plane direction (u.n, u.a) is all that is used; if its length is below tolerance, i.e. the flow is
  *           parallel to the hinge axis, alpha is taken as 0 instead of letting round-off pick an angle. The
  *           load does NOT otherwise scale with the in-plane fraction: no yaw/sweep model is established.)
@@ -42,7 +43,7 @@
  *           sets (Mach gap) the default 'bridge' blends the two edge values linearly in Mach and flags the
  *           result as unvalidated; policy 'refuse' throws. No extrapolation is ever performed.
  *           `inDomain` is about clamping only (a bridged value is still `inDomain`, so domainPolicy 'refuse' does
- *           not by itself refuse a bridge: gapPolicy does). `withinEvidence` = inDomain AND not bridged is the
+ *           not by itself refuse a bridge: gapPolicy does). `withinEvidence` also requires no unsupported surface condition is the
  *           flag that says "every coefficient came from tabulated evidence". Mach values within the table
  *           tolerance of an evidence edge (outer edges and edges that face a gap) are snapped to that edge so
  *           that Mach = speed / speedOfSound round-off does not flip a lookup into 'below'/'above'/'gap'.
@@ -474,7 +475,14 @@ export function surfaceLoad(surface, input) {
   const flags = [...hit.flags].sort();
   const bridged = flags.includes('mach:bridged-gap');
   const inDomain = !flags.some((f) => f !== 'mach:bridged-gap');
-  const withinEvidence = inDomain && !bridged;
+  const evidenceIssues = [];
+  if (surface.model === 'planar' && Math.abs(spanwiseFlow) > TOL_ABS) {
+    evidenceIssues.push('spanwise-flow-outside-evidence');
+  }
+  for (const issue of evidenceIssues) flags.push(`condition:${issue}`);
+  flags.sort();
+  const conditionsWithinEvidence = evidenceIssues.length === 0;
+  const withinEvidence = inDomain && !bridged && conditionsWithinEvidence;
   if (domainPolicy === 'refuse' && !inDomain) {
     fail('out_of_domain', `surface "${surface.id}": outside the evidence domain (${flags.join(', ')}) and domainPolicy is 'refuse'`);
   }
@@ -505,6 +513,8 @@ export function surfaceLoad(surface, input) {
     flags,
     inDomain,
     bridged,
+    conditionsWithinEvidence,
+    evidenceIssues: Object.freeze(evidenceIssues),
     withinEvidence,
     provenance: hit.provenance,
     reynoldsRange: hit.reynoldsRange,

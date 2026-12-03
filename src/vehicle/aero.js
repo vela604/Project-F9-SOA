@@ -26,7 +26,7 @@
  * SAFETY     Zero relative speed gives an exactly zero wrench and `status: 'no-relative-flow'`; angle of attack
  *            is derived with atan2 per surface, so 90 deg (and 0/180 deg) are regular. Coefficient evidence gaps
  *            and out-of-domain lookups are flagged per surface and summarised in `validity`:
- *            `allInDomain` is about clamping only; `allWithinEvidence` is true only when NO surface was clamped AND
+ *            `allInDomain` is about clamping only; `allWithinEvidence` also requires every declared surface condition to be within evidence
  *            none was bridged across a Mach gap, i.e. every coefficient came from tabulated evidence.
  * COEFFICIENTS `coefficients` is null whenever it cannot be stated; `coefficientsReason` says why
  *            ('no referenceArea supplied' | 'zero dynamic pressure' | 'no relative flow'), never silent.
@@ -118,7 +118,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
  *          gapPolicy?:'bridge'|'refuse', domainPolicy?:'clamp'|'refuse'}} [options]
  *        deflections: planar surface deflection [rad] by surface key; unlisted surfaces are at 0.
  * @returns see the file header; `surfaces[i]` = { key, partId, surfaceId, kind, setId, alpha, alphaSigned, mach,
- *   reynolds, reynoldsOutsideEvidence, CA, CN, XCP, force, cp, moment, flags, inDomain, bridged, withinEvidence, evidence,
+ *   reynolds, reynoldsOutsideEvidence, reynoldsEvidenceStatus, evidenceIssues, CA, CN, XCP, force, cp, moment, flags, inDomain, bridged, conditionsWithinEvidence, withinEvidence, evidence,
  *   confidence, spanwiseFlow } with force [N], cp [m] and moment [N m] in the body frame.
  */
 export function computeVehicleAero(assembly, flow, options = {}) {
@@ -149,7 +149,7 @@ export function computeVehicleAero(assembly, flow, options = {}) {
       centerOfPressure: null,
       centerOfPressureReason: 'no relative flow',
       surfaces: Object.freeze(records),
-      validity: Object.freeze({ allInDomain: true, allWithinEvidence: true, outOfDomain: Object.freeze([]), bridged: Object.freeze([]) }),
+      validity: Object.freeze({ allInDomain: true, allWithinEvidence: true, outOfDomain: Object.freeze([]), bridged: Object.freeze([]), outsideEvidence: Object.freeze([]) }),
       conventions: AERO_CONVENTIONS,
     });
   }
@@ -157,6 +157,7 @@ export function computeVehicleAero(assembly, flow, options = {}) {
   const u = Float64Array.of(flow.velocity[0] / speed, flow.velocity[1] / speed, flow.velocity[2] / speed);
   const outOfDomain = [];
   const bridged = [];
+  const outsideEvidence = [];
   for (const { key, part, surface } of surfaces) {
     const pose = assembly.transformOf(part.id);
     const qs = quat.multiply(new Float64Array(4), pose.orientation, surface.frame.orientation);
@@ -180,8 +181,24 @@ export function computeVehicleAero(assembly, flow, options = {}) {
     const reynolds = flow.viscosity === undefined ? null : (flow.density * speed * surface.referenceLength) / flow.viscosity;
     const rr = load.reynoldsRange;
     const reynoldsOutside = reynolds !== null && rr !== null ? reynolds < rr[0] || reynolds > rr[1] : null;
+    const evidenceIssues = [...load.evidenceIssues];
+    let reynoldsEvidenceStatus = 'not-specified';
+    if (rr !== null) {
+      if (reynolds === null) {
+        reynoldsEvidenceStatus = 'not-assessed';
+        evidenceIssues.push('reynolds-not-assessed');
+      } else if (reynoldsOutside) {
+        reynoldsEvidenceStatus = 'outside';
+        evidenceIssues.push('reynolds-outside-evidence');
+      } else {
+        reynoldsEvidenceStatus = 'within';
+      }
+    }
+    const withinEvidence = load.withinEvidence && evidenceIssues.length === 0;
+    const flags = [...new Set([...load.flags, ...evidenceIssues.map((issue) => `condition:${issue}`)])].sort();
     if (!load.inDomain) outOfDomain.push(key);
     if (load.bridged) bridged.push(key);
+    if (!withinEvidence) outsideEvidence.push(key);
     records.push(Object.freeze({
       key,
       partId: part.id,
@@ -193,16 +210,19 @@ export function computeVehicleAero(assembly, flow, options = {}) {
       mach,
       reynolds,
       reynoldsOutsideEvidence: reynoldsOutside,
+      reynoldsEvidenceStatus,
+      evidenceIssues: Object.freeze(evidenceIssues),
       CA: load.CA,
       CN: load.CN,
       XCP: load.XCP,
       force: f,
       cp,
       moment: m,
-      flags: Object.freeze(load.flags),
+      flags: Object.freeze(flags),
       inDomain: load.inDomain,
       bridged: load.bridged,
-      withinEvidence: load.withinEvidence,
+      conditionsWithinEvidence: load.conditionsWithinEvidence && evidenceIssues.length === 0,
+      withinEvidence,
       evidence: load.provenance.evidence,
       confidence: load.provenance.confidence,
       spanwiseFlow: load.spanwiseFlow,
@@ -250,9 +270,10 @@ export function computeVehicleAero(assembly, flow, options = {}) {
     surfaces: Object.freeze(records),
     validity: Object.freeze({
       allInDomain: outOfDomain.length === 0,
-      allWithinEvidence: outOfDomain.length === 0 && bridged.length === 0,
+      allWithinEvidence: outsideEvidence.length === 0,
       outOfDomain: Object.freeze(outOfDomain),
       bridged: Object.freeze(bridged),
+      outsideEvidence: Object.freeze(outsideEvidence),
     }),
     conventions: AERO_CONVENTIONS,
   });

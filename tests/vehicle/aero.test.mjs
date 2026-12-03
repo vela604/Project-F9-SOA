@@ -369,6 +369,73 @@ test('a pure couple (net force cancels) has no point CP and the moment is preser
   assert.equal(r.drag === 0 || Math.abs(r.drag) < 1e-9 * fz, true);
 });
 
+test('vehicle validity includes planar sideslip and Reynolds-condition evidence', () => {
+  const sideslip = computeVehicleAero(rootWith(plate('p')), flow([SPEED, SPEED, SPEED]));
+  assert.equal(sideslip.validity.allInDomain, true);
+  assert.equal(sideslip.validity.allWithinEvidence, false);
+  assert.deepEqual(sideslip.validity.outsideEvidence, ['core/p']);
+  assert.ok(sideslip.surfaces[0].evidenceIssues.includes('spanwise-flow-outside-evidence'));
+
+  const provenance = {
+    sourceUrl: null,
+    sourceNote: 'bounded Reynolds unit-test fixture',
+    evidence: 'estimate',
+    confidence: 'low',
+    conditions: { machRange: [1, 20], reynoldsRange: [1e5, 1e6], note: 'fixture valid only in stated Reynolds interval' },
+    uncertainty: { note: 'synthetic test fixture; not physical reference data' },
+  };
+  const table = (id, quantity, referenceArea, values) => ({
+    id, quantity, referenceArea, machAxis: [1, 20], alphaAxisDeg: [0, 90, 180], values, provenance,
+  });
+  const bounded = createAeroSurface({
+    id: 'bounded', kind: 'generic-plate', model: 'planar',
+    referenceAreas: { axial: 2, normal: 2 }, referenceLength: 1,
+    sets: [{
+      id: 'bounded-set',
+      CA: table('bounded-ca', 'CA', 'axial', [[0, 0, 0], [0, 0, 0]]),
+      CN: table('bounded-cn', 'CN', 'normal', [[0, 1, 0], [0, 1, 0]]),
+      XCP: table('bounded-xcp', 'XCP', null, [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]]),
+    }],
+  });
+  const assembly = rootWith(bounded);
+  const noViscosity = computeVehicleAero(assembly, flow([SPEED, 0, 0]));
+  assert.equal(noViscosity.surfaces[0].reynolds, null);
+  assert.equal(noViscosity.surfaces[0].reynoldsEvidenceStatus, 'not-assessed');
+  assert.ok(noViscosity.surfaces[0].evidenceIssues.includes('reynolds-not-assessed'));
+  assert.equal(noViscosity.validity.allInDomain, true);
+  assert.equal(noViscosity.validity.allWithinEvidence, false);
+
+  const within = computeVehicleAero(assembly, flow([SPEED, 0, 0], { viscosity: 1.7e-4 }));
+  closeTo(within.surfaces[0].reynolds, 2e5, 1e-12);
+  assert.equal(within.surfaces[0].reynoldsEvidenceStatus, 'within');
+  assert.equal(within.surfaces[0].withinEvidence, true);
+  assert.equal(within.validity.allWithinEvidence, true);
+
+  const outside = computeVehicleAero(assembly, flow([SPEED, 0, 0], { viscosity: 1.7e-5 }));
+  closeTo(outside.surfaces[0].reynolds, 2e6, 1e-12);
+  assert.equal(outside.surfaces[0].reynoldsOutsideEvidence, true);
+  assert.equal(outside.surfaces[0].reynoldsEvidenceStatus, 'outside');
+  assert.ok(outside.surfaces[0].evidenceIssues.includes('reynolds-outside-evidence'));
+  assert.equal(outside.validity.allInDomain, true);
+  assert.equal(outside.validity.allWithinEvidence, false);
+  assert.deepEqual(outside.validity.outsideEvidence, ['core/bounded']);
+});
+
+test('static pitch stability sanity: aft CP restores and forward CP destabilises about an explicit CG', () => {
+  const angle = Math.PI / 180;
+  const velocity = [-SPEED * Math.sin(angle), 0, SPEED * Math.cos(angle)];
+  const aft = computeVehicleAero(rootWith(plate('aft', { frame: { position: [0, 0, -2] } })), flow(velocity), {
+    momentReference: [0, 0, 0],
+  });
+  const forward = computeVehicleAero(rootWith(plate('forward', { frame: { position: [0, 0, 2] } })), flow(velocity), {
+    momentReference: [0, 0, 0],
+  });
+  assert.ok(aft.surfaces[0].cp[2] < 0, 'aft CP must lie behind the declared CG');
+  assert.ok(forward.surfaces[0].cp[2] > 0, 'forward CP must lie ahead of the declared CG');
+  assert.ok(aft.moment[1] < 0, `aft CP should produce a restoring negative pitch moment, got ${aft.moment[1]}`);
+  assert.ok(forward.moment[1] > 0, `forward CP should produce a destabilising positive pitch moment, got ${forward.moment[1]}`);
+});
+
 test('results are fresh per call: mutating a returned vector does not affect the next call', () => {
   const a = rootWith(plate('p'));
   const r1 = computeVehicleAero(a, flow([SPEED, 0, 0]));

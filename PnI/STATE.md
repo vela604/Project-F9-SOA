@@ -1,10 +1,10 @@
 # STATE --- PROJECT-F9_3D
 
-**Current milestone:** M1 (Simulator) **Current step:** S09 --- Aero
-surfaces and heating (next; not started) **Repository:**
-`Project-F9-SOA` (sibling of `PnI/`) **Branch:**
-`feature/s06b-structures` **Verified HEAD:**
-`1d8065350c814144829a0b1670a893732a058c7a` **2D reference repo:**
+**Current milestone:** M1 (Simulator)
+**Current step:** S09 — Aero surfaces and heating (implementation present; review corrections pending local verification)
+**Repository:** `Project-F9-SOA` (sibling of `PnI/`)
+**Branch:** `feature/s06b-structures`
+**Verified baseline HEAD:** `6e943815686a7f79cf12dcbad39e9dbf6013e628` **2D reference repo:**
 `Project-Falcon-9` --- requirements and real-world data only; never an
 architecture template. **Planning files:** `PnI/`; generated bundles:
 `_bundle/`.
@@ -23,7 +23,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S08a   Vehicle assembly and mass properties             done
   S08b   Propellant feed system and fueling               done
   S08    Assembly, massprops, feed (combined milestone)   done
-  S09    Aero surfaces, heating                           todo
+  S09    Aero surfaces, heating                           in-progress
   S10    Vehicle data & stack builder                     todo
   S11    Rigid-body core                                  todo
   S12    Bus, events, recorder, scripted ascent           todo
@@ -57,12 +57,16 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     demand/allocation, starvation, crossfeed controls, loading and
     mass-cache invalidation completed. Full acceptance suite is green.
     S08 is closed.
--   **S09:** next implementation step. Before generating its bundle,
-    inspect the current `IMPLEMENTATION_STEPS.md` S09 context and run
-    the bundler preview to verify file coverage, missing-file warnings
-    and budget.
+-   **S09:** the initial aero + thermal implementation is present in
+    baseline commit `6e943815686a7f79cf12dcbad39e9dbf6013e628`. Review
+    identified evidence-validity gaps for planar sideslip and declared
+    Reynolds ranges, plus a missing explicit pitch-stability acceptance
+    test. The targeted correction set is staged locally by the S09
+    review installer; do not close S09 until the user's Termux run
+    confirms the full test suite, both repository checks and
+    `git diff --check` pass. Keep S09 as one milestone; do not split it.
 
-### Current repository checkpoint
+### Previous S08 repository checkpoint (historical)
 
 S08 final code checkpoint: - **HEAD:**
 `1d8065350c814144829a0b1670a893732a058c7a` - **Branch:**
@@ -95,6 +99,14 @@ These were not included in the S08 code commits. This replacement of
 `PnI/STATE.md` will itself make that file modified until the user
 deliberately commits it. Do not stage all changes or disturb the listed
 files/backups.
+
+### Current S09 repository checkpoint
+
+- **Baseline HEAD:** `6e943815686a7f79cf12dcbad39e9dbf6013e628` on `feature/s06b-structures`.
+- **S09 implementation:** aero surfaces, vehicle aero and thermal work are present in the baseline.
+- **Review corrections:** planar spanwise-flow evidence, declared Reynolds-range assessment, aggregate validity and explicit static pitch-stability coverage are included in this targeted correction set.
+- **Milestone rule:** S09 remains one milestone; do not split it into aero and thermal sub-milestones. The deliberate Mach 0.3–5 gap remains unsupported and must not be bridged as if validated.
+- **Closure gate:** user-run `npm test`, `npm run check` and `git diff --check` must all pass before S09 is accepted. This checkpoint describes the baseline; it does not claim the local correction run has passed.
 
 ### S08a --- completed scope
 

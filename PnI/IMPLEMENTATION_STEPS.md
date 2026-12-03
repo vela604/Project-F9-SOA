@@ -268,14 +268,18 @@ file: tests/run.mjs
 file: package.json
 ```
 
-## S09 — Aero surfaces, body aero, heating  [L → S09a aero, S09b thermal]
+## S09 — Aero surfaces, body aero, heating  [L]
 
 **Deliver:** `aero-surfaces.js` (cylinder, nose/ogive, flare, grid fin, flap, leg, fairing half,
 generic plate; tables over Mach/alpha/deflection), `vehicle/aero.js` (sum forces/moments at each
 surface CP; total CP/Cd derived), `thermal.js` (stagnation heating, surface temperature node,
 material limits), starter coefficient data with sources/uncertainty notes.
-**Done when:** attaching/removing legs or fins changes drag/CP with no other edits; zero-alpha drag
-and pitch-stability sanity tests; supersonic and subsonic continuity tests.
+**Acceptance:** attaching/removing legs or fins changes drag/CP with no other edits; zero-alpha drag and
+static pitch-stability sanity tests use an explicit CG and verify restoring/destabilising moment signs;
+coefficient continuity is checked within supported Mach regimes only. The deliberate Mach 0.3–5 evidence
+gap is not interpolated or treated as a continuity requirement. Planar zero-sideslip limitations and declared
+Reynolds ranges must be reflected in per-surface and aggregate evidence-validity flags. Thermal tests must
+retain explicit property/evidence safeguards and must not invent cooling, conduction or ablation.
 ```context
 doc: PROJECT-F9_3D_PLAN.md#4,6,12,13
 file: src/vehicle/assembly.js
