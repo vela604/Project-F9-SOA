@@ -239,6 +239,8 @@ test('feed: tick draws fuel and oxidizer at O/F and conserves propellant exactly
 test('feed: tick swaps immutable tank states; unlisted and idle engines draw nothing', () => {
   const { feed } = rig({ fuelKg: 100, oxKg: 200 });
   const s0 = feed.getTankState('tf');
+  const s0FuelMass = s0.fuelMass; // captured before any tick
+  close(s0FuelMass, 100, 1e-9, 'initial fuel mass');
   assert.equal(Object.isFrozen(s0), true);
   let r = feed.tick(1, {});
   assert.deepEqual([...r.changedTankIds], []);
@@ -248,7 +250,7 @@ test('feed: tick swaps immutable tank states; unlisted and idle engines draw not
   assert.equal(feed.getTankState('tf'), s0);
   feed.tick(1, { e1: running(1) });
   assert.notEqual(feed.getTankState('tf'), s0, 'state replaced, never mutated');
-  assert.equal(s0.fuelMass, 100, 'old snapshot untouched');
+  assert.equal(s0.fuelMass, s0FuelMass, 'old snapshot untouched');
 });
 
 test('feed: a Map and a plain object of engine states give identical results', () => {
@@ -383,8 +385,10 @@ test('feed: tanks of one component drain in route priority then tank id order, o
 test('feed: the whole run is deterministic (bit-identical snapshots for identical inputs)', () => {
   const run = () => {
     const { feed } = rig({ fuelKg: 4000, oxKg: 10000 });
+    const { throttleMin } = resolveEngine('merlin-1d');
+    const levels = 5; // five distinct valid throttle levels from throttleMin to 1
     const log = [];
-    for (let i = 0; i < 100; i += 1) log.push(feed.tick(0.1, { e1: running(0.5 + (i % 5) / 10) }));
+    for (let i = 0; i < 100; i += 1) log.push(feed.tick(0.1, { e1: running(throttleMin + ((1 - throttleMin) * (i % levels)) / (levels - 1)) }));
     return JSON.stringify([log, feed.snapshot()]);
   };
   assert.equal(run(), run());
