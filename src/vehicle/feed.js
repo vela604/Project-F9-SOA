@@ -30,7 +30,8 @@
  *   Default: the resolved engine record. If the record has none the engine can be installed but
  *   any demand / master load is refused with FeedError 'not_established'. Nothing is borrowed
  *   silently. Explicit opt-ins in the registration:
- *     mixtureRatio: { value: n }                     caller override (provenance stamped)
+ *     mixtureRatio: { value: n }                     caller override (provenance stamped);
+ *       applied by the feed itself, so it also works for an already-resolved engine object
  *     mixtureRatio: { source: 'propellant-reference' } the propellant catalog's named
  *       overall-engine reference default (approximate; provenance + confidence reported).
  *
@@ -68,12 +69,17 @@
  *   group must agree on O/F (else 'mixture_ambiguous'). Unconnected tanks, and components of a
  *   connected tank that have no route, are left unchanged and listed in the result.
  *
- * MASS CACHE
+ * MASS CACHE (opt-in binding, transactional)
  *   massSource(tankId) is the dynamic provider for the tank's assembly part
- *   (() => tankMassProperties(tank, currentState)). bindMassTarget(tankId, {assembly, partId} |
- *   {part}) stores how to invalidate; after every committed change of a tank the exact part is
- *   invalidated through Assembly.invalidateMass(partId) / Part.invalidateMass() (which dirties
- *   the ancestors). A failed operation changes and invalidates nothing.
+ *   (() => tankMassProperties(tank, currentState)). Invalidation is NOT automatic: every tank
+ *   that backs an Assembly part MUST also be bound with bindMassTarget(tankId, {assembly, partId}
+ *   | {part}). validate() reports 'mass_target_unbound' for any tank whose massSource() was
+ *   issued but never bound (unboundMassTankIds() lists them), so vehicle wiring cannot omit it
+ *   silently. A committed change is TRANSACTIONAL: all new tank states are prepared first; then
+ *   every changed tank's cache is invalidated in tank id order; only if ALL invalidations
+ *   succeed are the new states published. If any invalidator throws, NO tank state is swapped,
+ *   FeedError 'invalidate_failed' lists every failure, and a cache that was already dirtied
+ *   simply recomputes the unchanged state (safe). The state is never changed behind a stale cache.
  *
  * Out of scope: staging, engine state machine, physics loop, UI.
  */
@@ -202,7 +208,7 @@ export class FeedSystem {
       if (!isFiniteNumber(masses[key]) || masses[key] < 0) fail('bad_mass', `tank "${id}".${key}`, `must be a finite number >= 0, got ${String(masses[key])}`);
     }
     const state = wrapTank(`tank "${id}"`, () => this.#api.createTankStateFromMasses(tank, masses));
-    this.#tanks.set(id, { id, tank, domain, state, propellantId: propellant.id, held: Object.freeze(held), full: null, invalidate: null });
+    this.#tanks.set(id, { id, tank, domain, state, propellantId: propellant.id, held: Object.freeze(held), full: null, invalidate: null, sourceIssued: false });
   }
 
   /**
@@ -219,13 +225,13 @@ export class FeedSystem {
     if (!isFiniteNumber(priority)) fail('bad_priority', `engine "${id}".priority`, `must be a finite number, got ${String(priority)}`);
 
     const request = spec.mixtureRatio;
-    let overrides = {};
+    let callerValue = null;
     let source = 'engine-record';
     if (request !== undefined) {
       if (!isObject(request)) fail('bad_mixture_ratio', `engine "${id}".mixtureRatio`, 'must be { value } or { source: "propellant-reference" }');
       if (request.value !== undefined) {
         if (!isFiniteNumber(request.value) || !(request.value > 0)) fail('bad_mixture_ratio', `engine "${id}".mixtureRatio.value`, `must be a finite number > 0, got ${String(request.value)}`);
-        overrides = { 'performance.mixtureRatio': request.value };
+        callerValue = request.value;
         source = 'caller-override';
       } else if (request.source === 'propellant-reference') {
         source = 'propellant-reference';
@@ -234,10 +240,12 @@ export class FeedSystem {
       }
     }
 
+    // A resolved engine object is used as given (its own legacy/override choices are kept); a
+    // catalog id or record is resolved here. The O/F override is applied below by the feed, never
+    // through resolveEngine(), so it behaves the same for every kind of engine input.
     let resolved;
     try {
-      const base = typeof spec.engine === 'string' ? spec.engine : (isObject(spec.engine) && getEngine(spec.engine.id)) || spec.engine;
-      resolved = resolveEngine(base, { overrides });
+      resolved = resolveEngine(spec.engine);
     } catch (error) {
       fail('bad_engine', `engine "${id}"`, error instanceof Error ? error.message : String(error), null, error);
     }
@@ -262,7 +270,10 @@ export class FeedSystem {
 
     let ratio = resolved.mixtureRatio;
     let provenance = resolved.sources['performance.mixtureRatio'] ?? null;
-    if (source === 'propellant-reference') {
+    if (source === 'caller-override') {
+      ratio = callerValue;
+      provenance = { kind: 'caller-override', confidence: 'low', condition: 'supplied by the caller', source: null, reason: null, derivation: null };
+    } else if (source === 'propellant-reference') {
       const reference = propellant.mixtureRatio;
       if (!isFiniteNumber(reference?.value) || !(reference.value > 0) || reference.basis !== 'overall-engine') {
         fail('not_established', `engine "${id}".mixtureRatio`, `propellant "${propellantId}" has no overall-engine reference O/F to opt in to`);
@@ -324,7 +335,13 @@ export class FeedSystem {
   massSource(tankId) {
     const rec = this.#tanks.get(tankId);
     if (!rec) fail('unknown_tank', 'massSource', `no tank "${String(tankId)}"`);
+    rec.sourceIssued = true;
     return () => this.#api.tankMassProperties(rec.tank, rec.state);
+  }
+
+  /** Tanks whose massSource() was issued (they back an assembly part) but that have no invalidation target bound. */
+  unboundMassTankIds() {
+    return [...this.#tanks.values()].filter((t) => t.sourceIssued && t.invalidate === null).map((t) => t.id).sort(cmp);
   }
 
   /* ───────────────────────────────────────────── queries */
@@ -352,6 +369,9 @@ export class FeedSystem {
       const nOx = this.#routesFor(eng.id, 'oxidizer').length;
       if (nFuel === 0 && nOx === 0) warnings.push({ code: 'unrouted_engine', path: `engine "${eng.id}"`, message: 'engine has no routes' });
       else if (nFuel === 0 || nOx === 0) errors.push({ code: 'incomplete_supply', path: `engine "${eng.id}"`, message: `needs both a fuel and an oxidizer route (fuel ${nFuel}, oxidizer ${nOx})` });
+    }
+    for (const id of this.unboundMassTankIds()) {
+      errors.push({ code: 'mass_target_unbound', path: `tank "${id}"`, message: 'massSource() was issued but bindMassTarget() was never called: the assembly mass cache would go stale' });
     }
     return deepFreeze({ ok: errors.length === 0, errors, warnings });
   }
@@ -516,10 +536,13 @@ export class FeedSystem {
     return deepFreeze({ dt, allocations, events, shutdownRequests, changedTankIds });
   }
 
-  /** Commit prepared states (no failure possible before this point), then invalidate each changed tank. */
+  /**
+   * Transactional commit of prepared states. Invalidate every changed tank's mass cache first
+   * (tank id order, all attempted, all failures reported); publish the new states only if every
+   * invalidation succeeded. On failure nothing is swapped.
+   */
   #commit(pending) {
     const ids = [...pending.keys()].sort(cmp);
-    for (const id of ids) this.#tanks.get(id).state = pending.get(id);
     const failures = [];
     for (const id of ids) {
       try {
@@ -528,7 +551,8 @@ export class FeedSystem {
         failures.push({ tankId: id, message: error instanceof Error ? error.message : String(error) });
       }
     }
-    if (failures.length > 0) fail('invalidate_failed', 'massCache', 'tank states were committed but mass invalidation failed', { failures });
+    if (failures.length > 0) fail('invalidate_failed', 'massCache', 'mass invalidation failed; no tank state was changed', { failures });
+    for (const id of ids) this.#tanks.get(id).state = pending.get(id);
     return ids;
   }
 

@@ -108,6 +108,7 @@ const MERLIN_1D = {
   status: 'reference',
   description: 'LOX/RP-1 gas-generator engine, fixed 16:1-class nozzle. Performance is built from technical-literature vacuum values and the BYU exit area; the SpaceX 845 kN sea-level figure is used as an independent check.',
   propellant: 'LOX/RP-1',
+  propellantId: 'rp1-lox',
   performance: {
     exitDiameter: merlinExitDiameter,
     exitArea: merlinExitArea,
@@ -271,6 +272,7 @@ const MERLIN_VACUUM = {
   status: 'reference',
   description: 'Vacuum-optimised Merlin with a fixed 165:1 nozzle and dual redundant TEA-TEB igniters. Meaningful only at (near-)vacuum ambient pressure: the ideal pressure-aware equation does not model nozzle flow separation.',
   propellant: 'LOX/RP-1',
+  propellantId: 'rp1-lox',
   performance: {
     exitDiameter: mvacExitDiameter,
     exitArea: mvacExitArea,
@@ -378,6 +380,7 @@ const RAPTOR_3_DEV_2024 = {
   supersededBy: 'raptor-3',
   description: 'Full-flow staged-combustion LOX/CH4 engine. Used gimballed (Super Heavy centre and inner ring, Ship centre) and fixed (Super Heavy outer ring): gimbal is a per-slot capability in the layout, this record gives the envelope when the slot allows it.',
   propellant: 'LOX/CH4',
+  propellantId: 'ch4-lox',
   performance: {
     exitDiameter: raptorSlExitDiameter,
     exitArea: raptorSlExitArea,
@@ -454,6 +457,7 @@ const RAPTOR_3_VACUUM_DEV = {
   supersededBy: 'raptor-3-vacuum',
   description: 'Vacuum-nozzle Raptor, fixed (no gimbal). Like MVac, meaningful only near vacuum: nozzle flow separation is not modelled.',
   propellant: 'LOX/CH4',
+  propellantId: 'ch4-lox',
   performance: {
     exitDiameter: rvacExitDiameter,
     exitArea: derived(QUARTER(toSI(rvacExitDiameter)), 'm2', { confidence: 'low', condition: 'circular exit plane', source: URL_STARSHIP_DIMS, derivation: { formula: 'Ae = pi/4 * d_exit^2', inputs: ['performance.exitDiameter'] } }),

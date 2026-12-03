@@ -5,7 +5,7 @@
 import { test, assert } from '../harness.mjs';
 import { FeedSystem, FeedError, createFeedSystem, COMPONENTS, MIXTURE_STATUS } from '../../src/vehicle/feed.js';
 import { createTank, createTankState, createTankStateFromMasses, tankMassProperties } from '../../src/parts/tanks.js';
-import { resolveEngine } from '../../src/parts/engines.js';
+import { resolveEngine, getEngine } from '../../src/parts/engines.js';
 import { getPropellant } from '../../src/parts/propellants.js';
 import { Assembly } from '../../src/vehicle/assembly.js';
 import { DEFAULTS } from '../../src/config/constants.js';
@@ -94,9 +94,8 @@ test('feed: engine registration validates kind, propellant and the O/F opt-in', 
   const feed = createFeedSystem();
   throwsCode(() => feed.addEngine({ id: 'e', engine: 'no-such-engine', domain: 'core', propellantId: 'rp1-lox' }), 'bad_engine');
   throwsCode(() => feed.addEngine({ id: 'e', engine: 'cold-gas-n2-reference', domain: 'core', propellantId: 'n2-cold-gas' }), 'not_liquid_bipropellant');
-  throwsCode(() => feed.addEngine({ id: 'e', engine: 'merlin-1d', domain: 'core' }), 'propellant_unspecified');
-  throwsCode(() => feed.addEngine({ id: 'e', engine: 'merlin-1d', domain: 'core', propellantId: 'unobtainium' }), 'unknown_propellant');
-  throwsCode(() => feed.addEngine({ id: 'e', engine: 'merlin-1d', domain: 'core', propellantId: 'n2-cold-gas' }), 'not_liquid_bipropellant');
+  throwsCode(() => feed.addEngine({ id: 'e', engine: 'merlin-1d', domain: 'core', propellantId: 'unobtainium' }), 'propellant_conflict'); // the engine record names its propellant: a contradiction is refused
+  throwsCode(() => feed.addEngine({ id: 'e', engine: 'merlin-1d', domain: 'core', propellantId: 'n2-cold-gas' }), 'propellant_conflict');
   throwsCode(() => feed.addEngine({ id: 'e', engine: 'merlin-1d', domain: 'core', propellantId: 'rp1-lox', priority: Number.NaN }), 'bad_priority');
   for (const bad of [{}, { value: 0 }, { value: -1 }, { value: Number.NaN }, { source: 'guess' }, 5]) {
     throwsCode(() => feed.addEngine({ id: 'e', engine: 'merlin-1d', domain: 'core', propellantId: 'rp1-lox', mixtureRatio: bad }), 'bad_mixture_ratio');
@@ -353,7 +352,7 @@ test('feed: tanks of one component drain in route priority then tank id order, o
   const dt = 1;
   const build = (priorities, register) => {
     const feed = createFeedSystem();
-    feed.addTank({ id: 'to', tank: makeTank('t.o', OX_ONLY), domain: 'core', oxidizerMass: 1e5 });
+    feed.addTank({ id: 'to', tank: makeTank('t.o', OX_ONLY), domain: 'core', oxidizerMass: 2e4 });
     for (const id of register) feed.addTank({ id, tank: makeTank(`t.${id}`, FUEL_ONLY), domain: 'core', fuelMass: 1e4 });
     feed.addEngine({ id: 'e', engine: 'merlin-1d', domain: 'core', ...RP1_REF });
     feed.addRoute({ tankId: 'to', engineId: 'e', component: 'oxidizer' });
@@ -466,16 +465,72 @@ test('feed: massSource + bindMassTarget keep the Assembly mass cache correct', (
   close(m2.mass, expectedMass(), 1e-9, 'mass after fueling');
 });
 
-test('feed: bindMassTarget validates its target; an invalidation error is reported after the commit', () => {
+test('feed: bindMassTarget validates its target', () => {
   const { feed } = rig({ fuelKg: 5000, oxKg: 12000 });
   throwsCode(() => feed.bindMassTarget('nope', { part: { invalidateMass() {} } }), 'unknown_tank');
   throwsCode(() => feed.bindMassTarget('tf', null), 'bad_spec');
   throwsCode(() => feed.bindMassTarget('tf', { part: {} }), 'bad_spec');
   throwsCode(() => feed.bindMassTarget('tf', { assembly: {}, partId: 'x' }), 'bad_spec');
   throwsCode(() => feed.massSource('nope'), 'unknown_tank');
-  feed.bindMassTarget('tf', { part: { invalidateMass() { throw new Error('cache broken'); } } });
+});
+
+test('feed: invalidation failure is transactional: no tank state is published, every failure is reported', () => {
+  const { feed } = rig({ fuelKg: 5000, oxKg: 12000 });
+  const calls = [];
+  feed.bindMassTarget('tf', { part: { invalidateMass() { calls.push('tf'); throw new Error('cache broken F'); } } });
+  feed.bindMassTarget('to', { part: { invalidateMass() { calls.push('to'); throw new Error('cache broken O'); } } });
+  const fuel0 = feed.getTankState('tf');
+  const ox0 = feed.getTankState('to');
+  let error = null;
+  try { feed.tick(1, { e1: running(1) }); } catch (e) { error = e; }
+  assert.ok(error instanceof FeedError && error.code === 'invalidate_failed');
+  assert.deepEqual(error.details.failures.map((f) => f.tankId), ['tf', 'to'], 'all failures, deterministic order');
+  assert.deepEqual(calls, ['tf', 'to'], 'every invalidator was attempted in tank id order');
+  assert.equal(feed.getTankState('tf'), fuel0, 'fuel state NOT swapped');
+  assert.equal(feed.getTankState('to'), ox0, 'oxidizer state NOT swapped');
+  throwsCode(() => feed.loadTank('tf', 0.5), 'invalidate_failed');
+  throwsCode(() => feed.loadMaster(1), 'invalidate_failed');
+  throwsCode(() => feed.setTankMasses('tf', { fuelMass: 1 }), 'invalidate_failed');
+  assert.equal(feed.getTankState('tf'), fuel0);
+  // a partial failure (only one invalidator throws) still publishes nothing
+  const { feed: f2 } = rig({ fuelKg: 5000, oxKg: 12000 });
+  f2.bindMassTarget('tf', { part: { invalidateMass() {} } });
+  f2.bindMassTarget('to', { part: { invalidateMass() { throw new Error('x'); } } });
+  const s2 = f2.getTankState('tf');
+  throwsCode(() => f2.tick(1, { e1: running(1) }), 'invalidate_failed');
+  assert.equal(f2.getTankState('tf'), s2, 'the tank whose invalidation succeeded is not published either');
+});
+
+test('feed: with an Assembly, a failed invalidation never leaves a changed state behind a stale cache', () => {
+  const { feed, fuelTank, oxTank } = rig({ fuelKg: 5000, oxKg: 12000 });
+  const asm = new Assembly();
+  asm.setRoot({ id: 'core', kind: 'stage', massProperties: { mass: 50, centroidZ: 3, inertia: { Ixx: 80, Izz: 5 } }, attach: { bayF: { position: [0, 0, 1] }, bayO: { position: [0, 0, 2] } } });
+  asm.attach('core', 'bayF', { id: 'ftank', kind: 'tank', massProperties: feed.massSource('tf') });
+  asm.attach('core', 'bayO', { id: 'otank', kind: 'tank', massProperties: feed.massSource('to') });
+  feed.bindMassTarget('tf', { assembly: asm, partId: 'ftank' });
+  feed.bindMassTarget('to', { assembly: { invalidateMass() { throw new Error('broken'); } }, partId: 'otank' });
+  const m0 = asm.massProperties();
   throwsCode(() => feed.tick(1, { e1: running(1) }), 'invalidate_failed');
-  assert.ok(feed.getTankState('tf').fuelMass < 5000, 'states are committed before invalidation is attempted (documented)');
+  const m1 = asm.massProperties();
+  const expected = 50 + tankMassProperties(fuelTank, feed.getTankState('tf')).mass + tankMassProperties(oxTank, feed.getTankState('to')).mass;
+  close(m1.mass, expected, 1e-9, 'cache agrees with the (unchanged) tank states');
+  close(m1.mass, m0.mass, 1e-12, 'nothing was consumed');
+});
+
+test('feed: validate() flags a tank whose massSource was issued but never bound', () => {
+  const { feed } = rig({ fuelKg: 100, oxKg: 100 });
+  assert.deepEqual(feed.unboundMassTankIds(), [], 'no massSource issued: nothing to bind');
+  assert.equal(feed.validate().ok, true);
+  feed.massSource('tf');
+  feed.massSource('to');
+  assert.deepEqual(feed.unboundMassTankIds(), ['tf', 'to']);
+  const v = feed.validate();
+  assert.equal(v.ok, false);
+  assert.deepEqual(v.errors.map((e) => e.code), ['mass_target_unbound', 'mass_target_unbound']);
+  feed.bindMassTarget('tf', { part: { invalidateMass() {} } });
+  assert.deepEqual(feed.unboundMassTankIds(), ['to']);
+  feed.bindMassTarget('to', { part: { invalidateMass() {} } });
+  assert.equal(feed.validate().ok, true);
 });
 
 /* ───────────────────────────── loading */
@@ -688,4 +743,94 @@ test('feed: FeedError carries code, path, frozen details and a readable message'
   } catch (e) {
     assert.equal(e.details, null);
   }
+});
+
+/* ───────────────────────────── S08b corrections: engine input, catalog ids, ordering, safety */
+
+test('feed: caller O/F override works for an already-resolved engine object (and is what demand uses)', () => {
+  const feed = createFeedSystem();
+  const pre = resolveEngine('merlin-1d');
+  assert.equal(resolveEngine(pre), pre, 'precondition: resolveEngine returns resolved input unchanged');
+  feed.addEngine({ id: 'r', engine: pre, domain: 'core', propellantId: 'rp1-lox', mixtureRatio: { value: 2.5 } });
+  const [e] = feed.snapshot().engines;
+  assert.equal(e.mixtureRatio, 2.5);
+  assert.equal(e.mixtureRatioSource, 'caller-override');
+  assert.equal(e.mixtureRatioProvenance.kind, 'caller-override');
+  const row = feed.demand(1, { r: running(1) })[0];
+  close(row.oxidizerKg / row.fuelKg, 2.5, 1e-12, 'demand split uses the override');
+  close(row.fuelKg, merlinMdot() / 3.5, 1e-12);
+  // without an opt-in a resolved engine is still "not established"
+  const f2 = createFeedSystem();
+  f2.addEngine({ id: 'r', engine: pre, domain: 'core', propellantId: 'rp1-lox' });
+  assert.equal(f2.snapshot().engines[0].mixtureRatio, null);
+  // the reference opt-in also works for resolved input
+  const f3 = createFeedSystem();
+  f3.addEngine({ id: 'r', engine: pre, domain: 'core', ...RP1_REF });
+  assert.equal(f3.snapshot().engines[0].mixtureRatio, referenceRatio());
+});
+
+test('feed: catalogue engines carry a machine-readable propellantId (no label parsing)', () => {
+  const expected = { 'merlin-1d': 'rp1-lox', 'merlin-vacuum': 'rp1-lox', 'raptor-3': 'ch4-lox', 'raptor-3-vacuum': 'ch4-lox' };
+  for (const [engineId, propellantId] of Object.entries(expected)) {
+    if (!getEngine(engineId)) continue; // catalogue ids are owned by engine-data.js
+    assert.equal(getEngine(engineId).propellantId, propellantId, `${engineId} record names its propellant`);
+  }
+  assert.equal(getEngine('merlin-1d').propellantId, 'rp1-lox');
+  assert.equal(getEngine('cold-gas-n2-reference').propellantId, undefined, 'cold gas is not a liquid bipropellant');
+  const feed = createFeedSystem();
+  feed.addEngine({ id: 'auto', engine: 'merlin-1d', domain: 'core', mixtureRatio: { source: 'propellant-reference' } });
+  assert.equal(feed.snapshot().engines[0].propellantId, 'rp1-lox', 'resolved from the record, not from the label');
+  throwsCode(() => feed.addEngine({ id: 'bad', engine: 'merlin-1d', domain: 'core', propellantId: 'ch4-lox' }), 'propellant_conflict');
+  // explicit registration is accepted when it agrees
+  feed.addEngine({ id: 'same', engine: 'merlin-1d', domain: 'core', propellantId: 'rp1-lox' });
+});
+
+test('feed: loadMaster is independent of registration order (bit-identical states and report)', () => {
+  const build = (reverse) => {
+    const feed = createFeedSystem();
+    const tanks = [
+      ['f1', makeTank('t.f1', FUEL_ONLY), 'fuel'], ['f2', makeTank('t.f2', FUEL_ONLY, { outerRadius: 0.7 }), 'fuel'],
+      ['o1', makeTank('t.o1', OX_ONLY), 'oxidizer'], ['o2', makeTank('t.o2', OX_ONLY, { outerRadius: 0.6 }), 'oxidizer'],
+    ];
+    const engines = ['ea', 'eb'];
+    for (const [id, tank] of reverse ? [...tanks].reverse() : tanks) feed.addTank({ id, tank, domain: 'core' });
+    for (const id of reverse ? [...engines].reverse() : engines) feed.addEngine({ id, engine: 'merlin-1d', domain: 'core', ...RP1_REF });
+    const routes = [];
+    for (const e of engines) for (const [t, , component] of tanks) routes.push({ tankId: t, engineId: e, component });
+    for (const r of reverse ? routes.reverse() : routes) feed.addRoute(r);
+    const report = feed.loadMaster(0.37);
+    return JSON.stringify([report, feed.snapshot()]);
+  };
+  assert.equal(build(false), build(true));
+});
+
+test('feed: loadMaster on an incomplete route graph fails clearly and changes nothing', () => {
+  const feed = createFeedSystem();
+  feed.addTank({ id: 'tf', tank: makeTank('t.f', FUEL_ONLY), domain: 'core', fuelMass: 77 });
+  feed.addTank({ id: 'to', tank: makeTank('t.o', OX_ONLY), domain: 'core', oxidizerMass: 88 });
+  feed.addEngine({ id: 'e', engine: 'merlin-1d', domain: 'core', ...RP1_REF });
+  feed.addRoute({ tankId: 'tf', engineId: 'e', component: 'fuel' }); // no oxidizer route
+  const f0 = feed.getTankState('tf');
+  const o0 = feed.getTankState('to');
+  throwsCode(() => feed.loadMaster(1), 'no_capacity');
+  assert.equal(feed.getTankState('tf'), f0);
+  assert.equal(feed.getTankState('to'), o0);
+  assert.equal(feed.validate().ok, false);
+});
+
+test('feed: a burn to depletion never produces a negative or non-finite mass', () => {
+  const { feed, ratio, mdot } = rig({ fuelKg: 2000, oxKg: 5000 });
+  const steps = Math.ceil((2 * 2000 * (1 + ratio)) / (mdot * 0.1));
+  let starved = 0;
+  for (let i = 0; i < steps; i += 1) {
+    const r = feed.tick(0.1, { e1: running(1) });
+    starved += r.events.length;
+    for (const id of ['tf', 'to']) {
+      const s = feed.getTankState(id);
+      for (const v of [s.fuelMass, s.oxidizerMass]) assert.ok(Number.isFinite(v) && v >= 0, `${id}: mass ${v}`);
+    }
+    for (const a of r.allocations) assert.ok(a.deliveredFraction >= 0 && a.deliveredFraction <= 1);
+  }
+  assert.ok(starved > 0, 'the tanks did run dry');
+  assert.equal(feed.getTankState('tf').fuelMass < 1e-6 || feed.getTankState('to').oxidizerMass < 1e-6, true);
 });
