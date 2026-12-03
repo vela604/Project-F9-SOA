@@ -62,8 +62,14 @@ export function buildRcsLayout(definition, { engineLookup = getEngine } = {}) {
   };
 
   const thrusters = [];
+  const clusterIds = new Set();
   definition.clusters.forEach((cluster, ci) => {
     const cp = `clusters[${ci}]`;
+    if (cluster === null || typeof cluster !== 'object') { fail(cp, 'bad_field', 'must be an object'); return; }
+    if (typeof cluster.id === 'string') {
+      if (clusterIds.has(cluster.id)) fail(`${cp}.id`, 'duplicate_cluster_id', `cluster id "${cluster.id}" is not unique`);
+      clusterIds.add(cluster.id);
+    }
     if (typeof cluster.id !== 'string' || !ID_PATTERN.test(cluster.id)) fail(`${cp}.id`, 'bad_id', 'must match /^[a-z0-9][a-z0-9-]*$/');
     const engine = typeof cluster.engineId === 'string' ? engineLookup(cluster.engineId) : undefined;
     if (!engine || engine.category !== 'engine') fail(`${cp}.engineId`, 'unknown_engine', `"${cluster.engineId}" is not an engine in the engine catalog (separation pushers are actuators, not thrusters)`);
@@ -78,8 +84,14 @@ export function buildRcsLayout(definition, { engineLookup = getEngine } = {}) {
     const position = { x: a, y: r * Math.cos(phi), z: r * Math.sin(phi) };
     const eR = { x: 0, y: Math.cos(phi), z: Math.sin(phi) };
     const eT = { x: 0, y: -Math.sin(phi), z: Math.cos(phi) };
+    const suffixes = new Set();
     cluster.thrusters.forEach((t, ti) => {
       const tp = `${cp}.thrusters[${ti}]`;
+      if (t === null || typeof t !== 'object') { fail(tp, 'bad_field', 'must be an object'); return; }
+      if (typeof t.suffix === 'string') {
+        if (suffixes.has(t.suffix)) fail(`${tp}.suffix`, 'duplicate_thruster_id', `suffix "${t.suffix}" is not unique within cluster "${cluster.id}"`);
+        suffixes.add(t.suffix);
+      }
       if (typeof t.suffix !== 'string' || !ID_PATTERN.test(t.suffix)) { fail(`${tp}.suffix`, 'bad_id', 'must match /^[a-z0-9][a-z0-9-]*$/'); return; }
       const d = t.direction ?? {};
       const comps = [d.axial, d.radial, d.tangential];
@@ -121,16 +133,20 @@ export function buildRcsLayout(definition, { engineLookup = getEngine } = {}) {
 /** Validate a built layout; never throws. Checks ids, counts, unit directions, hull fit. */
 export function validateRcsLayout(layout) {
   const errors = [];
-  const fail = (code, message) => errors.push({ path: layout.id, code, message: `${layout.id}: ${message}` });
+  const fail = (code, message) => errors.push({ path: layout?.id ?? 'layout', code, message: `${layout.id}: ${message}` });
+  if (layout === null || typeof layout !== 'object' || !Array.isArray(layout.thrusters)) {
+    return { ok: false, errors: [{ path: 'layout', code: 'malformed_layout', message: 'layout: must be an object with a thrusters array' }] };
+  }
   const seen = new Set();
   for (const t of layout.thrusters) {
+    if (t === null || typeof t !== 'object' || t.position == null || t.direction == null) { fail('malformed_thruster', 'a thruster entry is malformed'); continue; }
     if (seen.has(t.id)) fail('duplicate_thruster_id', `thruster id "${t.id}" is not unique`);
     seen.add(t.id);
     const { x, y, z } = t.direction;
     if (![t.position.x, t.position.y, t.position.z, x, y, z].every(Number.isFinite)) fail('non_finite', `thruster "${t.id}" has a non-finite value`);
     if (Math.abs(Math.hypot(x, y, z) - 1) > DEFAULTS.tolerance.absolute) fail('direction_not_unit', `thruster "${t.id}" direction is not a unit vector`);
   }
-  if (layout.expect.totalThrusters !== null && layout.thrusters.length !== layout.expect.totalThrusters) {
+  if (layout.expect?.totalThrusters != null && layout.thrusters.length !== layout.expect.totalThrusters) {
     fail('thruster_count', `expected ${layout.expect.totalThrusters} thrusters, found ${layout.thrusters.length}`);
   }
   if (layout.hullRadiusM !== null) {
@@ -143,9 +159,21 @@ export function validateRcsLayout(layout) {
 
 /**
  * Net force and torque of the given duties. `duties` is { [thrusterId]: massFlowFraction }.
- * Throws RangeError for an unknown thruster id; EngineDataError if a thruster's data is not established.
+ * Inputs are validated (no defaults are assumed): duties must be { id: finite fraction in [0,1] } of known
+ * thruster ids, ambientPressurePa a finite number >= 0, comM finite. Throws RangeError / TypeError for bad
+ * input and EngineDataError (not_established) if a thruster's data is not established. The result is
+ * checked finite before it is returned.
  */
 export function rcsWrench(layout, duties, { ambientPressurePa, comM = { x: 0, y: 0, z: 0 }, acceptLegacy = false, overrides = {} } = {}) {
+  const bad = (what) => { throw new RangeError(`rcsWrench: ${what}`); };
+  if (layout === null || typeof layout !== 'object' || !Array.isArray(layout.thrusters)) throw new TypeError('rcsWrench: layout must be a built RCS layout');
+  if (duties === null || typeof duties !== 'object' || Array.isArray(duties)) throw new TypeError('rcsWrench: duties must be an object { thrusterId: fraction }');
+  if (typeof ambientPressurePa !== 'number' || !Number.isFinite(ambientPressurePa) || ambientPressurePa < 0) bad(`ambientPressurePa must be a finite number >= 0 [Pa] (no default is assumed), got ${String(ambientPressurePa)}`);
+  if (comM === null || typeof comM !== 'object' || !['x', 'y', 'z'].every((k) => typeof comM[k] === 'number' && Number.isFinite(comM[k]))) bad('comM must be { x, y, z } of finite numbers [m]');
+  for (const [id, duty] of Object.entries(duties)) {
+    if (!layout.thrusters.some((t) => t.id === id)) bad(`unknown thruster "${id}" in layout "${layout.id}"`);
+    if (typeof duty !== 'number' || !Number.isFinite(duty) || duty < 0 || duty > 1) bad(`duty of "${id}" must be a finite number in [0, 1], got ${String(duty)}`);
+  }
   const force = { x: 0, y: 0, z: 0 };
   const torque = { x: 0, y: 0, z: 0 };
   const perThruster = {};
@@ -162,6 +190,7 @@ export function rcsWrench(layout, duties, { ambientPressurePa, comM = { x: 0, y:
     massFlowKgS += out.massFlowKgS;
     perThruster[id] = out.thrustN;
   }
+  if (![force.x, force.y, force.z, torque.x, torque.y, torque.z, massFlowKgS].every(Number.isFinite)) bad('the result is not finite (check thruster data and CoM)');
   return { force, torque, massFlowKgS, perThruster };
 }
 

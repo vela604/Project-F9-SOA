@@ -123,12 +123,43 @@ export function defineActuatorSpec(input, { acceptLegacy = false } = {}) {
   return Object.freeze({ kind, domain, min, max, maxRate, maxAccel, initial, provenance: Object.freeze(provenance) });
 }
 
-/** Fresh state at `position` (default spec.initial) at rest. */
-export function createActuatorState(spec, { position = spec.initial, velocity = 0, elapsedS = 0 } = {}) {
-  if (!Number.isFinite(position) || position < spec.min || position > spec.max) {
-    throw new RangeError(`createActuatorState: position ${position} outside [${spec.min}, ${spec.max}]`);
+/**
+ * ── State contract (enforced by createActuatorState, stepActuator, restore) ───────────
+ *   position  finite, min <= position <= max
+ *   velocity  finite, |velocity| <= maxRate (relative tolerance DEFAULTS.tolerance.relative)
+ *   elapsedS  finite, >= 0
+ *   hard stops: AT min the velocity must be >= 0 and AT max <= 0 (an outward velocity at a
+ *             stop is not physical: the integrator zeroes it, so such a state is refused).
+ *   atMin / atMax are DERIVED from position; a supplied value is ignored, never trusted.
+ * Violations throw RangeError (numbers) or TypeError (wrong type); nothing is clamped silently.
+ */
+export function validateActuatorState(spec, state) {
+  const errors = [];
+  if (state === null || typeof state !== 'object') return { ok: false, errors: ['state must be an object'] };
+  const { position, velocity, elapsedS } = state;
+  const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+  if (!finite(position)) errors.push(`position must be finite, got ${String(position)}`);
+  else if (position < spec.min || position > spec.max) errors.push(`position ${position} outside [${spec.min}, ${spec.max}]`);
+  if (!finite(velocity)) errors.push(`velocity must be finite, got ${String(velocity)}`);
+  else if (Math.abs(velocity) > spec.maxRate * (1 + DEFAULTS.tolerance.relative)) errors.push(`|velocity| ${Math.abs(velocity)} exceeds maxRate ${spec.maxRate}`);
+  if (!finite(elapsedS)) errors.push(`elapsedS must be finite, got ${String(elapsedS)}`);
+  else if (elapsedS < 0) errors.push(`elapsedS must be >= 0, got ${elapsedS}`);
+  if (errors.length === 0) {
+    if (position <= spec.min && velocity < 0) errors.push(`velocity ${velocity} drives outward at the lower hard stop`);
+    if (position >= spec.max && velocity > 0) errors.push(`velocity ${velocity} drives outward at the upper hard stop`);
   }
-  if (!Number.isFinite(velocity)) throw new RangeError('createActuatorState: velocity must be finite');
+  return { ok: errors.length === 0, errors };
+}
+
+function assertActuatorState(spec, state, who) {
+  const { ok, errors } = validateActuatorState(spec, state);
+  if (!ok) throw new RangeError(`${who}: invalid actuator state: ${errors.join('; ')}`);
+}
+
+/** Fresh state at `position` (default spec.initial) at rest. Validated against the state contract. */
+export function createActuatorState(spec, { position = spec.initial, velocity = 0, elapsedS = 0 } = {}) {
+  const candidate = { position, velocity, elapsedS };
+  assertActuatorState(spec, candidate, 'createActuatorState');
   return { position, velocity, elapsedS, atMin: position <= spec.min, atMax: position >= spec.max };
 }
 
@@ -142,6 +173,7 @@ export function createActuatorState(spec, { position = spec.initial, velocity = 
 export function stepActuator(spec, state, target, dt) {
   if (!Number.isFinite(dt) || dt <= 0) throw new RangeError(`stepActuator: dt must be a finite number > 0, got ${dt}`);
   if (typeof target !== 'number' || Number.isNaN(target)) throw new TypeError(`stepActuator: target must be a number, got ${String(target)}`);
+  assertActuatorState(spec, state, 'stepActuator');
 
   const { min, max, maxRate: vMax, maxAccel: aMax } = spec;
   const r = clamp(target, min, max); // +-Infinity clamps to a limit; NaN was rejected above
@@ -159,12 +191,8 @@ export function stepActuator(spec, state, target, dt) {
     xNew = r; // within one-step stopping tolerance: land exactly
     vNew = 0;
   } else {
-    // Work in the "toward the target" frame: s = +1/-1, ve = velocity toward the target.
     const s = e === 0 ? 1 : Math.sign(e);
     const ve = s * v;
-    // Largest next velocity w such that, after moving (ve + w) dt / 2 this step, the actuator
-    // can still stop within the remaining distance by braking at maxAccel:
-    //   (ve + w) dt / 2 + w^2 / (2 aMax) <= absE
     const disc = (dt * dt) / 4 + (2 / aMax) * (absE - 0.5 * ve * dt);
     const wStop = disc >= 0 ? aMax * (-dt / 2 + Math.sqrt(disc)) : -Infinity; // -Infinity: cannot stop in time, brake hard
     const wDes = Math.min(vMax, wStop);
@@ -194,6 +222,7 @@ export function stepActuator(spec, state, target, dt) {
 
 /** True when the actuator rests on `target` (clamped) within `tolerance` and is not moving. */
 export function isSettled(spec, state, target, { positionTol = DEFAULTS.tolerance.absolute, velocityTol = DEFAULTS.tolerance.absolute } = {}) {
+  if (typeof target !== 'number' || Number.isNaN(target)) throw new TypeError(`isSettled: target must be a number, got ${String(target)}`);
   const r = clamp(target, spec.min, spec.max);
   return Math.abs(state.position - r) <= positionTol && Math.abs(state.velocity) <= velocityTol;
 }
@@ -248,8 +277,10 @@ export function createActuator(spec, initial = {}) {
     settled(tolerances) { return isSettled(spec, state, target, tolerances); },
     snapshot() { return { state: { ...state }, target }; },
     restore(snap) {
-      state = createActuatorState(spec, snap.state);
-      state = { ...state, elapsedS: snap.state.elapsedS };
+      if (snap === null || typeof snap !== 'object' || snap.state === null || typeof snap.state !== 'object') throw new TypeError('actuator.restore: snapshot must be { state, target }');
+      if (typeof snap.target !== 'number' || Number.isNaN(snap.target)) throw new TypeError(`actuator.restore: target must be a number, got ${String(snap.target)}`);
+      const restored = createActuatorState(spec, snap.state); // validates before anything is assigned (atomic)
+      state = restored;
       target = snap.target;
     },
   });

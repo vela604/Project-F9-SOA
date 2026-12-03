@@ -20,6 +20,7 @@
  *                radius: quantity(m), axialOffset: quantity(m),
  *                azimuths: { mode:'uniform', start: quantity(deg) }       // start + k * 360/count
  *                        | { mode:'explicit', values: [quantity(deg), ...] },
+ *                exitDiameter?: quantity(m)   // optional layout-level exit diameter with its own provenance
  *                symmetry: { rotationalOrder?: n, mirrorAzimuthDeg?: deg }, capabilityBasis }],
  *     expect: { totalSlots, groups: { [groupId]: count } },
  *     constraints: { fitsWithinHull: boolean },  notes: [string] }
@@ -32,6 +33,15 @@
  *     provenance: { radius, azimuth, axial } }
  *   `id` is stable within the layout ("<groupId>-<nn>", 1-based); `uid` is "<layoutId>/<id>".
  *   Slot order is deterministic: group order, then azimuth order as listed / ascending k.
+ *
+ * ── What the exit-plane validator can and cannot establish ─────────────────────────────
+ *   CAN: coincident engine locations (3D distance), exit-CIRCLE overlap between exits that lie
+ *   in the same plane (|axial difference| <= COPLANAR_TOL_M = 1e-9 m), hull radial extent of the
+ *   exit circles, symmetry, counts, gimbal consistency.
+ *   CANNOT: collision of full nozzle bodies. The schema stores only each exit's centre and
+ *   diameter, not nozzle length, contour or cant. Exits in DIFFERENT axial planes that overlap
+ *   laterally are reported as a 'exit_planes_offset' warning (not an error, not cleared).
+ *   Passing validation therefore does NOT mean the engines physically fit.
  *
  * ── Validation (validateEngineLayout) ─────────────────────────────────────────────────
  *   unique slot ids, finite positions, declared counts (total and per group), ring membership,
@@ -52,6 +62,8 @@ const FULL_TURN_DEG = DEFAULTS.angles.fullTurnDeg;
 const TOL = DEFAULTS.tolerance.absolute;
 const SYMMETRY_TOL_DEG = 1e-6; // degrees: azimuth comparison tolerance (data is exact)
 const GEOMETRY_TOL_M = 1e-9;
+/** Two exit planes count as the same plane when their axial offsets differ by at most this [m]. Layout data is exact, so it equals the geometry tolerance. */
+const COPLANAR_TOL_M = GEOMETRY_TOL_M;
 
 const wrapDeg = (a) => ((a % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG;
 const angularDiff = (a, b) => {
@@ -98,6 +110,9 @@ export function buildEngineLayout(definition, { engineLookup = getEngine } = {})
     if (typeof group.throttleGroup !== 'string' || group.throttleGroup === '') fail(`${gp}.throttleGroup`, 'bad_field', 'must be a non-empty string');
     const radius = quantityOf(group.radius, 'length', `${gp}.radius`);
     const axial = quantityOf(group.axialOffset, 'length', `${gp}.axialOffset`);
+    // Optional layout-level exit diameter, used when the engine record does not establish one (or to pin a geometry assumption with its own provenance).
+    const exitD = group.exitDiameter === undefined || group.exitDiameter === null ? null : quantityOf(group.exitDiameter, 'length', `${gp}.exitDiameter`);
+    if (exitD !== null && !(exitD > 0)) fail(`${gp}.exitDiameter`, 'out_of_range', `must be > 0, got ${exitD}`);
     if (radius !== null && radius < 0) fail(`${gp}.radius`, 'out_of_range', `must be >= 0, got ${radius}`);
 
     let azimuths = [];
@@ -146,8 +161,9 @@ export function buildEngineLayout(definition, { engineLookup = getEngine } = {})
         azimuthDeg,
         radiusM: radius,
         axialM: axial,
+        exitDiameterM: exitD,
         position: Object.freeze({ x: axial, y: radius * Math.cos(phi), z: radius * Math.sin(phi) }),
-        provenance: Object.freeze({ radius: provenanceOf(group.radius), azimuth: azimuthStamp, axial: provenanceOf(group.axialOffset) }),
+        provenance: Object.freeze({ radius: provenanceOf(group.radius), azimuth: azimuthStamp, axial: provenanceOf(group.axialOffset), exitDiameter: exitD === null ? null : provenanceOf(group.exitDiameter) }),
       }));
     });
   });
@@ -178,20 +194,17 @@ export function validateEngineLayout(layout, { engineLookup = getEngine } = {}) 
   const warnings = [];
   const fail = (code, message) => errors.push({ path: layout.id, code, message: `${layout.id}: ${message}` });
 
-  // identity
   const seen = new Set();
   for (const slot of layout.slots) {
     if (seen.has(slot.id)) fail('duplicate_slot_id', `slot id "${slot.id}" is not unique`);
     seen.add(slot.id);
   }
 
-  // finite geometry
   for (const slot of layout.slots) {
     const { x, y, z } = slot.position;
     if (![x, y, z, slot.azimuthDeg, slot.radiusM, slot.axialM].every(Number.isFinite)) fail('non_finite_position', `slot "${slot.id}" has a non-finite coordinate`);
   }
 
-  // counts and ring membership
   const groupIds = new Set(layout.groups.map((g) => g.id));
   if (layout.expect.totalSlots !== null && layout.slots.length !== layout.expect.totalSlots) {
     fail('slot_count', `expected ${layout.expect.totalSlots} slots, found ${layout.slots.length}`);
@@ -211,7 +224,6 @@ export function validateEngineLayout(layout, { engineLookup = getEngine } = {}) 
     if (!groupIds.has(slot.groupId)) fail('ring_membership', `slot "${slot.id}" belongs to unknown group "${slot.groupId}"`);
   }
 
-  // symmetry (declared per group)
   for (const group of layout.groups) {
     const az = layout.slots.filter((s) => s.groupId === group.id).map((s) => s.azimuthDeg);
     const hasMatch = (target) => az.some((a) => angularDiff(a, target) <= SYMMETRY_TOL_DEG);
@@ -225,30 +237,40 @@ export function validateEngineLayout(layout, { engineLookup = getEngine } = {}) 
     }
   }
 
-  // capability consistency with engine data (no id branching: the record is looked up)
   const exitDiameter = new Map();
   for (const slot of layout.slots) {
     const engine = engineLookup(slot.engineId);
     if (!engine) { fail('unknown_engine', `slot "${slot.id}" references unknown engine "${slot.engineId}"`); continue; }
     if (slot.capabilities.gimbal && !engine.gimbal.capable) fail('gimbal_capability', `slot "${slot.id}" is a gimbal slot but engine "${slot.engineId}" cannot gimbal`);
     const d = engine.performance.exitDiameter;
-    exitDiameter.set(slot.id, d.value === null ? null : toSI(d));
+    // The layout's own exit diameter (with its provenance) wins; otherwise the engine record's, which may be unknown (null => no overlap/hull check for that slot).
+    exitDiameter.set(slot.id, slot.exitDiameterM ?? (d.value === null ? null : toSI(d)));
   }
 
-  // coincidence, exit overlap, hull fit (lateral plane)
   let minGapM = Infinity;
+  let offsetPlaneOverlaps = 0;
+  const finitePosition = (slot) => [slot.position.x, slot.position.y, slot.position.z].every(Number.isFinite);
   for (let i = 0; i < layout.slots.length; i += 1) {
     for (let j = i + 1; j < layout.slots.length; j += 1) {
       const a = layout.slots[i];
       const b = layout.slots[j];
-      const dist = Math.hypot(a.position.y - b.position.y, a.position.z - b.position.z);
-      if (dist <= GEOMETRY_TOL_M) { fail('coincident_slots', `slots "${a.id}" and "${b.id}" coincide`); continue; }
+      if (!finitePosition(a) || !finitePosition(b)) continue; // already reported as non_finite_position
+      // 1. Coincident engines: full 3D distance (an axial offset separates two engines on one line).
+      const dist3 = Math.hypot(a.position.x - b.position.x, a.position.y - b.position.y, a.position.z - b.position.z);
+      if (dist3 <= GEOMETRY_TOL_M) { fail('coincident_slots', `slots "${a.id}" and "${b.id}" coincide in 3D`); continue; }
       const da = exitDiameter.get(a.id);
       const db = exitDiameter.get(b.id);
-      if (da != null && db != null) {
-        const gap = dist - (da + db) / 2;
+      if (da == null || db == null) continue;
+      const lateral = Math.hypot(a.position.y - b.position.y, a.position.z - b.position.z);
+      const gap = lateral - (da + db) / 2;
+      // 2. Exit-circle overlap is only meaningful for exits in the same plane (|dx| <= COPLANAR_TOL_M).
+      if (Math.abs(a.position.x - b.position.x) <= COPLANAR_TOL_M) {
         minGapM = Math.min(minGapM, gap);
         if (gap < -GEOMETRY_TOL_M) fail('exit_overlap', `exit circles of "${a.id}" and "${b.id}" overlap by ${(-gap).toFixed(3)} m`);
+      } else if (gap < -GEOMETRY_TOL_M) {
+        // 3. Different exit planes: the disks do not intersect, but nozzle BODIES may still collide. Not established.
+        offsetPlaneOverlaps += 1;
+        warnings.push({ code: 'exit_planes_offset', message: `${layout.id}: "${a.id}" and "${b.id}" overlap laterally by ${(-gap).toFixed(3)} m but their exit planes differ axially by ${Math.abs(a.position.x - b.position.x).toFixed(3)} m; nozzle-envelope collision is not checked (no nozzle geometry in the layout schema)` });
       }
     }
   }
@@ -266,7 +288,7 @@ export function validateEngineLayout(layout, { engineLookup = getEngine } = {}) 
   }
 
   const lateralCentroid = lateralCentroidOf(layout.slots);
-  return { ok: errors.length === 0, errors, warnings, metrics: { slotCount: layout.slots.length, minExitGapM: minGapM === Infinity ? null : minGapM, maxExtentM, lateralCentroid, tolerance: TOL } };
+  return { ok: errors.length === 0, errors, warnings, metrics: { slotCount: layout.slots.length, offsetPlaneOverlaps, minExitGapM: minGapM === Infinity ? null : minGapM, maxExtentM, lateralCentroid, tolerance: TOL } };
 }
 
 /** Mean (y, z) of the given slots [m]. Thrust-line offset if all engines fire equally. */

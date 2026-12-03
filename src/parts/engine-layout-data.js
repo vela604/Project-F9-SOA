@@ -17,7 +17,7 @@
  * NOT included: Falcon Heavy (core-to-core offsets, not rings; needs a multi-body frame).
  */
 
-import { ENGINE_DEFINITIONS, URL_SPACEX_F9, URL_STARSHIP, URL_STARSHIP_DIMS } from './engine-data.js';
+import { RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA, RAPTOR_VAC_EXIT_DIAMETER_HISTORICAL, URL_SPACEX_F9, URL_STARSHIP, URL_STARSHIP_DIMS } from './engine-data.js';
 import { derived, estimate, toSI } from './provenance.js';
 
 const ESTIMATE_SOURCE = 'Analyst estimate (S07), consistent with published engine count, hull diameter and engine exit diameter; no manufacturer drawing reviewed';
@@ -100,7 +100,7 @@ const STARSHIP_SHIP = {
   hullRadius: STARSHIP_HULL_RADIUS,
   groups: [
     {
-      id: 'sea-level', ring: 'inner', ringIndex: 0, engineId: 'raptor-3', gimbal: true, throttleGroup: 'sea-level', count: 3,
+      id: 'sea-level', ring: 'inner', ringIndex: 0, engineId: 'raptor-3', exitDiameter: RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA, gimbal: true, throttleGroup: 'sea-level', count: 3,
       radius: radiusEstimate(0.9, 'Bound: neighbour exit circles need r >= 1.3 / (2 sin 60 deg) = 0.75 m.'),
       axialOffset: ZERO_AXIAL,
       azimuths: { mode: 'uniform', start: azimuthEstimate(90, 'Azimuth origin choice; 3-fold symmetric.') },
@@ -108,7 +108,7 @@ const STARSHIP_SHIP = {
       capabilityBasis: 'Raptor sea-level engines gimbal (engine-data.js, about +/- 15 deg reported).',
     },
     {
-      id: 'vacuum', ring: 'outer', ringIndex: 1, engineId: 'raptor-3-vacuum', gimbal: false, throttleGroup: 'vacuum', count: 3,
+      id: 'vacuum', ring: 'outer', ringIndex: 1, engineId: 'raptor-3-vacuum', exitDiameter: RAPTOR_VAC_EXIT_DIAMETER_HISTORICAL, gimbal: false, throttleGroup: 'vacuum', count: 3,
       radius: radiusEstimate(2.3, 'Bounds: needs r >= 2.4 / (2 sin 60 deg) = 1.39 m; clearance to the inner ring needs about 2.2 m; hull fit needs r <= 4.5 - 1.2 = 3.3 m.'),
       axialOffset: ZERO_AXIAL,
       azimuths: { mode: 'uniform', start: azimuthEstimate(30, 'Interleaved 60 deg from the sea-level ring.') },
@@ -126,8 +126,8 @@ const STARSHIP_SHIP = {
 
 /* ── Super Heavy 3 / 10 / 20 ─────────────────────────────────────────────────────────── */
 
-const RAPTOR_EXIT_DIAMETER = ENGINE_DEFINITIONS.find((e) => e.id === 'raptor-3').performance.exitDiameter;
-const RAPTOR_EXIT_D_M = toSI(RAPTOR_EXIT_DIAMETER);
+// The V3 engine record does not establish an exit diameter, so layouts pin the HISTORICAL FAA value as an explicit, labelled geometry assumption (equivalence with V3 is not established).
+const RAPTOR_EXIT_D_M = toSI(RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA);
 const minRingRadius = (count) => RAPTOR_EXIT_D_M / (2 * Math.sin(Math.PI / count));
 const SH_ENGINES_PUBLISHED = 'Ring counts 3 / 10 / 20 and the gimbal split (inner 13 gimbal, outer 20 fixed) are published (Wikipedia Super Heavy; Everyday Astronaut).';
 
@@ -139,7 +139,7 @@ const SUPER_HEAVY = {
   hullRadius: STARSHIP_HULL_RADIUS,
   groups: [
     {
-      id: 'centre', ring: 'centre', ringIndex: 0, engineId: 'raptor-3', gimbal: true, throttleGroup: 'centre', count: 3,
+      id: 'centre', ring: 'centre', ringIndex: 0, engineId: 'raptor-3', exitDiameter: RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA, gimbal: true, throttleGroup: 'centre', count: 3,
       radius: radiusEstimate(0.8, `Lower bound from non-overlap: ${minRingRadius(3).toFixed(3)} m (exit diameter / (2 sin(pi/3))); 0.8 m chosen just above it. ${SH_ENGINES_PUBLISHED}`),
       axialOffset: ZERO_AXIAL,
       azimuths: { mode: 'uniform', start: azimuthEstimate(90, 'Azimuth origin choice; 3-fold symmetric.') },
@@ -147,7 +147,7 @@ const SUPER_HEAVY = {
       capabilityBasis: 'Published: the three central engines gimbal.',
     },
     {
-      id: 'inner', ring: 'inner', ringIndex: 1, engineId: 'raptor-3', gimbal: true, throttleGroup: 'inner', count: 10,
+      id: 'inner', ring: 'inner', ringIndex: 1, engineId: 'raptor-3', exitDiameter: RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA, gimbal: true, throttleGroup: 'inner', count: 10,
       radius: radiusEstimate(2.4, `Lower bound from non-overlap: ${minRingRadius(10).toFixed(3)} m. The 13-engine mounting puck is reported 5-6 m across (secondary source), so 2.4 m is plausible. ${SH_ENGINES_PUBLISHED}`),
       axialOffset: ZERO_AXIAL,
       azimuths: { mode: 'uniform', start: ZERO_AZIMUTH },
@@ -155,12 +155,12 @@ const SUPER_HEAVY = {
       capabilityBasis: 'Published: the ten inner-ring engines gimbal.',
     },
     {
-      id: 'outer', ring: 'outer', ringIndex: 2, engineId: 'raptor-3', gimbal: false, throttleGroup: 'outer', count: 20,
+      id: 'outer', ring: 'outer', ringIndex: 2, engineId: 'raptor-3', exitDiameter: RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA, gimbal: false, throttleGroup: 'outer', count: 20,
       radius: derived(minRingRadius(20), 'm', {
         confidence: 'low',
         condition: 'smallest non-overlapping pitch-circle radius for 20 exit circles (lip-to-lip contact)',
         source: URL_STARSHIP_DIMS,
-        derivation: { formula: 'r = d_exit / (2 sin(pi / 20))', inputs: ['performance.exitDiameter of raptor-3 (engine-data.js)', 'count = 20'] },
+        derivation: { formula: 'r = d_exit / (2 sin(pi / 20))', inputs: ['RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA (51.226 in, FAA EA Appendix G; V3 equivalence NOT established)', 'count = 20'] },
         note: 'A lower bound, not a measured radius. It puts the exit circles beyond the 9 m skin (see file header); the true value needs a SpaceX drawing.',
       }),
       axialOffset: ZERO_AXIAL,
@@ -173,7 +173,7 @@ const SUPER_HEAVY = {
   constraints: { fitsWithinHull: false },
   notes: [
     SH_ENGINES_PUBLISHED,
-    'Exit circles of the outer ring protrude ~0.31 m beyond the 4.5 m hull radius when the published ~1.30 m exit diameter is used (FAA Starship EA Appendix G lists 51.226 in = 1.301 m). Unresolved input inconsistency, see STATE.',
+    'Exit circles of the outer ring protrude ~0.31 m beyond the 4.5 m hull radius when the published ~1.30 m exit diameter is used (FAA Starship EA Appendix G lists 51.226 in = 1.301 m, a HISTORICAL value whose equivalence with the V3 nozzle is not established; the V3 engine record has no exit diameter). Unresolved input inconsistency, see STATE.',
   ],
 };
 

@@ -52,7 +52,7 @@
  *   shutdown_commanded, start_aborted, shutdown_complete.
  */
 
-import { AIR, G0 } from '../config/constants.js';
+import { AIR, DEFAULTS, G0 } from '../config/constants.js';
 import { ValidationError } from './schema.js';
 import { defineActuatorSpec } from './actuators.js';
 import { ENGINE_DEFINITIONS } from './engine-data.js';
@@ -405,7 +405,6 @@ export function engineGimbalActuatorSpec(engineOrId, { acceptLegacy = false } = 
       condition: src?.condition ?? 'caller-override',
       derivation: { formula: basis.formula, inputs: [path] },
     };
-    // A value that came from a legacy assumption stays visibly legacy in the actuator spec.
     return src?.kind === 'legacy' ? legacy(basis.value, basis.unit, fields) : derived(basis.value, basis.unit, fields);
   };
   return defineActuatorSpec({
@@ -422,17 +421,63 @@ export function engineGimbalActuatorSpec(engineOrId, { acceptLegacy = false } = 
 
 const PHASES = Object.freeze(['off', 'starting', 'running', 'stopping']);
 
-/** Fresh engine state (plain, JSON-safe). */
+/**
+ * ── Engine state contract ─────────────────────────────────────────────────────────────
+ *   phase             one of off | starting | running | stopping
+ *   massFlowFraction  finite, in [0, 1]
+ *   ignitionsUsed     integer >= 0
+ *   phaseTimeS        finite, >= 0   (time spent in the current phase)
+ *   Phase / flow consistency:  off => massFlowFraction === 0;  running => massFlowFraction > 0.
+ *   With an engine record (second argument) also checked when the record establishes them:
+ *     running flow within [throttle.min, throttle.max];
+ *     ignitionsUsed <= ignition.limit (a known limit, counted engines only);
+ *     starting => ignitionsUsed >= 1 for counted engines (an ignition was recorded).
+ *   An unknown (null) ignition limit is never treated as a limit.
+ * Returns { ok, errors }; createEngineState / stepEngine throw EngineDataError('bad_input').
+ */
+export function validateEngineState(state, engine = null) {
+  const errors = [];
+  if (state === null || typeof state !== 'object') return { ok: false, errors: ['state must be an object'] };
+  const { phase, massFlowFraction: f, ignitionsUsed, phaseTimeS } = state;
+  if (!PHASES.includes(phase)) errors.push(`phase must be one of ${PHASES.join(', ')}, got ${String(phase)}`);
+  if (typeof f !== 'number' || !Number.isFinite(f) || f < 0 || f > 1) errors.push(`massFlowFraction must be a finite number in [0, 1], got ${String(f)}`);
+  if (!Number.isInteger(ignitionsUsed) || ignitionsUsed < 0) errors.push(`ignitionsUsed must be an integer >= 0, got ${String(ignitionsUsed)}`);
+  if (typeof phaseTimeS !== 'number' || !Number.isFinite(phaseTimeS) || phaseTimeS < 0) errors.push(`phaseTimeS must be a finite number >= 0, got ${String(phaseTimeS)}`);
+  if (errors.length === 0) {
+    if (phase === 'off' && f !== 0) errors.push(`phase 'off' requires massFlowFraction 0, got ${f}`);
+    if (phase === 'running' && !(f > 0)) errors.push("phase 'running' requires massFlowFraction > 0");
+    if (engine !== null) {
+      const e = resolveEngine(engine);
+      const tol = DEFAULTS.tolerance.absolute;
+      if (phase === 'running') {
+        if (e.throttleMin !== null && f < e.throttleMin - tol) errors.push(`running flow ${f} is below throttle.min ${e.throttleMin}`);
+        if (e.throttleMax !== null && f > e.throttleMax + tol) errors.push(`running flow ${f} is above throttle.max ${e.throttleMax}`);
+      }
+      if (e.ignitionCounted) {
+        if (e.ignitionLimit !== null && ignitionsUsed > e.ignitionLimit) errors.push(`ignitionsUsed ${ignitionsUsed} exceeds the known limit ${e.ignitionLimit}`);
+        if (phase === 'starting' && ignitionsUsed < 1) errors.push("phase 'starting' requires at least one counted ignition");
+      }
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
+
+function assertEngineState(state, engine) {
+  const { ok, errors } = validateEngineState(state, engine);
+  if (!ok) throw new EngineDataError('bad_input', 'state', `invalid engine state: ${errors.join('; ')}`);
+}
+
+/** Fresh engine state (plain, JSON-safe), validated against the state contract. */
 export function createEngineState({ phase = 'off', massFlowFraction = 0, ignitionsUsed = 0, phaseTimeS = 0 } = {}) {
-  if (!PHASES.includes(phase)) throw new EngineDataError('bad_input', 'phase', `must be one of ${PHASES.join(', ')}`);
-  if (!Number.isFinite(massFlowFraction) || massFlowFraction < 0 || massFlowFraction > 1) throw new EngineDataError('bad_input', 'massFlowFraction', 'must be in [0, 1]');
-  if (!Number.isInteger(ignitionsUsed) || ignitionsUsed < 0) throw new EngineDataError('bad_input', 'ignitionsUsed', 'must be an integer >= 0');
-  return { phase, massFlowFraction, ignitionsUsed, phaseTimeS };
+  const state = { phase, massFlowFraction, ignitionsUsed, phaseTimeS };
+  assertEngineState(state, null);
+  return state;
 }
 
 /** Remaining ignitions, or null when the limit is not established (or ignitions are not counted). */
 export function ignitionsRemaining(engine, state) {
   const e = resolveEngine(engine);
+  assertEngineState(state, e);
   if (!e.ignitionCounted || e.ignitionLimit === null) return null;
   return Math.max(0, e.ignitionLimit - state.ignitionsUsed);
 }
@@ -447,6 +492,7 @@ export function stepEngine(engine, state, command, dt, ambientPressurePa) {
   if (!command || typeof command.run !== 'boolean') throw new EngineDataError('bad_input', 'command.run', 'must be a boolean');
   if (typeof command.throttle !== 'number' || Number.isNaN(command.throttle)) throw new EngineDataError('bad_input', 'command.throttle', 'must be a number');
 
+  assertEngineState(state, e);
   const events = [];
   let { phase, massFlowFraction: f, ignitionsUsed, phaseTimeS } = state;
   const enter = (next) => { phase = next; phaseTimeS = 0; };

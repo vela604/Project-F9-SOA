@@ -33,6 +33,13 @@ export const URL_BYU_1512 = 'https://physics.byu.edu/docs/thesis/1512';
 export const URL_STARSHIP = 'https://new.spacex.com/vehicles/starship';
 export const URL_STARSHIP_DIMS = 'https://github.com/spacecraft-models/starship/blob/main/dimensions.md';
 export const URL_NTRS_COLDGAS = 'https://ntrs.nasa.gov/api/citations/19970034741/downloads/19970034741.pdf';
+export const URL_SPACEX_UPDATES = 'https://www.spacex.com/updates?s=04';
+export const URL_TESLARATI_V3 = 'https://www.teslarati.com/spacex-unveils-sweeping-starship-v3-upgrades-ahead-may-19-launch/';
+export const URL_FAA_APPG_RAPTOR = 'https://www.faa.gov/sites/faa.gov/files/space/stakeholder_engagement/spacex_starship/Appendix_G_Exhaust_Plume_Calculations.pdf';
+export const URL_FAA_APPG_RAPTOR2 = 'https://www.faa.gov/sites/faa.gov/files/2022-06/AppendixG_ExhaustPlumeCalculations.pdf';
+export const URL_WEVOLVER_F9_FT = 'https://www.wevolver.com/specs/falcon-9-v12-or-full-thrust-block-5';
+export const URL_WIKI_F9_FT = 'https://en.wikipedia.org/wiki/Falcon_9_Full_Thrust';
+export const URL_AIAA_F9 = 'https://aiaa.org/vehicle-guide/vehicles/falcon/vehicle-design';
 export const URL_WIKI_MERLIN = 'https://en.wikipedia.org/wiki/SpaceX_Merlin';
 export const URL_NASA_PROPULSION_2026 = 'https://www.nasa.gov/wp-content/uploads/2026/05/4-in-space-propulsion-chapter-2026-final.pdf';
 export const LEGACY_SRC = 'OLDREPO js/componentLibrary.js:415-640 (legacy 2D repo; NOT re-verified)';
@@ -84,7 +91,6 @@ const merlinMdot = derived(toSI(merlinFvacLit) / toSI(merlinVe), 'kg/s', {
   derivation: { formula: 'mdot_max = F_vac / Ve_vac', inputs: ['literature F_vac 914 kN', 'derived Ve_vac'] },
   note: 'Deliberately built from the literature (F_vac, Isp_vac) pair and the BYU exit area so that the SpaceX sea-level 845 kN is an INDEPENDENT check, not an input.',
 });
-// Minimum throttle: SpaceX User's Guide Table 2-1 gives min sea-level thrust 108,300 lbf (max 190,000 lbf).
 const merlinFminSl = published(108300, 'lbf', {
   confidence: 'high',
   condition: 'sea level, minimum throttle',
@@ -232,15 +238,16 @@ const mvacFvac = published(981, 'kN', {
 });
 const mvacIspVac = literature(348, 's', {
   confidence: 'medium',
-  condition: 'vacuum; previous SpaceX specification tables as mirrored by secondary sites; NOT on the current SpaceX page',
-  source: URL_SPACEX_F9,
-  note: 'Plan section 7 lists about 348 s. Not re-verified against a current manufacturer document.',
+  condition: 'vacuum; an earlier SpaceX specification table as mirrored by secondary sources; NOT on the current SpaceX Falcon 9 page or in the 2025 User\'s Guide',
+  source: `${URL_WEVOLVER_F9_FT} (Wevolver mirror of the SpaceX Falcon 9 spec table); also ${URL_WIKI_F9_FT}`,
+  uncertainty: { range: [346, 348], meaning: 'sources disagree: the AIAA vehicle guide lists 346 s for the same engine (' + URL_AIAA_F9 + ')' },
+  note: 'The original SpaceX table is not available here, so this is a secondary-source value, not a manufacturer-verified one. The 981 kN vacuum thrust IS published (User\'s Guide); the Isp is not.',
 });
 const mvacVe = derived(toSI(mvacIspVac) * G0, 'm/s', {
   confidence: 'medium',
   condition: 'vacuum',
-  source: URL_SPACEX_F9,
-  derivation: { formula: 'Ve_vac = Isp_vac * g0', inputs: ['literature Isp_vac 348 s', 'g0 (src/config/constants.js)'] },
+  source: `${URL_WEVOLVER_F9_FT} (secondary; Isp 348 s)`,
+  derivation: { formula: 'Ve_vac = Isp_vac * g0', inputs: ['literature Isp_vac 348 s (secondary source)', 'g0 (src/config/constants.js)'] },
 });
 const mvacMdot = derived(toSI(mvacFvac) / toSI(mvacVe), 'kg/s', {
   confidence: 'medium',
@@ -361,12 +368,14 @@ const raptorSlExitArea = derived(QUARTER(toSI(raptorSlExitDiameter)), 'm2', {
 const raptorSlMdotIfVac = toSI(raptorSlThrust) / toSI(raptorSlVe);
 const raptorSlMdotIfSl = (toSI(raptorSlThrust) + SL_PRESSURE_PA * toSI(raptorSlExitArea)) / toSI(raptorSlVe);
 
-const RAPTOR_3 = {
-  id: 'raptor-3',
-  name: 'Raptor 3 (sea-level)',
+const RAPTOR_3_DEV_2024 = {
+  id: 'raptor-3-dev-2024',
+  name: 'Raptor 3 sea-level, developmental ground-test figures (Aug 2024) - HISTORICAL',
   category: 'engine',
   kind: 'liquid-bipropellant',
-  status: 'reference',
+  status: 'historical',
+  version: 'Raptor 3 developmental / ground test, 2024',
+  supersededBy: 'raptor-3',
   description: 'Full-flow staged-combustion LOX/CH4 engine. Used gimballed (Super Heavy centre and inner ring, Ship centre) and fixed (Super Heavy outer ring): gimbal is a per-slot capability in the layout, this record gives the envelope when the slot allows it.',
   propellant: 'LOX/CH4',
   performance: {
@@ -411,10 +420,10 @@ const RAPTOR_3 = {
   },
   references: [],
   validationLimits: [
-    'No sea-level or vacuum thrust comparison is made: the source does not say which ambient condition 280 tf refers to, so a "within 1 %" pass would be fabricated. Mass flow is an ESTIMATE bracketed by the two readings.',
+    'HISTORICAL record (not the current V3 figures; see raptor-3). No sea-level or vacuum thrust comparison is made: the source does not say which ambient condition 280 tf refers to, so a "within 1 %" pass would be fabricated. Mass flow is an ESTIMATE bracketed by the two readings.',
   ],
   notes: [
-    'About 250 tf nominal thrust as flown on V3 is Reported (not Published); the 280 tf test figure is used because it is the higher-confidence published number.',
+    'SpaceX\'s May 2026 V3 update lists 250 tf for the sea-level Raptor 3 (see record raptor-3); the 280 tf figure here is an Aug 2024 ground-test figure and is kept only as history.',
   ],
 };
 
@@ -435,12 +444,14 @@ const rvacVe = derived(toSI(rvacIsp) * G0, 'm/s', {
   derivation: { formula: 'Ve_vac = Isp_vac * g0', inputs: ['literature Isp_vac 380 s', 'g0 (src/config/constants.js)'] },
 });
 
-const RAPTOR_3_VACUUM = {
-  id: 'raptor-3-vacuum',
-  name: 'Raptor 3 Vacuum (RVac)',
+const RAPTOR_3_VACUUM_DEV = {
+  id: 'raptor-3-vacuum-dev',
+  name: 'Raptor 3 Vacuum (RVac), developmental figures (April 2024 presentation) - HISTORICAL',
   category: 'engine',
   kind: 'liquid-bipropellant',
-  status: 'reference',
+  status: 'historical',
+  version: 'Raptor 3 Vacuum developmental figure, 2024',
+  supersededBy: 'raptor-3-vacuum',
   description: 'Vacuum-nozzle Raptor, fixed (no gimbal). Like MVac, meaningful only near vacuum: nozzle flow separation is not modelled.',
   propellant: 'LOX/CH4',
   performance: {
@@ -498,6 +509,101 @@ const RAPTOR_3_VACUUM = {
     'No sea-level comparison (vacuum engine). Thrust and Isp are secondary-source (compilation) values; mass is not published.',
   ],
   notes: [],
+};
+
+
+/* ═════════════════════════════════════════════════════════════════ Raptor 3 - CURRENT V3 (May 2026) */
+/*
+ * Current figures come from SpaceX's May 2026 Starship V3 update (URL_SPACEX_UPDATES), as listed in
+ * secondary coverage (Teslarati, 13 May 2026; Wikipedia Raptor article). The SpaceX page itself rendered
+ * no text when fetched here, so these are recorded as published figures confirmed by secondary coverage,
+ * not read directly from the page. The update gives thrust and sea-level engine mass ONLY. It gives no
+ * Isp, exit diameter, mass flow or chamber pressure for V3, so veVac / exit area / mass flow are
+ * UNKNOWN here: engineThrust() refuses with not_established rather than reusing the 2024 test figures.
+ * There is therefore no pressure-aware thrust reference row (a reference would have to be calibrated
+ * on the very number it checks). The nominal figures are kept in `datasheet` for lookup and display.
+ */
+
+/** Historical exit-plane diameters, kept DISTINCT from any V3 value (equivalence is not established). */
+export const RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA = literature(51.226, 'in', {
+  confidence: 'medium',
+  condition: 'Raptor nozzle exit diameter, FAA Starship EA Appendix G exhaust-plume analysis; engine VERSION NOT STATED (analysis chamber pressure 3669.5 psia = about 253 bar, i.e. an early-generation operating point, not V3)',
+  source: URL_FAA_APPG_RAPTOR,
+  note: '51.226 in = 1.301 m. A second FAA appendix for the upscaled Super Heavy booster engine ("Raptor2") lists an exit radius of 25.718 in (diameter 51.436 in = 1.306 m). Both are historical; V3 equivalence is NOT established.',
+});
+export const RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA_RAPTOR2 = literature(2 * 25.718, 'in', {
+  confidence: 'medium',
+  condition: 'Raptor2 (upscaled Super Heavy booster engine) nozzle exit diameter = 2 x 25.718 in radius, FAA Appendix G (June 2022)',
+  source: URL_FAA_APPG_RAPTOR2,
+  derivation: { formula: 'd = 2 * R_j', inputs: ['published nozzle exit radius 25.718 in'] },
+  note: 'Historical (Raptor 2 era); V3 equivalence is NOT established.',
+});
+export const RAPTOR_VAC_EXIT_DIAMETER_HISTORICAL = rvacExitDiameter;
+
+const V3_SOURCE_NOTE = 'SpaceX May 2026 Starship V3 update; the page text was not retrievable in this session, figures confirmed by Teslarati (13 May 2026) and Wikipedia.';
+const RAPTOR_3_V3_SL = {
+  ...RAPTOR_3_DEV_2024,
+  id: 'raptor-3',
+  name: 'Raptor 3 sea-level, current V3 (May 2026)',
+  status: 'reference',
+  version: 'Raptor 3 as listed in the May 2026 Starship V3 update',
+  supersededBy: null,
+  supersedes: 'raptor-3-dev-2024',
+  description: 'Current V3 sea-level Raptor. Nominal thrust and engine mass are published; exhaust velocity, exit area and mass flow of THIS version are not, so thrust calculations are refused (not_established). Gimbal is a per-slot capability in the layout; this record gives the envelope when the slot allows it.',
+  datasheet: {
+    nominalThrust: published(250, 'tf', { confidence: 'medium', condition: 'sea-level variant nominal thrust, V3 (551,000 lbf); the update does not state an ambient pressure beyond \"sea-level variant\"', source: URL_SPACEX_UPDATES, note: V3_SOURCE_NOTE }),
+    nominalThrustLbf: published(551000, 'lbf', { confidence: 'medium', condition: 'same figure in lbf', source: URL_SPACEX_UPDATES, note: V3_SOURCE_NOTE }),
+    previousNominalThrust: published(230, 'tf', { confidence: 'medium', condition: 'sea-level, previous generation (Raptor 2) as stated in the same update', source: URL_TESLARATI_V3 }),
+  },
+  performance: {
+    exitDiameter: unknown('m', 'No V3 nozzle exit diameter is published. Historical FAA values (about 1.301 m) are exported separately as RAPTOR_EXIT_DIAMETER_HISTORICAL_FAA; equivalence with V3 is not established.', { condition: 'V3 exit plane' }),
+    exitArea: unknown('m2', 'Depends on the unpublished V3 exit diameter; thrust at Pa > 0 is refused.', { condition: 'V3 exit plane' }),
+    veVac: unknown('m/s', 'No V3 specific impulse is published in the V3 update. The 350 s of the Aug 2024 test record is not tied to V3 and is not reused.', { condition: 'vacuum' }),
+    maxMassFlow: unknown('kg/s', 'Needs the V3 exhaust velocity (and exit area for a sea-level figure); neither is published. Deriving it from 250 tf would require choosing an ambient pressure and an Isp.', { condition: '100 % throttle' }),
+    mixtureRatio: RAPTOR_3_DEV_2024.performance.mixtureRatio,
+  },
+  dryMass: {
+    model: 'measured',
+    mass: published(1525, 'kg', { confidence: 'medium', condition: 'Raptor 3 sea-level engine only (down from 1,630 kg for Raptor 2)', source: URL_SPACEX_UPDATES, note: V3_SOURCE_NOTE }),
+  },
+  references: [],
+  validationLimits: [
+    'No thrust reference row: V3 veVac, exit area and mass flow are not published, so any thrust check would have to be calibrated on the nominal figure itself. Nominal thrust is stored in `datasheet`.',
+  ],
+  notes: [
+    'The 2024 developmental record (raptor-3-dev-2024, 280 tf) is kept as history and is not used for current-version calculations.',
+  ],
+};
+
+const RAPTOR_3_V3_VAC = {
+  ...RAPTOR_3_VACUUM_DEV,
+  id: 'raptor-3-vacuum',
+  name: 'Raptor 3 Vacuum, current V3 (May 2026)',
+  status: 'reference',
+  version: 'Raptor 3 Vacuum as listed in the May 2026 Starship V3 update',
+  supersededBy: null,
+  supersedes: 'raptor-3-vacuum-dev',
+  description: 'Current V3 vacuum Raptor, fixed (no gimbal). Nominal thrust is published; exhaust velocity, exit area and mass flow of THIS version are not, so thrust calculations are refused (not_established).',
+  datasheet: {
+    nominalThrust: published(275, 'tf', { confidence: 'medium', condition: 'vacuum variant nominal thrust, V3 (606,000 lbf)', source: URL_SPACEX_UPDATES, note: V3_SOURCE_NOTE }),
+    nominalThrustLbf: published(606000, 'lbf', { confidence: 'medium', condition: 'same figure in lbf', source: URL_SPACEX_UPDATES, note: V3_SOURCE_NOTE }),
+    previousNominalThrust: published(258, 'tf', { confidence: 'medium', condition: 'vacuum, previous generation (Raptor 2) as stated in the same update', source: URL_TESLARATI_V3 }),
+  },
+  performance: {
+    exitDiameter: unknown('m', 'No V3 vacuum-nozzle exit diameter is published (2.4 m is a 2018 design figure, a 2025 photo gives about 2.3 m); exported separately as RAPTOR_VAC_EXIT_DIAMETER_HISTORICAL.', { condition: 'V3 exit plane' }),
+    exitArea: unknown('m2', 'Depends on the unpublished exit diameter.', { condition: 'V3 exit plane' }),
+    veVac: unknown('m/s', 'No V3 vacuum Isp is published; the historical 380 s is not tied to V3 and is not reused.', { condition: 'vacuum' }),
+    maxMassFlow: unknown('kg/s', 'Needs the V3 vacuum exhaust velocity, which is not published.', { condition: '100 % throttle' }),
+    mixtureRatio: RAPTOR_3_VACUUM_DEV.performance.mixtureRatio,
+  },
+  dryMass: { model: 'unknown', reason: 'The V3 update gives the sea-level engine mass (1,525 kg) only; the vacuum engine mass is not published.' },
+  references: [],
+  validationLimits: [
+    'No thrust reference row: V3 veVac, exit area and mass flow are not published. Nominal thrust is stored in `datasheet`.',
+  ],
+  notes: [
+    'The 2024 developmental record (raptor-3-vacuum-dev, 306 tf) is kept as history and is not used for current-version calculations.',
+  ],
 };
 
 /* ═════════════════════════════════════════════════════════════════ Cold-gas N2 reference */
@@ -584,8 +690,10 @@ const COLD_GAS_N2_REFERENCE = {
 export const ENGINE_DEFINITIONS = Object.freeze([
   MERLIN_1D,
   MERLIN_VACUUM,
-  RAPTOR_3,
-  RAPTOR_3_VACUUM,
+  RAPTOR_3_V3_SL,
+  RAPTOR_3_DEV_2024,
+  RAPTOR_3_V3_VAC,
+  RAPTOR_3_VACUUM_DEV,
   COLD_GAS_N2_REFERENCE,
 ]);
 
