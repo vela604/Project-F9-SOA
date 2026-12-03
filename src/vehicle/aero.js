@@ -25,7 +25,11 @@
  *            null when the net force is zero or cancels to numerical noise.
  * SAFETY     Zero relative speed gives an exactly zero wrench and `status: 'no-relative-flow'`; angle of attack
  *            is derived with atan2 per surface, so 90 deg (and 0/180 deg) are regular. Coefficient evidence gaps
- *            and out-of-domain lookups are flagged per surface and summarised in `validity`.
+ *            and out-of-domain lookups are flagged per surface and summarised in `validity`:
+ *            `allInDomain` is about clamping only; `allWithinEvidence` is true only when NO surface was clamped AND
+ *            none was bridged across a Mach gap, i.e. every coefficient came from tabulated evidence.
+ * COEFFICIENTS `coefficients` is null whenever it cannot be stated; `coefficientsReason` says why
+ *            ('no referenceArea supplied' | 'zero dynamic pressure' | 'no relative flow'), never silent.
  */
 import * as quat from '../math/quat.js';
 import { DEFAULTS } from '../config/constants.js';
@@ -114,7 +118,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
  *          gapPolicy?:'bridge'|'refuse', domainPolicy?:'clamp'|'refuse'}} [options]
  *        deflections: planar surface deflection [rad] by surface key; unlisted surfaces are at 0.
  * @returns see the file header; `surfaces[i]` = { key, partId, surfaceId, kind, setId, alpha, alphaSigned, mach,
- *   reynolds, reynoldsOutsideEvidence, CA, CN, XCP, force, cp, moment, flags, inDomain, bridged, evidence,
+ *   reynolds, reynoldsOutsideEvidence, CA, CN, XCP, force, cp, moment, flags, inDomain, bridged, withinEvidence, evidence,
  *   confidence, spanwiseFlow } with force [N], cp [m] and moment [N m] in the body frame.
  */
 export function computeVehicleAero(assembly, flow, options = {}) {
@@ -141,10 +145,11 @@ export function computeVehicleAero(assembly, flow, options = {}) {
       lift: new Float64Array(3),
       liftMagnitude: 0,
       coefficients: null,
+      coefficientsReason: 'no relative flow',
       centerOfPressure: null,
       centerOfPressureReason: 'no relative flow',
       surfaces: Object.freeze(records),
-      validity: Object.freeze({ allInDomain: true, outOfDomain: Object.freeze([]), bridged: Object.freeze([]) }),
+      validity: Object.freeze({ allInDomain: true, allWithinEvidence: true, outOfDomain: Object.freeze([]), bridged: Object.freeze([]) }),
       conventions: AERO_CONVENTIONS,
     });
   }
@@ -197,6 +202,7 @@ export function computeVehicleAero(assembly, flow, options = {}) {
       flags: Object.freeze(load.flags),
       inDomain: load.inDomain,
       bridged: load.bridged,
+      withinEvidence: load.withinEvidence,
       evidence: load.provenance.evidence,
       confidence: load.provenance.confidence,
       spanwiseFlow: load.spanwiseFlow,
@@ -209,6 +215,7 @@ export function computeVehicleAero(assembly, flow, options = {}) {
   const coefficients = referenceArea !== undefined && q > 0
     ? Object.freeze({ referenceArea, CD: drag / (q * referenceArea), CL: liftMagnitude / (q * referenceArea) })
     : null;
+  const coefficientsReason = coefficients !== null ? null : referenceArea === undefined ? 'no referenceArea supplied' : 'zero dynamic pressure';
 
   let centerOfPressure = null;
   let reason = null;
@@ -237,10 +244,16 @@ export function computeVehicleAero(assembly, flow, options = {}) {
     lift,
     liftMagnitude,
     coefficients,
+    coefficientsReason,
     centerOfPressure,
     centerOfPressureReason: reason,
     surfaces: Object.freeze(records),
-    validity: Object.freeze({ allInDomain: outOfDomain.length === 0, outOfDomain: Object.freeze(outOfDomain), bridged: Object.freeze(bridged) }),
+    validity: Object.freeze({
+      allInDomain: outOfDomain.length === 0,
+      allWithinEvidence: outOfDomain.length === 0 && bridged.length === 0,
+      outOfDomain: Object.freeze(outOfDomain),
+      bridged: Object.freeze(bridged),
+    }),
     conventions: AERO_CONVENTIONS,
   });
 }

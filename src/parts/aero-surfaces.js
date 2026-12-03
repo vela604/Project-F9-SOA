@@ -23,11 +23,17 @@
  *  Planar   alpha_signed = atan2(u . n_eff, u . a_eff); tables are indexed by |alpha_signed| (thin symmetric
  *           surface: CN odd, CA even in the signed angle). Spanwise flow (u . y) is IGNORED (tables are
  *           zero-sideslip data); it is reported as `spanwiseFlow`. Deflection delta is a rotation of the
+ *           (The in-plane direction (u.n, u.a) is all that is used; if its length is below tolerance, i.e. the flow is
+ *           parallel to the hinge axis, alpha is taken as 0 instead of letting round-off pick an angle. The
+ *           load does NOT otherwise scale with the in-plane fraction: no yaw/sweep model is established.)
  *           surface about local +y through the hinge point (right-hand rule): a_eff = (sin d, 0, cos d),
  *           n_eff = (cos d, 0, -sin d).
- *  CP       XCP is a fraction of referenceLength along a_eff from the hinge (planar) or local origin
- *           (axisymmetric). The whole surface load acts at that single point. No separate pitching-moment
- *           coefficient exists: moments come from force x CP.
+ *  CP       XCP is a fraction of referenceLength measured along the surface axis from local z = 0 (the aft end /
+ *           chord origin) in the UNDEFLECTED surface. For a planar surface the deflection rotates the surface about
+ *           the hinge point (z = hingeChordFraction * referenceLength), so the load acts at
+ *           hinge + (XCP * referenceLength - hingeZ) * a_eff: XCP equal to hingeChordFraction puts the CP on the hinge.
+ *           The whole surface load acts at that single point. No separate pitching-moment coefficient exists:
+ *           moments come from force x CP.
  *  Areas    CA is referenced to referenceAreas.axial and CN to referenceAreas.normal. Each table declares
  *           which one; a table with the wrong reference is rejected. Coefficients with different reference
  *           areas are never added: loads are added as forces.
@@ -35,6 +41,11 @@
  *           outside it clamp (default) and are FLAGGED; policy 'refuse' throws instead. Between two regime
  *           sets (Mach gap) the default 'bridge' blends the two edge values linearly in Mach and flags the
  *           result as unvalidated; policy 'refuse' throws. No extrapolation is ever performed.
+ *           `inDomain` is about clamping only (a bridged value is still `inDomain`, so domainPolicy 'refuse' does
+ *           not by itself refuse a bridge: gapPolicy does). `withinEvidence` = inDomain AND not bridged is the
+ *           flag that says "every coefficient came from tabulated evidence". Mach values within the table
+ *           tolerance of an evidence edge (outer edges and edges that face a gap) are snapped to that edge so
+ *           that Mach = speed / speedOfSound round-off does not flip a lookup into 'below'/'above'/'gap'.
  */
 import { DEFAULTS } from '../config/constants.js';
 import { createTable2D, interp2D, findInterval } from '../math/interp.js';
@@ -350,8 +361,22 @@ function evalSet(set, mach, alpha, deflection, flags) {
   return { CA: ca.value, CN: cn.value, XCP: xc.value };
 }
 
-function evaluateSets(surface, mach, alpha, deflection, gapPolicy) {
+/**
+ * Snap `mach` onto an evidence edge it only misses by round-off. Only the OUTER edges and edges that face a gap
+ * are snapped: an edge shared by two touching sets is left exact, because the jump across it is real evidence.
+ */
+function snapMachToEdge(sets, mach) {
+  const edges = [sets[0].machRange[0], sets[sets.length - 1].machRange[1]];
+  for (let k = 0; k + 1 < sets.length; k += 1) {
+    if (sets[k + 1].machRange[0] - sets[k].machRange[1] > TOL_ABS) edges.push(sets[k].machRange[1], sets[k + 1].machRange[0]);
+  }
+  for (const e of edges) if (Math.abs(mach - e) <= TOL_ABS * Math.max(1, Math.abs(e))) return e;
+  return mach;
+}
+
+function evaluateSets(surface, machRaw, alpha, deflection, gapPolicy) {
   const { sets } = surface;
+  const mach = snapMachToEdge(sets, machRaw);
   const flags = new Set();
   const first = sets[0];
   const last = sets[sets.length - 1];
@@ -375,7 +400,7 @@ function evaluateSets(surface, mach, alpha, deflection, gapPolicy) {
     const lo = sets[i];
     const hi = sets[i + 1];
     if (gapPolicy === 'refuse') {
-      fail('mach_gap', `surface "${surface.id}": Mach ${mach} lies in the evidence gap (${lo.machRange[1]}, ${hi.machRange[0]}) between sets "${lo.id}" and "${hi.id}"`);
+      fail('mach_gap', `surface "${surface.id}": Mach ${machRaw} lies in the evidence gap (${lo.machRange[1]}, ${hi.machRange[0]}) between sets "${lo.id}" and "${hi.id}"`);
     }
     flags.add('mach:bridged-gap');
     const a = evalSet(lo, lo.machRange[1], alpha, deflection, flags);
@@ -396,7 +421,7 @@ function evaluateSets(surface, mach, alpha, deflection, gapPolicy) {
  *        deflection [rad]: planar surfaces only (see header); must be 0 for axisymmetric surfaces.
  * @returns {{alpha:number, alphaSigned:number, mach:number, CA:number, CN:number, XCP:number, normalSign:number,
  *   forcePerQ:Float64Array, cp:Float64Array, spanwiseFlow:number, setId:string, flags:string[], inDomain:boolean,
- *   bridged:boolean, provenance:object, reynoldsRange:(number[]|null)}}
+ *   bridged:boolean, withinEvidence:boolean, provenance:object, reynoldsRange:(number[]|null)}}
  *   forcePerQ [m^2] times dynamic pressure [Pa] is the force [N] in the surface frame; cp is the point of
  *   application [m] in the surface frame.
  */
@@ -434,8 +459,12 @@ export function surfaceLoad(surface, input) {
     axis = [s, 0, c];
     const n = [c, 0, -s];
     const sn = ux * n[0] + uz * n[2];
-    alphaSigned = Math.atan2(sn, ux * axis[0] + uz * axis[2]);
-    normalSign = sn < 0 ? -1 : 1;
+    const sa = ux * axis[0] + uz * axis[2];
+    // Flow (almost) parallel to the hinge axis: the in-plane direction is then round-off noise, and atan2 of noise
+    // would turn a grazing flow into a full broadside load. Below tolerance the angle is taken as 0, deterministically.
+    const inPlane = Math.hypot(sn, sa) > TOL_ABS;
+    alphaSigned = inPlane ? Math.atan2(sn, sa) : 0;
+    normalSign = inPlane && sn < 0 ? -1 : 1;
     nDir = [-normalSign * n[0], 0, -normalSign * n[2]];
     spanwiseFlow = uy;
     hingeZ = surface.hingeChordFraction * L;
@@ -445,6 +474,7 @@ export function surfaceLoad(surface, input) {
   const flags = [...hit.flags].sort();
   const bridged = flags.includes('mach:bridged-gap');
   const inDomain = !flags.some((f) => f !== 'mach:bridged-gap');
+  const withinEvidence = inDomain && !bridged;
   if (domainPolicy === 'refuse' && !inDomain) {
     fail('out_of_domain', `surface "${surface.id}": outside the evidence domain (${flags.join(', ')}) and domainPolicy is 'refuse'`);
   }
@@ -475,6 +505,7 @@ export function surfaceLoad(surface, input) {
     flags,
     inDomain,
     bridged,
+    withinEvidence,
     provenance: hit.provenance,
     reynoldsRange: hit.reynoldsRange,
   };

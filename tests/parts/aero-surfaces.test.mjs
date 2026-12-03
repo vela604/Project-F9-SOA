@@ -16,7 +16,14 @@ import {
   gridFinSurface,
   EVIDENCE_CLASSES,
 } from '../../src/parts/aero-surfaces.js';
-import { newtonianCpMax, NEWTONIAN_MACH_AXIS } from '../../src/parts/aero-data.js';
+import {
+  newtonianCpMax,
+  NEWTONIAN_MACH_AXIS,
+  newtonianAxisymmetricShape,
+  cylinderProfile,
+  frustumProfile,
+  alphaAxisDeg,
+} from '../../src/parts/aero-data.js';
 
 const DEG = Math.PI / 180;
 const near = (a, b, tol = 1e-9, msg = '') => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${msg} ${a} !~ ${b}`);
@@ -432,4 +439,212 @@ test('Newtonian tables stay continuous between their own Mach nodes (interpolati
     assert.ok(Math.abs(v - prev) < 0.05, `jump near Mach ${m}`);
     prev = v;
   }
+});
+
+// ------------------------------------------------------------------ S09 regression and contract tests
+
+/** Independent oracle: nearest station with a non-zero normal force (ties prefer the lower index). */
+function nearestDefinedIndex(CN, i) {
+  let best = -1;
+  for (let k = 0; k < CN.length; k += 1) {
+    if (CN[k] === 0) continue;
+    if (best < 0 || Math.abs(k - i) < Math.abs(best - i)) best = k;
+  }
+  return best;
+}
+
+test('XCP endpoint regression: zero-normal-force stations get the nearest defined XCP, never a read past the array', () => {
+  const alpha = alphaAxisDeg();
+  const last = alpha.length - 1;
+  assert.deepEqual([alpha[0], alpha[last]], [0, 180]);
+  const profiles = {
+    cylinder: cylinderProfile(1.5, 12),
+    cone: frustumProfile(0.5, 0, 5),
+    flare: frustumProfile(2, 1.5, 1),
+  };
+  for (const [name, profile] of Object.entries(profiles)) {
+    const shape = newtonianAxisymmetricShape(profile, alpha);
+    assert.equal(shape.XCP.length, alpha.length, name);
+    assert.equal(shape.CN.length, alpha.length, name);
+    assert.equal(shape.CN[0], 0, `${name}: CN is exactly zero at alpha = 0`);
+    assert.equal(shape.CN[last], 0, `${name}: CN is exactly zero at alpha = 180`);
+    assert.ok(shape.XCP.every((x) => typeof x === 'number' && Number.isFinite(x)), `${name}: every XCP entry is finite`);
+    for (let i = 0; i < alpha.length; i += 1) {
+      if (shape.CN[i] !== 0) continue;
+      const j = nearestDefinedIndex(shape.CN, i);
+      assert.ok(j >= 0 && j < alpha.length, `${name}: a defined station exists`);
+      assert.equal(shape.XCP[i], shape.XCP[j], `${name}: XCP[${i}] copies nearest defined station ${j}`);
+    }
+  }
+  // cylinder: both endpoints copy the adjacent 5-degree station (index 1 and last - 1)
+  const cyl = newtonianAxisymmetricShape(profiles.cylinder, alpha);
+  assert.equal(cyl.XCP[0], cyl.XCP[1]);
+  assert.equal(cyl.XCP[last], cyl.XCP[last - 1]);
+  // analytic cylinder CP is the mid-length at every defined station and at the filled endpoints
+  for (const x of cyl.XCP) near(x, 0.5, 1e-9);
+  // the cone is fully shadowed beyond ~174 deg: the trailing fill must reach back to the last lit station
+  const cone = newtonianAxisymmetricShape(profiles.cone, alpha);
+  const lastLit = cone.CN.map((c, i) => (c !== 0 ? i : -1)).filter((i) => i >= 0).pop();
+  assert.ok(lastLit < last - 1, 'cone has more than one trailing zero-normal-force station');
+  assert.equal(cone.XCP[last], cone.XCP[lastLit]);
+});
+
+test('XCP fill: tie prefers the lower alpha; no defined station at all is refused, not papered over', () => {
+  const shape = newtonianAxisymmetricShape(cylinderProfile(1, 4), [0, 90, 180]);
+  assert.equal(shape.XCP[0], shape.XCP[1]);
+  assert.equal(shape.XCP[2], shape.XCP[1]);
+  // alpha stations 0 and 180 only: CN = 0 at both, so no centre of pressure exists anywhere
+  assert.throws(() => newtonianAxisymmetricShape(cylinderProfile(1, 4), [0, 180]), (e) => e instanceof RangeError && /no alpha station/.test(e.message));
+  // equidistant tie: stations 0, 90 and 180 lit only at 90 is trivial; use 0, 45, 90, 135, 180 on a cylinder
+  const five = newtonianAxisymmetricShape(cylinderProfile(1, 4), [0, 45, 90, 135, 180]);
+  assert.ok(five.XCP.every(Number.isFinite));
+  // a cylinder and a surface built from it expose finite XCP table values at the endpoints
+  const s = cylinderSurface({ id: 'c', radius: 1, length: 4 });
+  for (const deg of [0, 180]) {
+    const r = evaluateCoefficientTable(s.sets[0].XCP, 10, deg * DEG);
+    assert.ok(Number.isFinite(r.value));
+    near(r.value, 0.5, 1e-9);
+    assert.equal(r.alpha, 'in');
+  }
+});
+
+test('zero normal force never yields a non-finite load record (axial and near-axial flow, both directions)', () => {
+  const surfaces = [
+    cylinderSurface({ id: 'c', radius: 1, length: 4 }),
+    noseSurface({ id: 'n', radius: 1, length: 3 }),
+    noseSurface({ id: 'k', radius: 1, length: 3, shape: 'cone' }),
+    flareSurface({ id: 'f', aftRadius: 2, forwardRadius: 1.5, length: 1 }),
+  ];
+  const flows = [[0, 0, 1], [0, 0, -1], unit(1e-13, 0, 1), unit(0, -1e-13, -1), unit(1e-6, 1e-6, 1)];
+  for (const s of surfaces) {
+    for (const u of flows) {
+      for (const mach of [5, 12, 25]) {
+        const r = surfaceLoad(s, { flowDirLocal: u, mach });
+        for (const v of [r.CA, r.CN, r.XCP, r.alpha, ...r.forcePerQ, ...r.cp]) assert.ok(Number.isFinite(v), `${s.id} ${u} M${mach}`);
+        assert.equal(r.inDomain, true);
+      }
+    }
+  }
+  const exact = surfaceLoad(surfaces[0], { flowDirLocal: [0, 0, 1], mach: 10 });
+  assert.equal(exact.CN, 0);
+  near(exact.XCP, 0.5, 1e-9);
+  nearVec(exact.cp, [0, 0, 2], 1e-9);
+});
+
+test('axisymmetric surfaces reject any non-zero deflection (every factory), and the guard runs before domain checks', () => {
+  const axi = [
+    cylinderSurface({ id: 'c', radius: 1, length: 2 }),
+    noseSurface({ id: 'n', radius: 1, length: 3 }),
+    flareSurface({ id: 'f', aftRadius: 2, forwardRadius: 1.5, length: 1 }),
+    fairingHalfSurface({ id: 'h', radius: 1, cylinderLength: 2, ogiveLength: 3 }),
+  ];
+  for (const s of axi) {
+    for (const d of [0.1, -0.1, 1e-9, Math.PI]) {
+      rejects(() => surfaceLoad(s, { flowDirLocal: [0, 0, 1], mach: 10, deflection: d }), 'deflection_unsupported');
+    }
+    // out-of-domain Mach with a deflection: the deflection guard (a contract error) wins over the domain policy
+    rejects(() => surfaceLoad(s, { flowDirLocal: [0, 0, 1], mach: 0.5, deflection: 0.1, domainPolicy: 'refuse' }), 'deflection_unsupported');
+    assert.ok(surfaceLoad(s, { flowDirLocal: [1, 0, 0], mach: 10, deflection: 0 }).forcePerQ.every(Number.isFinite));
+  }
+});
+
+test('planar load symmetry: odd CN / even CA in the signed angle, mirrored force, same CP, at 45, 90 and tail-first angles', () => {
+  const v = 0.8;
+  const s = planarFixture([set('a', 1, 2, v)]);
+  const Sa = 2;
+  const Sn = 2;
+  for (const deg of [45, 90, 135]) {
+    const th = deg * DEG;
+    const pos = surfaceLoad(s, { flowDirLocal: [Math.sin(th), 0, Math.cos(th)], mach: 1.5 });
+    const neg = surfaceLoad(s, { flowDirLocal: [-Math.sin(th), 0, Math.cos(th)], mach: 1.5 });
+    near(pos.alpha, th, 1e-12);
+    near(neg.alpha, th, 1e-12);
+    near(pos.alphaSigned, th, 1e-12);
+    near(neg.alphaSigned, -th, 1e-12);
+    assert.equal(pos.normalSign, 1);
+    assert.equal(neg.normalSign, -1);
+    near(pos.CN, neg.CN, 1e-12);
+    near(pos.CA, neg.CA, 1e-12);
+    // axial component identical, normal component mirrored, spanwise zero
+    near(pos.forcePerQ[2], neg.forcePerQ[2], 1e-12);
+    near(pos.forcePerQ[0], -neg.forcePerQ[0], 1e-12);
+    assert.equal(pos.forcePerQ[1], 0);
+    nearVec(pos.cp, neg.cp, 1e-12);
+    // independent expectation from the documented formula  F = -CA*Sa*a + CN*Sn*nDir, nDir = -n for CN > 0
+    const CN = pos.CN;
+    nearVec(pos.forcePerQ, [-CN * Sn, 0, -pos.CA * Sa], 1e-12, `${deg} deg`);
+  }
+  // CN table is [0, v, 0] at 0/90/180 deg: bilinear in alpha, so 45 and 135 deg both give v/2
+  near(surfaceLoad(s, { flowDirLocal: unit(1, 0, 1), mach: 1.5 }).CN, v / 2, 1e-12);
+  near(surfaceLoad(s, { flowDirLocal: unit(1, 0, -1), mach: 1.5 }).CN, v / 2, 1e-12);
+  // exactly 90 deg broadside from either face
+  nearVec(surfaceLoad(s, { flowDirLocal: [1, 0, 0], mach: 1.5 }).forcePerQ, [-v * Sn, 0, -v * Sa], 1e-12);
+  nearVec(surfaceLoad(s, { flowDirLocal: [-1, 0, 0], mach: 1.5 }).forcePerQ, [v * Sn, 0, -v * Sa], 1e-12);
+});
+
+test('withinEvidence: true only for tabulated, unclamped, unbridged lookups (bridged stays inDomain but is not within evidence)', () => {
+  const p = plateSurface({ id: 'p', area: 2, chord: 1 });
+  const u = [1, 0, 0];
+  const ok = surfaceLoad(p, { flowDirLocal: u, mach: 0.1 });
+  assert.equal(ok.withinEvidence, true);
+  const hyper = surfaceLoad(p, { flowDirLocal: u, mach: 10 });
+  assert.equal(hyper.withinEvidence, true);
+  const gap = surfaceLoad(p, { flowDirLocal: u, mach: 1.5 });
+  assert.equal(gap.bridged, true);
+  assert.equal(gap.inDomain, true, 'inDomain is about clamping only');
+  assert.equal(gap.withinEvidence, false, 'a bridged value is not within evidence');
+  const clamped = surfaceLoad(p, { flowDirLocal: u, mach: 40 });
+  assert.equal(clamped.inDomain, false);
+  assert.equal(clamped.withinEvidence, false);
+  // domainPolicy 'refuse' does not refuse a bridge; gapPolicy does
+  assert.doesNotThrow(() => surfaceLoad(p, { flowDirLocal: u, mach: 1.5, domainPolicy: 'refuse' }));
+  rejects(() => surfaceLoad(p, { flowDirLocal: u, mach: 1.5, domainPolicy: 'refuse', gapPolicy: 'refuse' }), 'mach_gap');
+});
+
+test('Mach round-off at an evidence edge is snapped; a real excursion and touching-set edges are not', () => {
+  const cyl = cylinderSurface({ id: 'c', radius: 1, length: 3 });
+  const u = [1, 0, 0];
+  const justBelow = surfaceLoad(cyl, { flowDirLocal: u, mach: 5 - 1e-13 });
+  assert.equal(justBelow.inDomain, true, 'round-off below Mach 5 is not an excursion');
+  assert.deepEqual(justBelow.flags, []);
+  near(justBelow.CN, surfaceLoad(cyl, { flowDirLocal: u, mach: 5 }).CN, 1e-12);
+  const justAbove = surfaceLoad(cyl, { flowDirLocal: u, mach: 25 + 1e-12 });
+  assert.equal(justAbove.inDomain, true);
+  const real = surfaceLoad(cyl, { flowDirLocal: u, mach: 4.99 });
+  assert.ok(real.flags.includes('mach:below-domain'), 'a genuine excursion is still flagged');
+  assert.equal(real.inDomain, false);
+  rejects(() => surfaceLoad(cyl, { flowDirLocal: u, mach: 4.99, domainPolicy: 'refuse' }), 'out_of_domain');
+  // plate: the gap edges 0.3 and 5 snap too, so round-off there is neither bridged nor refused
+  const p = plateSurface({ id: 'p', area: 2, chord: 1 });
+  for (const m of [0.3 + 1e-12, 5 - 1e-12]) {
+    const r = surfaceLoad(p, { flowDirLocal: u, mach: m, gapPolicy: 'refuse' });
+    assert.equal(r.bridged, false, `Mach ${m}`);
+    assert.equal(r.withinEvidence, true);
+  }
+  assert.equal(surfaceLoad(p, { flowDirLocal: u, mach: 0.3 + 1e-3 }).bridged, true);
+  rejects(() => surfaceLoad(p, { flowDirLocal: u, mach: 0.3 + 1e-3, gapPolicy: 'refuse' }), 'mach_gap');
+  // the error message reports the caller's Mach, not the snapped one
+  try {
+    surfaceLoad(p, { flowDirLocal: u, mach: 1.2345, gapPolicy: 'refuse' });
+    assert.fail('expected mach_gap');
+  } catch (e) {
+    assert.match(e.message, /1\.2345/);
+  }
+});
+
+test('planar flow parallel to the hinge axis: round-off in the in-plane direction must not create a broadside load', () => {
+  const p = plateSurface({ id: 'p', area: 2, chord: 1 });
+  const exact = surfaceLoad(p, { flowDirLocal: [0, 1, 0], mach: 10 });
+  assert.equal(exact.spanwiseFlow, 1);
+  nearVec(exact.forcePerQ, [0, 0, 0], 1e-12);
+  for (const noise of [1e-16, 1e-13, -1e-13, 1e-11]) {
+    for (const u of [unit(noise, 1, 0), unit(0, -1, noise), unit(noise, -1, -noise)]) {
+      const r = surfaceLoad(p, { flowDirLocal: u, mach: 10 });
+      nearVec(r.forcePerQ, [0, 0, 0], 1e-12, `noise ${noise}`);
+      assert.ok(r.alpha === 0 && r.normalSign === 1);
+    }
+  }
+  // a real (not round-off) in-plane component is used as before
+  const real = surfaceLoad(p, { flowDirLocal: unit(0.1, 1, 0), mach: 10 });
+  assert.ok(real.forcePerQ[0] < 0, 'an in-plane component well above tolerance still loads the plate');
 });

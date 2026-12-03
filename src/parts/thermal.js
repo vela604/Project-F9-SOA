@@ -11,6 +11,12 @@
  *   T_next = T + E / (m * cp(T_mid))                       cp from the material's sampled curve, evaluated at the
  *                                                          predictor midpoint T_mid = T + 0.5 * E / (m * cp(T)); every
  *                                                          cp evaluation must lie inside the sampled range.
+ *   FAILURE CONTRACT  A step never mutates its node (nodes are frozen). When a specific-heat value is not established
+ *   (at T, at the predictor midpoint, or at the new temperature) the result is { ok:false, node (the SAME object),
+ *   code, reason }. Invalid arguments throw ThermalError 'bad_node' | 'bad_input'; a step whose net loss would drive
+ *   the temperature to or below zero throws 'nonphysical'. Either way the caller's node is untouched.
+ *   A node stores only the material id and stepThermalNode re-resolves it from the catalog, so a node can be stepped
+ *   only for a catalogued material (an unregistered material object can size a node but its step throws).
  *   Radiative cooling is NOT modelled: the emissivity data in materials.js is condition-specific and partly
  *   proxy, and the Stefan-Boltzmann constant is not defined in constants.js. A caller wanting radiation must pass
  *   a net flux it has justified. Conduction, ablation, phase change and surface-temperature gradients are not modelled:
@@ -26,6 +32,7 @@
 import { createTable1D, interp1D } from '../math/interp.js';
 import { DEFAULTS } from '../config/constants.js';
 import { getMaterial } from './materials.js';
+import { isAeroSurface } from './aero-surfaces.js';
 
 const TOL_ABS = DEFAULTS.tolerance.absolute;
 
@@ -107,7 +114,8 @@ export function stagnationHeatFlux({ density, speed, noseRadius, correlationId =
  * @returns {{applicable:false, reason:string} | ({applicable:true, noseRadius:number, basis:string} & ReturnType<typeof stagnationHeatFlux>)}
  */
 export function surfaceStagnationHeating(surface, { density, speed, correlationId } = {}) {
-  const h = surface?.heating;
+  if (!isAeroSurface(surface)) fail('bad_surface', 'surfaceStagnationHeating: expected a surface from createAeroSurface()');
+  const h = surface.heating;
   if (!h) {
     return { applicable: false, reason: 'surface declares no stagnation-point heating; the nose correlation is not applied to arbitrary surfaces' };
   }
@@ -210,12 +218,18 @@ export function emissivityReport(materialOrId) {
     materialId: m.id,
     radiativeCoolingModelled: false,
     observations: (m.emissivityObservations ?? []).map((o) => ({
-      value: o.value,
-      temperatureK: o.temperatureK,
+      value: o.value ?? null,
+      range: o.range ? [...o.range] : null,
+      uncertainty: o.uncertainty ?? null,
+      temperatureK: o.temperatureK ?? null,
+      temperatureRangeK: o.temperatureRangeK ? [...o.temperatureRangeK] : null,
       surfaceCondition: o.surfaceCondition,
       evidence: o.evidence,
       confidence: o.confidence,
       analogOf: o.analogOf ?? null,
+      sourceUrl: o.sourceUrl ?? null,
+      sourceNote: o.sourceNote ?? null,
+      sourceAmbiguity: o.sourceAmbiguity ?? null,
       isProxy: o.evidence === 'proxy' || (o.analogOf !== null && o.analogOf !== undefined),
     })),
   };
@@ -263,10 +277,14 @@ export function createThermalNode(spec) {
  *   On ok:false the node is returned UNCHANGED (never advanced on guessed properties).
  */
 export function stepThermalNode(node, { heatFluxWm2, dtS } = {}) {
-  if (!node || typeof node !== 'object' || !isNum(node.temperatureK) || !isNum(node.massKg) || !(node.massKg > 0)) fail('bad_node', 'not a thermal node from createThermalNode()');
+  if (!node || typeof node !== 'object' || typeof node.materialId !== 'string' || !isNum(node.temperatureK) || !(node.temperatureK > 0)
+    || !isNum(node.massKg) || !(node.massKg > 0) || !isNum(node.areaM2) || !(node.areaM2 > 0) || !isNum(node.absorbedEnergyJ)) {
+    fail('bad_node', 'not a thermal node from createThermalNode()');
+  }
   if (!isNum(heatFluxWm2)) fail('bad_input', `heatFluxWm2 must be finite [W/m^2], got ${heatFluxWm2}`);
   if (!isNum(dtS) || !(dtS > 0)) fail('bad_input', `dtS must be finite and > 0 [s], got ${dtS}`);
   const energy = heatFluxWm2 * node.areaM2 * dtS;
+  if (!isNum(energy)) fail('bad_input', 'heat flux x area x dt overflowed; inputs are outside any physical range');
   const t0 = node.temperatureK;
   const cp0 = specificHeatAt(node.materialId, t0);
   if (!cp0.established) return { ok: false, node, code: 'specific_heat_not_established', reason: cp0.reason };
