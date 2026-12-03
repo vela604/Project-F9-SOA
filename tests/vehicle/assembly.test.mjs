@@ -151,3 +151,16 @@ test('validate reports a corrupted placement', () => {
   const v = a.validate();
   assert.ok(!v.ok && v.errors.some((e) => e.code === 'bad_placement'));
 });
+
+test('assembly: attach-point vectors are defensive Float64Array snapshots', () => {
+  const a = stack();
+  const point = a.get('core').attachPoints.top;
+  const position = point.position;
+  const orientation = point.orientation;
+  assert.ok(position instanceof Float64Array);
+  assert.ok(orientation instanceof Float64Array);
+  position[0] = 999;
+  orientation[0] = 0;
+  closeArr(point.position, [0, 0, 10], 1e-12);
+  closeArr(point.orientation, [1, 0, 0, 0], 1e-12);
+});

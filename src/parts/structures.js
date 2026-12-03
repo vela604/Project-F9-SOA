@@ -8,9 +8,8 @@
 // Frames. Shell-like parts (cylinder, frustum, ogiveCylinder): z along the vehicle axis,
 // z = 0 at the AFT end, +z forward. Leg sets: z = 0 at the attach plane, legs extend to -z.
 // Mass properties are about the part's own centroid: { mass, centroidZ, inertia{Ixx,Iyy,Izz} }.
-// For a part that is only a FRACTION of a ring (a fairing half) they are the axisymmetric
-// ring scaled by the fraction, about the VEHICLE axis; the lateral centroid offset is not
-// reported (S08 massprops places the part and applies the parallel-axis theorem).
+// Fractional-ring parts additionally carry exact mass-weighted radial moments for their
+// sector COM. These are derived from the shell geometry and every mass layer, not part IDs.
 //
 // Layer 1 (physical): wall from the axial line load  N' = P / (2 pi r cos(alpha)),
 //   t = max(minGauge, N' SF / (sigma_allow * knockdown)),  then a named stiffener multiplier.
@@ -138,6 +137,8 @@ function buildShellPart(definition, v, options) {
   const fraction = ringFraction(v);
   const construction = spec.construction;
   let primaryProps;
+  let radialMassMomentKgM = null;
+  let radialMassAxialMomentKgM2 = null;
   let sizing;
   let physicalItems;
 
@@ -162,9 +163,12 @@ function buildShellPart(definition, v, options) {
     const arealMass = faceArealMass + coreArealMass;
     const totalThickness = faceSheetsTotal + coreThickness;
     const equivalentDensity = arealMass / totalThickness;
-    primaryProps = combineMassProperties(
-      geo.shapes.map((shape) => shape.shellProperties({ thickness: totalThickness, density: equivalentDensity })),
-    );
+    const shellComponents = geo.shapes.map((shape) => shape.shellProperties({ thickness: totalThickness, density: equivalentDensity }));
+    primaryProps = combineMassProperties(shellComponents);
+    // Preserve the extra radial moments while combining the cylinder and ogive. They are
+    // raw integrals, so component contributions add directly before any mass scaling.
+    radialMassMomentKgM = shellComponents.reduce((sum, item) => sum + item.radialMassMomentKgM, 0);
+    radialMassAxialMomentKgM2 = shellComponents.reduce((sum, item) => sum + item.radialMassAxialMomentKgM2, 0);
     sizing = construction === 'sandwich'
       ? {
         construction,
@@ -221,6 +225,11 @@ function buildShellPart(definition, v, options) {
   // The residual is spread like the shell (same centroid, same inertia radius), so a
   // negative correction can never create a negative mass item.
   const shellScaled = scaleProps(primaryProps, shellMassKg / primaryProps.mass);
+  // Stiffeners and the calibration residual are explicitly distributed pro-rata with the
+  // shell, so their radial moments receive the exact same scale as its mass properties.
+  const shellScale = shellMassKg / primaryProps.mass;
+  if (radialMassMomentKgM !== null) radialMassMomentKgM *= shellScale;
+  if (radialMassAxialMomentKgM2 !== null) radialMassAxialMomentKgM2 *= shellScale;
   sizing = { ...sizing, residualKg, residualDistribution: RESIDUAL_DISTRIBUTION };
   for (const item of physical) item.massKg *= fraction;
 
@@ -237,9 +246,18 @@ function buildShellPart(definition, v, options) {
   for (const item of report.layers.subsystems.items) {
     const source = subsystems.find((s) => s.name === item.name);
     const z = (source.at ?? 0.5) * geo.length;
-    items.push(ringMass(item.massKg, geo.meanRadius * (source.radiusFraction ?? 1), z));
+    const radius = geo.meanRadius * (source.radiusFraction ?? 1);
+    items.push(ringMass(item.massKg, radius, z));
+    // Subsystems are part of the fairing half too. Include their actual overridden/model
+    // masses and their own radial/axial locations in the sector descriptor.
+    if (radialMassMomentKgM !== null) radialMassMomentKgM += item.massKg * radius;
+    if (radialMassAxialMomentKgM2 !== null) radialMassAxialMomentKgM2 += item.massKg * radius * z;
   }
-  return finalise(definition, v, report, items, { geometry: { type, length: geo.length, ringFraction: fraction }, material, allowablePa, allowableBasis: basis, sizing, gaps: QUALIFICATION_GAPS });
+  return finalise(definition, v, report, items, {
+    geometry: { type, length: geo.length, ringFraction: fraction }, material, allowablePa,
+    allowableBasis: basis, sizing, gaps: QUALIFICATION_GAPS,
+    radialMassMomentKgM, radialMassAxialMomentKgM2,
+  });
 }
 
 // ---------------------------------------------------------------------------- leg sets
@@ -310,6 +328,16 @@ function finalise(definition, v, report, items, extra) {
     centroidZ: layered.centroidZ,
     inertia: Object.freeze({ Ixx: layered.inertia.Ixx * k, Iyy: layered.inertia.Ixx * k, Izz: layered.inertia.Izz * k }),
   });
+  // A part-level mass override uniformly rescales the complete layered shape, so it cancels
+  // from these ratios. The denominator is the pre-override layered mass; centroidZ is also
+  // unchanged by that uniform scale.
+  const sectorMoments = extra.radialMassMomentKgM !== null && extra.radialMassMomentKgM !== undefined
+    && layered.mass > 0
+    ? Object.freeze({
+      meanRadius: extra.radialMassMomentKgM / layered.mass,
+      radialZMoment: (extra.radialMassAxialMomentKgM2 - layered.centroidZ * extra.radialMassMomentKgM) / layered.mass,
+    })
+    : null;
   const part = {
     id: definition.id,
     name: definition.name,
@@ -320,6 +348,7 @@ function finalise(definition, v, report, items, extra) {
     allowable: Object.freeze({ stressPa: extra.allowablePa, basis: extra.allowableBasis }),
     sizing: Object.freeze({ ...extra.sizing, qualificationGaps: extra.gaps }),
     properties,
+    ...(sectorMoments ? { sectorMoments } : {}),
     capabilities: definition.capabilities ?? {},
     report,
     massReport() {

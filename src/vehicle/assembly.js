@@ -29,7 +29,15 @@
 
 import { DEFAULTS } from '../config/constants.js';
 import * as quat from '../math/quat.js';
-import { assemblyMassProperties, normalizeLocalProperties } from './massprops.js';
+import {
+  assemblyMassProperties,
+  normalizeLocalProperties,
+  getCachedLocal,
+  getCachedAggregate,
+  setCachedLocal,
+  clearCachedLocal,
+  clearCachedAggregate,
+} from './massprops.js';
 
 const TOL = DEFAULTS.tolerance.relative;
 
@@ -86,9 +94,11 @@ function normalizeAttachPoints(attach, partId) {
       }
       accepts = Object.freeze([...spec.accepts]);
     }
+    const storedPosition = Float64Array.from(spec.position);
+    const storedOrientation = unitQuat(spec.orientation ?? IDENTITY(), `part "${partId}" point "${name}"`);
     out[name] = Object.freeze({
-      position: Float64Array.from(spec.position),
-      orientation: unitQuat(spec.orientation ?? IDENTITY(), `part "${partId}" point "${name}"`),
+      get position() { return Float64Array.from(storedPosition); },
+      get orientation() { return Float64Array.from(storedOrientation); },
       accepts,
     });
   }
@@ -118,14 +128,17 @@ export class Part {
     this.mate = null; // { childPoint, rotation, offset } of the current attachment
     this.placement = null; // { position, orientation, matrix } child -> parent
     this.children = new Map(); // attach point name -> Part (insertion order = attach order)
-    this.local = this.dynamic ? null : normalizeLocalProperties(source, this.id); // static: validated now
-    this.aggregate = null;
+    Object.defineProperties(this, {
+      local: { enumerable: true, get: () => getCachedLocal(this) },
+      aggregate: { enumerable: true, get: () => getCachedAggregate(this) },
+    });
+    if (!this.dynamic) setCachedLocal(this, normalizeLocalProperties(source, this.id)); // static: validated now
   }
 
   /** Call after a dynamic part's mass state changed. */
   invalidateMass() {
     if (this.assembly) this.assembly._dirty(this, true);
-    else this.local = null;
+    else clearCachedLocal(this);
   }
 }
 
@@ -155,8 +168,8 @@ export class Assembly {
   }
 
   _dirty(part, localChanged) {
-    if (localChanged) part.local = null;
-    for (let n = part; n; n = n.parent) n.aggregate = null;
+    if (localChanged) clearCachedLocal(part);
+    for (let n = part; n; n = n.parent) clearCachedAggregate(n);
     this.massCache.result = null;
     this.revision += 1;
   }
@@ -282,7 +295,7 @@ export class Assembly {
     const local = normalizeLocalProperties(props, id);
     part.massSource = props;
     part.dynamic = false;
-    part.local = local;
+    setCachedLocal(part, local);
     this._dirty(part, false);
   }
 

@@ -361,3 +361,49 @@ test('structureMassProperties adds the sector descriptor from params.ringFractio
   assert.equal(half.mass, 5);
   assert.throws(() => structureMassProperties({}), TypeError);
 });
+
+// ---------------------------------------------------------------------------- cache mutation safety
+
+test('cache: public result vectors and tensors are defensive Float64Array copies', () => {
+  const { asm } = build();
+  const result = asm.massProperties();
+  const expected = {
+    centerOfMass: Array.from(result.centerOfMass),
+    inertia: Array.from(result.inertia),
+    inertiaAboutOrigin: Array.from(result.inertiaAboutOrigin),
+    principalMoments: Array.from(result.principalMoments),
+  };
+  assert.equal(asm.massProperties(), result, 'cached wrapper identity is preserved');
+  for (const field of ['centerOfMass', 'inertia', 'inertiaAboutOrigin']) {
+    const first = result[field];
+    const second = result[field];
+    assert.ok(first instanceof Float64Array, `${field} keeps the typed-array API`);
+    assert.notEqual(first, second, `${field} access returns a new copy`);
+    first.fill(12345);
+    assert.deepEqual(Array.from(asm.massProperties()[field]), expected[field]);
+  }
+  const moments = result.principalMoments;
+  moments.fill(12345);
+  assert.deepEqual(asm.massProperties().principalMoments, expected.principalMoments);
+  assert.throws(() => { result.mass = 0; }, TypeError);
+  assert.throws(() => { result.inertia = null; }, TypeError);
+  assert.equal(asm.massProperties(), result, 'clean assembly keeps the same result object');
+});
+
+test('cache: node-local and subtree aggregates exposed by Assembly.get are immutable', () => {
+  const { asm } = build();
+  asm.massProperties();
+  const root = asm.get('a');
+  for (const record of [root.local, root.aggregate]) {
+    assert.ok(Object.isFrozen(record));
+    for (const field of ['centroid', 'inertia']) {
+      assert.ok(Array.isArray(record[field]));
+      assert.ok(Object.isFrozen(record[field]));
+      assert.ok(!ArrayBuffer.isView(record[field]));
+      assert.throws(() => { record[field][0] = 12345; }, TypeError);
+    }
+    assert.throws(() => { record.mass = 0; }, TypeError);
+  }
+  assert.throws(() => { root.local = null; }, TypeError);
+  assert.throws(() => { root.aggregate = null; }, TypeError);
+});

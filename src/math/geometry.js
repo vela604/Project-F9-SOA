@@ -264,10 +264,15 @@ export function shapeShellProperties(shape, { thickness, density }, zA, zB) {
   positive(density, 'density');
   positive(thickness, 'thickness');
   const { tA, tB } = regionT(shape, zA, zB);
-  const [area, moment, polar] = integrateAll(shape, [
+  const [area, moment, polar, radialMoment, radialAxialMoment] = integrateAll(shape, [
     (s) => 2 * Math.PI * s.r * Math.hypot(s.dz, s.dr),
     (s) => 2 * Math.PI * s.r * Math.hypot(s.dz, s.dr) * s.z,
     (s) => 2 * Math.PI * s.r * s.r * s.r * Math.hypot(s.dz, s.dr),
+    // Raw moments needed to recover the exact COM offset of an azimuthal sector.
+    // dm = arealMass * 2 pi r ds; therefore integral(r dm) and integral(r z dm)
+    // carry r^2 in the surface integrand.
+    (s) => 2 * Math.PI * s.r * s.r * Math.hypot(s.dz, s.dr),
+    (s) => 2 * Math.PI * s.r * s.r * s.z * Math.hypot(s.dz, s.dr),
   ], tA, tB);
   const arealMass = density * thickness;
   const centroidZ = area > 0 ? moment / area : 0;
@@ -281,6 +286,10 @@ export function shapeShellProperties(shape, { thickness, density }, zA, zB) {
     volume: (arealMass * area) / density,
     centroidZ,
     inertia: Object.freeze({ Ixx: arealMass * transverse, Iyy: arealMass * transverse, Izz: arealMass * polar }),
+    // Raw mass-weighted radial moments: integral(r dm) [kg m] and
+    // integral(r z dm) [kg m^2]. Add these across shell components before normalising.
+    radialMassMomentKgM: arealMass * radialMoment,
+    radialMassAxialMomentKgM2: arealMass * radialAxialMoment,
   });
 }
 

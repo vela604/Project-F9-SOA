@@ -54,6 +54,54 @@ import * as mat3 from '../math/mat3.js';
 
 const REL = DEFAULTS.tolerance.relative;
 
+// Part instances are reachable through Assembly.get(). Keep local and aggregate cache
+// storage in WeakMaps so callers cannot replace or mutate the arrays used by later results.
+const LOCAL_CACHE = new WeakMap();
+const AGGREGATE_CACHE = new WeakMap();
+
+function immutableCacheRecord(props) {
+  return Object.freeze({
+    mass: props.mass,
+    centroid: Object.freeze(Array.from(props.centroid)),
+    inertia: Object.freeze(Array.from(props.inertia)),
+  });
+}
+
+export const getCachedLocal = (node) => LOCAL_CACHE.get(node) ?? null;
+export const getCachedAggregate = (node) => AGGREGATE_CACHE.get(node) ?? null;
+export function setCachedLocal(node, props) {
+  const record = immutableCacheRecord(props);
+  LOCAL_CACHE.set(node, record);
+  return record;
+}
+export function setCachedAggregate(node, props) {
+  const record = immutableCacheRecord(props);
+  AGGREGATE_CACHE.set(node, record);
+  return record;
+}
+export const clearCachedLocal = (node) => LOCAL_CACHE.delete(node);
+export const clearCachedAggregate = (node) => AGGREGATE_CACHE.delete(node);
+
+function publicMassProperties(result) {
+  const out = {};
+  for (const [key, value] of Object.entries(result)) {
+    if (key === 'centerOfMass' || key === 'inertia' || key === 'inertiaAboutOrigin') {
+      Object.defineProperty(out, key, {
+        enumerable: true,
+        get: () => (value === null ? null : Float64Array.from(value)),
+      });
+    } else if (key === 'principalMoments') {
+      Object.defineProperty(out, key, {
+        enumerable: true,
+        get: () => (value === null ? null : Array.from(value)),
+      });
+    } else {
+      Object.defineProperty(out, key, { enumerable: true, value });
+    }
+  }
+  return Object.freeze(out);
+}
+
 export class MassPropertiesError extends Error {
   constructor(code, message, partId) {
     super(partId === undefined ? message : `part "${partId}": ${message}`);
@@ -236,7 +284,7 @@ export function structureMassProperties(part, sectorExtras = {}) {
   if (!part || !part.properties) throw new TypeError('structureMassProperties: pass a part built by buildStructure()');
   const f = part.params?.ringFraction;
   if (f === undefined || f === 1) return part.properties;
-  return { ...part.properties, sector: { fraction: f, ...sectorExtras } };
+  return { ...part.properties, sector: { fraction: f, ...sectorExtras, ...(part.sectorMoments ?? {}) } };
 }
 
 // ---------------------------------------------------------------------------- combination
@@ -277,11 +325,11 @@ export function combineProperties(items) {
 // ---------------------------------------------------------------------------- tree + cache
 
 function localOf(node, stats) {
-  if (node.local) return node.local;
+  const cached = getCachedLocal(node);
+  if (cached) return cached;
   const raw = typeof node.massSource === 'function' ? node.massSource() : node.massSource;
   stats.localEvaluations += 1;
-  node.local = normalizeLocalProperties(raw, node.id);
-  return node.local;
+  return setCachedLocal(node, normalizeLocalProperties(raw, node.id));
 }
 
 /**
@@ -289,7 +337,8 @@ function localOf(node, stats) {
  * `node` needs: id, massSource, local, aggregate, children (Map), placement.{matrix,position}.
  */
 export function aggregateNode(node, stats) {
-  if (node.aggregate) return node.aggregate;
+  const cached = getCachedAggregate(node);
+  if (cached) return cached;
   const items = [];
   const own = localOf(node, stats);
   if (own.mass > 0) items.push(own);
@@ -298,8 +347,7 @@ export function aggregateNode(node, stats) {
     if (sub.mass > 0) items.push(transformProperties(sub, child.placement.matrix, child.placement.position));
   }
   stats.aggregations += 1;
-  node.aggregate = combineProperties(items);
-  return node.aggregate;
+  return setCachedAggregate(node, combineProperties(items));
 }
 
 /**
@@ -334,6 +382,6 @@ export function assemblyMassProperties(assembly) {
       };
     }
   }
-  cache.result = Object.freeze(result);
+  cache.result = publicMassProperties(result);
   return cache.result;
 }
