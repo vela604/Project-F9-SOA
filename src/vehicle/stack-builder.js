@@ -128,6 +128,27 @@ function mixtureRatioOf(propellant) {
   return value;
 }
 
+/** The only propellant-mass fields a tank holder may carry (same names createTankStateFromMasses reads). */
+export const TANK_MASS_FIELDS = Object.freeze(['fuelMass', 'oxidizerMass']);
+
+/**
+ * Validate a caller-supplied { fuelMass?, oxidizerMass? } and return a frozen copy holding only the
+ * fields that are present (undefined fields are dropped). Throws StackBuilderError otherwise.
+ */
+function normaliseTankMasses(masses, label) {
+  if (!isObject(masses)) fail('bad_masses', `${label}: masses must be an object { fuelMass?, oxidizerMass? }`);
+  const out = {};
+  for (const key of Reflect.ownKeys(masses)) {
+    if (!TANK_MASS_FIELDS.includes(key)) fail('bad_masses', `${label}: unexpected key ${String(key)}; allowed: ${TANK_MASS_FIELDS.join(', ')}`);
+    const value = masses[key];
+    if (value === undefined) continue;
+    if (!(typeof value === 'number' && Number.isFinite(value) && value >= 0)) fail('bad_masses', `${label}.${key}: must be a finite number >= 0 [kg], got ${String(value)}`);
+    out[key] = value;
+  }
+  if (Object.keys(out).length === 0) fail('bad_masses', `${label}: give at least one of ${TANK_MASS_FIELDS.join(', ')}`);
+  return Object.freeze(out);
+}
+
 function structurePart(item, spec, ctx) {
   const definition = ctx.structures.get(spec.structure);
   if (!definition) fail('unknown_structure', `item "${item.id}": no structure definition "${spec.structure}"`);
@@ -180,7 +201,7 @@ function tankPart(item, spec, ctx) {
   if (!(typeof extent === 'number' && Number.isFinite(extent) && extent > 0)) {
     fail('tank_extent', `item "${item.id}": tank.geometry.overallLength must be a finite number > 0, got ${extent}`);
   }
-  const holder = { tank, masses: { [`${spec.component}Mass`]: massKg }, state: null };
+  const holder = { tank, masses: normaliseTankMasses({ [`${spec.component}Mass`]: massKg }, `item "${item.id}"`), state: null };
   holder.state = createTankStateFromMasses(tank, holder.masses);
   return {
     kind: 'tank',
@@ -336,7 +357,7 @@ export function setTankMasses(assembly, partId, masses) {
   if (!holder) fail('not_a_tank', `part "${partId}" is not a propellant tank`);
   // Atomic: build and validate the new state first (it throws on invalid or over-capacity masses),
   // publish masses and state together only afterwards, then invalidate the mass caches.
-  const proposed = { ...masses };
+  const proposed = normaliseTankMasses(masses, `setTankMasses("${partId}")`);
   const state = createTankStateFromMasses(holder.tank, proposed);
   holder.masses = proposed;
   holder.state = state;

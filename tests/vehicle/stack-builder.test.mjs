@@ -84,8 +84,15 @@ test('stack-builder: a rejected setTankMasses leaves masses, tank state and asse
   const massesCopy = { ...masses };
   const state = holder.state;
   const tooMuch = holder.tank.capacity.availableVolume * 1e6; // kg: far above any density x volume
-  for (const bad of [{ fuelMass: tooMuch }, { fuelMass: Number.NaN }, { fuelMass: -1 }]) {
-    assert.throws(() => setTankMasses(fresh.assembly, 'rp1', bad), `rejects ${JSON.stringify(bad)}`);
+  const malformed = [
+    { fuelMass: tooMuch }, { fuelMass: Number.NaN }, { fuelMass: -1 }, { fuelMass: Infinity },
+    { fuelMass: 100, unexpectedMass: 500 }, // unknown key would be counted by the report
+    { fuelMass: '5' }, { fuelMass: null }, { fuelMass: undefined }, {}, // nothing usable to store
+    { [Symbol('x')]: 1, fuelMass: 1 },
+    null, undefined, 5, 'fuelMass', [1, 2],
+  ];
+  for (const bad of malformed) {
+    assert.throws(() => setTankMasses(fresh.assembly, 'rp1', bad), `rejects ${String(JSON.stringify(bad))}`);
     assert.equal(holder.masses, masses, 'same masses object');
     assert.deepEqual(holder.masses, massesCopy, 'masses values unchanged');
     assert.equal(holder.state, state, 'same tank state object');
@@ -97,6 +104,18 @@ test('stack-builder: a rejected setTankMasses leaves masses, tank state and asse
   // and a valid update still works afterwards
   setTankMasses(fresh.assembly, 'rp1', { fuelMass: massesCopy.fuelMass / 2 });
   close(fresh.assembly.massProperties().mass, snapshot.mass - massesCopy.fuelMass / 2, 1e-9, 'valid update after rejections');
+});
+
+test('stack-builder: setTankMasses stores only documented, defined fields (report cannot over-count or go NaN)', () => {
+  const fresh = buildOne(data, 'f9b5');
+  const fuel = fresh.assembly.get('rp1').capabilities.propellantTank.masses.fuelMass;
+  setTankMasses(fresh.assembly, 'rp1', { fuelMass: fuel / 4, oxidizerMass: undefined });
+  const holder = fresh.assembly.get('rp1').capabilities.propellantTank;
+  assert.deepEqual(Object.keys(holder.masses), ['fuelMass']);
+  assert.ok(Object.isFrozen(holder.masses), 'stored masses cannot be mutated from outside');
+  const s1 = summariseVehicle(fresh).burns[0];
+  assert.ok(Number.isFinite(s1.propellantKg), 'report total is finite');
+  close(s1.propellantKg, 411000 - (fuel * 3) / 4, 1e-9, 'report counts exactly the tank-state propellant');
 });
 
 test('stack-builder: burn summary is physically sensible (TWR, Isp, delta-v)', () => {

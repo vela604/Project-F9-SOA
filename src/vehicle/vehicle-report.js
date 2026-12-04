@@ -9,6 +9,7 @@
 
 import { AIR, G0 } from '../config/constants.js';
 import { engineThrust } from '../parts/engines.js';
+import { TANK_MASS_FIELDS } from './stack-builder.js';
 
 export class VehicleReportError extends Error {
   constructor(code, message) {
@@ -29,7 +30,7 @@ function collectTags(assembly, info) {
     if (!tags.has(stage)) tags.set(stage, { dryKg: 0, propKg: 0, engines: [], parts: 0 });
     const entry = tags.get(stage);
     const holder = part.capabilities.propellantTank;
-    const prop = holder ? Object.values(holder.masses).reduce((sum, m) => sum + m, 0) : 0;
+    const prop = holder ? TANK_MASS_FIELDS.reduce((sum, field) => sum + (holder.masses[field] ?? 0), 0) : 0; // only the documented fields
     entry.propKg += prop;
     entry.dryKg += part.local.mass - prop;
     entry.parts += 1;
