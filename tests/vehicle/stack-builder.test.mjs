@@ -4,6 +4,7 @@ import { summariseVehicle } from '../../src/vehicle/vehicle-report.js';
 import { collectAeroSurfaces } from '../../src/vehicle/aero.js';
 import { getEngineLayout } from '../../src/parts/engine-layouts.js';
 import { getPropellant } from '../../src/parts/propellants.js';
+import { tankMassProperties } from '../../src/parts/tanks.js';
 import { loadVehicleData, buildOne } from './vehicle-data.mjs';
 
 const data = loadVehicleData();
@@ -66,13 +67,33 @@ test('stack-builder: tank load, split and O/F come from the data and the propell
   close(ox.oxidizerMass / fuel.fuelMass, mix, 1e-9, 'O/F');
 });
 
-test('stack-builder: setTankMasses changes the vehicle mass by exactly the removed propellant', () => {
+// Tank model (tanks.js): the ullage gas sits at the configured constant pressure and temperature, so draining
+// liquid enlarges the ullage volume and the modelled gas mass grows with it. The pressurant supply is implicit
+// (known limitation, to be replaced by the feed/pressurisation integration). Expected vehicle mass change:
+//   delta_vehicle = - removed liquid + delta ullage gas,   delta ullage gas = delta tank-model mass + removed liquid.
+test('stack-builder: setTankMasses changes the vehicle mass by the removed liquid plus the modelled ullage-gas change', () => {
   const fresh = buildOne(data, 'f9b5');
-  const before = fresh.assembly.massProperties().mass;
-  const tank = fresh.assembly.get('rp1').capabilities.propellantTank;
-  const fuel = tank.masses.fuelMass;
-  setTankMasses(fresh.assembly, 'rp1', { fuelMass: fuel / 2 });
-  close(fresh.assembly.massProperties().mass, before - fuel / 2, 1e-9, 'mass after draining half');
+  const holder = fresh.assembly.get('rp1').capabilities.propellantTank;
+  const fuel = holder.masses.fuelMass;
+  const step = fuel / 4;
+  let vehicleNow = fresh.assembly.massProperties().mass;
+  let tankNow = tankMassProperties(holder.tank, holder.state).mass; // actual tank state before the update
+  const ullageGains = [];
+  for (const remaining of [(fuel * 3) / 4, fuel / 2]) {
+    setTankMasses(fresh.assembly, 'rp1', { fuelMass: remaining });
+    const tankAfter = tankMassProperties(holder.tank, holder.state).mass; // actual tank state after the update
+    const vehicleAfter = fresh.assembly.massProperties().mass;
+    close(vehicleAfter - vehicleNow, tankAfter - tankNow, 1e-9, 'vehicle mass change equals the tank-model change');
+    const ullageGain = tankAfter - tankNow + step; // modelled ullage-gas increase for this drain
+    assert.ok(ullageGain > 0, `draining liquid must grow the ullage gas mass, got ${ullageGain}`);
+    assert.ok(ullageGain < step, `ullage gas is lighter than the liquid it replaces: ${ullageGain} vs ${step}`);
+    close(vehicleAfter, vehicleNow - step + ullageGain, 1e-9, 'vehicle mass = before - removed liquid + ullage gain');
+    ullageGains.push(ullageGain);
+    vehicleNow = vehicleAfter;
+    tankNow = tankAfter;
+  }
+  // Constant-pressure, constant-temperature ullage: gas mass is linear in ullage volume, so equal drains add equal gas.
+  close(ullageGains[0], ullageGains[1], 1e-9, 'equal drains add equal ullage gas mass');
 });
 
 test('stack-builder: a rejected setTankMasses leaves masses, tank state and assembly mass properties unchanged', () => {
@@ -102,8 +123,12 @@ test('stack-builder: a rejected setTankMasses leaves masses, tank state and asse
     assert.deepEqual(Array.from(after.inertia), snapshot.inertia);
   }
   // and a valid update still works afterwards
-  setTankMasses(fresh.assembly, 'rp1', { fuelMass: massesCopy.fuelMass / 2 });
-  close(fresh.assembly.massProperties().mass, snapshot.mass - massesCopy.fuelMass / 2, 1e-9, 'valid update after rejections');
+  const removed = massesCopy.fuelMass / 2;
+  const tankBefore = tankMassProperties(holder.tank, state).mass;
+  setTankMasses(fresh.assembly, 'rp1', { fuelMass: massesCopy.fuelMass - removed });
+  const ullageGain = tankMassProperties(holder.tank, holder.state).mass - tankBefore + removed; // modelled ullage-gas increase
+  assert.ok(ullageGain > 0 && ullageGain < removed, `ullage gain ${ullageGain}`);
+  close(fresh.assembly.massProperties().mass, snapshot.mass - removed + ullageGain, 1e-9, 'valid update after rejections');
 });
 
 test('stack-builder: setTankMasses stores only documented, defined fields (report cannot over-count or go NaN)', () => {
