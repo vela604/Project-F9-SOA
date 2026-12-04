@@ -1,0 +1,230 @@
+{
+  "_comment": "S10 vehicle data: Falcon 9 Block 5, Falcon Heavy, legacy booster+nose-cone rocket. Pure data consumed by src/vehicle/stack-builder.js. Frame convention: every part is built along +Z (z = 0 at its aft end); azimuth phi is measured about +Z from +X toward +Y. Engine layout frame (x = axis, y, z) maps to part frame as X = y, Y = z, Z = datumZ + x. Everything marked 'assumption' is NOT a published value; vehicle-level sanity targets are approximate and only used with the stated tolerances.",
+  "structureDefinitions": [
+    {
+      "id": "fh-nose-cone",
+      "name": "Falcon Heavy side-booster nose cone (assumed monocoque ogive)",
+      "kind": "nosecone",
+      "geometry": { "type": "ogiveCylinder" },
+      "params": {
+        "material": { "type": "ref", "catalog": "material", "default": "al-li-2195" },
+        "radius": { "unit": "m", "min": 0.5, "max": 6, "default": 1.83 },
+        "cylinderLength": { "unit": "m", "min": 0.5, "max": 20, "default": 0.5 },
+        "ogiveLength": { "unit": "m", "min": 0.5, "max": 20, "default": 3.5 },
+        "ringFraction": { "unit": "-", "min": 0.1, "max": 1, "default": 1 },
+        "axialLoad": { "unit": "N", "min": 0, "max": 1e9, "default": 0 },
+        "safetyFactor": { "unit": "-", "min": 1, "max": 5, "default": 1.4 },
+        "minGauge": { "unit": "m", "min": 0.0001, "max": 0.05, "default": 0.002 },
+        "stabilityKnockdown": { "unit": "-", "min": 0.01, "max": 1, "default": 0.3 },
+        "stiffenerFactor": { "unit": "-", "min": 1, "max": 3, "default": 1.2 }
+      },
+      "structure": {
+        "construction": "monocoque",
+        "allowableStressPa": 300000000,
+        "allowableNote": "assumption, see f9b5-structures.json",
+        "stiffenerSource": "assumption",
+        "subsystems": [
+          { "name": "separation and radial attach hardware", "massKg": 60, "at": 0.0, "radiusFraction": 1, "basis": "assumption" }
+        ],
+        "calibration": { "reference": "FH side-booster nose cone", "expectedKg": null, "residualKg": 0, "sourceUrl": null, "evidence": "not established", "note": "" }
+      },
+      "capabilities": { "structure": true, "separable": true }
+    }
+  ],
+  "engineEnvelopes": {
+    "_comment": "Engine body used for the engine part's inertia (solid cylinder about its own COM). Dimensions are assumptions; exit radius follows the engine record (Merlin 1D exit 0.92 m, MVac 3.3 m).",
+    "merlin-1d": { "lengthM": 2.9, "radiusM": 0.46, "centroidFraction": 0.6, "basis": "assumption" },
+    "merlin-vacuum": { "lengthM": 3.8, "radiusM": 1.65, "centroidFraction": 0.7, "basis": "assumption" }
+  },
+  "templates": {
+    "f9-s1-skirt": [
+      {
+        "id": "$pskirt",
+        "name": "F9 first-stage engine section",
+        "part": { "structure": "f9b5-engine-section-skirt" },
+        "engines": { "layout": "falcon9-octaweb", "datumZ": 0, "datumBasis": "assumption: engine exit plane at the skirt aft plane" }
+      }
+    ],
+    "f9-tankage": [
+      {
+        "id": "$prp1",
+        "name": "F9 first-stage RP-1 tank",
+        "part": { "tank": {
+          "material": "al-li-2195", "propellant": "rp1-lox", "component": "fuel",
+          "totalPropellantKg": 411000, "totalBasis": "approx. published F9 first-stage propellant load (~411 t); verify",
+          "fillFraction": 0.98, "barrelGuessM": 10,
+          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000 },
+          "ullage": { "gas": "n2-cold-gas", "pressure": 300000, "temperature": 288 }
+        } },
+        "attachments": [
+          {
+            "point": { "name": "legs", "z": 4.5, "radius": 0, "azimuthDeg": 0 },
+            "basis": "assumption: stowed leg hinge 7.5 m above the base (skirt 3 m + 4.5 m)",
+            "stack": [ { "id": "$plegs", "name": "F9 landing legs", "part": { "structure": "f9b5-landing-legs" } } ]
+          }
+        ]
+      },
+      {
+        "id": "$plox",
+        "name": "F9 first-stage LOX tank",
+        "part": { "tank": {
+          "material": "al-li-2195", "propellant": "rp1-lox", "component": "oxidizer",
+          "totalPropellantKg": 411000, "totalBasis": "approx. published F9 first-stage propellant load (~411 t); verify",
+          "fillFraction": 0.98, "barrelGuessM": 20,
+          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000 },
+          "ullage": { "gas": "n2-cold-gas", "pressure": 300000, "temperature": 90 }
+        } }
+      }
+    ],
+    "f9-stage2": [
+      {
+        "id": "$ps2-skirt",
+        "stage": "$ps2",
+        "name": "F9 second-stage engine section",
+        "part": { "structure": "f9b5-engine-section-skirt", "params": { "length": 1.2, "axialLoad": 2500000 }, "options": { "subsystemOverridesKg": { "thrust structure (octaweb)": 100 } } },
+        "engines": { "layout": "falcon9-second-stage", "datumZ": -2.5, "datumBasis": "assumption: MVac exit plane 2.5 m below the stage-2 aft plane (nozzle sits inside the interstage)", "acceptLegacy": true, "acceptLegacyBasis": "MVac dry-mass TWR is a legacy value (engine-data.js)" }
+      },
+      {
+        "id": "$ps2-rp1",
+        "name": "F9 second-stage RP-1 tank",
+        "part": { "tank": {
+          "material": "al-li-2195", "propellant": "rp1-lox", "component": "fuel",
+          "totalPropellantKg": 107500, "totalBasis": "approx. published F9 second-stage propellant load (~107.5 t); verify",
+          "fillFraction": 0.98, "barrelGuessM": 3,
+          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000 },
+          "ullage": { "gas": "n2-cold-gas", "pressure": 300000, "temperature": 288 }
+        } }
+      },
+      {
+        "id": "$ps2-lox",
+        "name": "F9 second-stage LOX tank",
+        "part": { "tank": {
+          "material": "al-li-2195", "propellant": "rp1-lox", "component": "oxidizer",
+          "totalPropellantKg": 107500, "totalBasis": "approx. published F9 second-stage propellant load (~107.5 t); verify",
+          "fillFraction": 0.98, "barrelGuessM": 5,
+          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000 },
+          "ullage": { "gas": "n2-cold-gas", "pressure": 300000, "temperature": 90 }
+        } },
+        "attachments": [
+          {
+            "point": { "name": "rcs", "zFraction": 0.95, "radius": 0, "azimuthDeg": 0 },
+            "stack": [ {
+              "id": "$prcs", "name": "Stage-2 GN2 attitude-control pack (generic)",
+              "part": { "body": { "kind": "rcs", "shape": "ring", "massKg": 60, "radiusM": 1.7, "lengthM": 0.3, "rcsLayout": "generic-gn2-acs-reference", "basis": "assumption: mass and placement are not published" } }
+            } ]
+          }
+        ]
+      },
+      {
+        "id": "$padapter",
+        "name": "F9 payload adapter",
+        "part": { "structure": "f9b5-payload-adapter" },
+        "attachments": [
+          { "point": { "name": "fairing-a", "z": 0, "radius": 0, "azimuthDeg": 0 }, "stack": [ { "id": "$pfairing-a", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half" } } ] },
+          { "point": { "name": "fairing-b", "z": 0, "radius": 0, "azimuthDeg": 180 }, "stack": [ { "id": "$pfairing-b", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half" } } ] }
+        ]
+      },
+      {
+        "id": "$ppayload",
+        "stage": "$ppayload",
+        "name": "Reference payload",
+        "part": { "body": { "kind": "payload", "shape": "cylinder", "massKg": 15000, "radiusM": 1.1, "lengthM": 4.5, "basis": "assumption: generic reference payload" } }
+      }
+    ],
+    "f9-side-booster": [
+      { "use": "f9-s1-skirt", "prefix": "$p", "stage": "$pb" },
+      { "use": "f9-tankage", "prefix": "$p" },
+      {
+        "id": "$pnose",
+        "name": "Booster nose cone",
+        "part": { "structure": "fh-nose-cone" },
+        "attachments": [
+          {
+            "point": { "name": "gridfin-$k", "zFraction": 0.1, "radius": 1.9, "azimuthDeg": 0 },
+            "repeat": { "azimuthsDeg": [45, 135, 225, 315] },
+            "stack": [ { "id": "$pgridfin-$k", "part": { "body": { "kind": "gridfin", "shape": "cylinder", "massKg": 90, "radiusM": 0.5, "lengthM": 0.2, "gridFin": { "frontalArea": 1.8, "solidity": 0.15, "chord": 0.4 }, "basis": "assumption: mass, size and solidity are not published" } } } ]
+          }
+        ]
+      }
+    ]
+  },
+  "vehicles": [
+    {
+      "id": "f9b5",
+      "name": "Falcon 9 Block 5",
+      "stack": [
+        { "use": "f9-s1-skirt", "prefix": "", "stage": "s1" },
+        { "use": "f9-tankage", "prefix": "" },
+        {
+          "id": "interstage",
+          "name": "F9 interstage",
+          "part": { "structure": "f9b5-interstage" },
+          "attachments": [
+            {
+              "point": { "name": "gridfin-$k", "zFraction": 0.8, "radius": 1.9, "azimuthDeg": 0 },
+              "repeat": { "azimuthsDeg": [45, 135, 225, 315] },
+              "stack": [ { "id": "gridfin-$k", "part": { "body": { "kind": "gridfin", "shape": "cylinder", "massKg": 90, "radiusM": 0.5, "lengthM": 0.2, "gridFin": { "frontalArea": 1.8, "solidity": 0.15, "chord": 0.4 }, "basis": "assumption: mass, size and solidity are not published" } } } ]
+            }
+          ]
+        },
+        { "use": "f9-stage2", "prefix": "", "stage": "s2" }
+      ],
+      "burns": [
+        { "id": "stage1", "burning": ["s1"], "liftoff": true },
+        { "id": "stage2", "dropBefore": ["s1", "fairing"], "burning": ["s2"] }
+      ],
+      "targets": [
+        { "id": "liftoff-mass", "quantity": "liftoffMassKg", "expected": 549054, "toleranceRel": 0.15, "basis": "approx. published F9 FT/B5 liftoff mass (~550 t); reference payload differs" },
+        { "id": "sl-thrust", "quantity": "liftoffThrustSlN", "expected": 7605000, "toleranceRel": 0.03, "basis": "9 x 845 kN (User's Guide section 2.3)" },
+        { "id": "height", "quantity": "heightM", "expected": 70, "toleranceRel": 0.10, "basis": "approx. published height (~70 m); stack lengths are model-derived" },
+        { "id": "total-dv-vac", "quantity": "totalDvVacMps", "expected": 9500, "toleranceRel": 0.3, "basis": "sanity window only: ideal vacuum delta-v, no losses" }
+      ]
+    },
+    {
+      "id": "fh",
+      "name": "Falcon Heavy",
+      "stack": [
+        {
+          "use": "f9-s1-skirt", "prefix": "core-", "stage": "core",
+          "extraAttachments": [
+            { "point": { "name": "side-l", "z": 0, "radius": 3.8, "azimuthDeg": 0 }, "basis": "assumption: 3.8 m booster-to-core axis spacing", "stack": [ { "use": "f9-side-booster", "prefix": "sl-" } ] },
+            { "point": { "name": "side-r", "z": 0, "radius": 3.8, "azimuthDeg": 180 }, "basis": "assumption: 3.8 m booster-to-core axis spacing", "stack": [ { "use": "f9-side-booster", "prefix": "sr-" } ] }
+          ]
+        },
+        { "use": "f9-tankage", "prefix": "core-" },
+        {
+          "id": "core-interstage",
+          "name": "FH core interstage",
+          "part": { "structure": "f9b5-interstage" },
+          "attachments": [
+            {
+              "point": { "name": "gridfin-$k", "zFraction": 0.8, "radius": 1.9, "azimuthDeg": 0 },
+              "repeat": { "azimuthsDeg": [45, 135, 225, 315] },
+              "stack": [ { "id": "core-gridfin-$k", "part": { "body": { "kind": "gridfin", "shape": "cylinder", "massKg": 90, "radiusM": 0.5, "lengthM": 0.2, "gridFin": { "frontalArea": 1.8, "solidity": 0.15, "chord": 0.4 }, "basis": "assumption: mass, size and solidity are not published" } } } ]
+            }
+          ]
+        },
+        { "use": "f9-stage2", "prefix": "", "stage": "s2" }
+      ],
+      "burns": [
+        { "id": "liftoff", "burning": ["core", "sl-b", "sr-b"], "consumeFraction": { "core": 0.55 }, "liftoff": true, "basis": "assumption: the core throttles down and keeps ~45 % of its propellant; throttle profile itself is not modelled here" },
+        { "id": "core", "dropBefore": ["sl-b", "sr-b"], "burning": ["core"] },
+        { "id": "stage2", "dropBefore": ["core", "fairing"], "burning": ["s2"] }
+      ],
+      "targets": [
+        { "id": "liftoff-mass", "quantity": "liftoffMassKg", "expected": 1420788, "toleranceRel": 0.15, "basis": "approx. published FH liftoff mass (~1,420 t); reference payload differs" },
+        { "id": "sl-thrust", "quantity": "liftoffThrustSlN", "expected": 22815000, "toleranceRel": 0.03, "basis": "27 x 845 kN" },
+        { "id": "height", "quantity": "heightM", "expected": 70, "toleranceRel": 0.10, "basis": "approx. published height (~70 m)" }
+      ]
+    },
+    {
+      "id": "legacy",
+      "name": "Legacy rocket (booster + nose cone)",
+      "stack": [ { "use": "f9-side-booster", "prefix": "lg-" } ],
+      "burns": [ { "id": "booster", "burning": ["lg-b"], "liftoff": true } ],
+      "targets": [
+        { "id": "sl-thrust", "quantity": "liftoffThrustSlN", "expected": 7605000, "toleranceRel": 0.03, "basis": "9 x 845 kN" }
+      ]
+    }
+  ]
+}

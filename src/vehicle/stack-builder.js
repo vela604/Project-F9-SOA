@@ -1,0 +1,336 @@
+// Stack builder: vehicle DATA -> Assembly tree (Plan §7). S10.
+//
+// Nothing here knows a vehicle, part or engine id. A vehicle is described as data
+// (data/vehicles/f9-vehicles.json): a STACK (array of items, aft -> forward, each item mounted on the
+// previous item's `fwd` point), per-item ATTACHMENTS (radial children: legs, grid fins, fairing
+// halves, side boosters; each is again a stack), optional engine layouts, and reusable TEMPLATES.
+//
+// ---- Frames -------------------------------------------------------------------------------
+// Every part is built along +Z with z = 0 at its aft end (tanks and structures already are).
+// Azimuth phi is measured about +Z from +X toward +Y. An engine layout (engine-layouts.js frame:
+// x = axis toward the nose, slot at (axial, r cos phi, r sin phi)) maps into a part frame as
+//     X = slot.y,  Y = slot.z,  Z = datumZ + slot.x            (a proper rotation)
+// so layout phi = 0 (+y) lies on part +X.
+//
+// ---- Item schema (all optional unless stated) ----------------------------------------------
+//   { id (req), name, stage, part (req), engines, attachments }
+//   part:  { structure: <definition id>, params?, options? }
+//        | { tank: { material, propellant, component:'fuel'|'oxidizer', totalPropellantKg, fillFraction,
+//                    barrelGuessM, params, ullage } }       barrel length is SOLVED from the load
+//        | { body: { kind, shape:'cylinder'|'ring', massKg, radiusM, lengthM, rcsLayout?, gridFin? } }
+//   engines:     { layout, datumZ, acceptLegacy? }  one engine part per layout slot
+//   attachments: [{ point:{ name, z | zFraction, radius, azimuthDeg, faceOutward? },
+//                    repeat?:{ azimuthsDeg:[..] }  ($k in strings = 1-based index),
+//                    stack:[items] }]
+//   use entries: { use:<template>, prefix?, stage?, extraAttachments? } expand a template ($p = prefix).
+//   `stage` is a mass-accounting tag, inherited down the tree unless an item sets its own.
+
+import { DEFAULTS } from '../config/constants.js';
+import { createAssembly } from './assembly.js';
+import { structureMassProperties } from './massprops.js';
+import { buildStructure } from '../parts/structures.js';
+import { createTank, createTankStateFromMasses, tankMassProperties } from '../parts/tanks.js';
+import { getEngineLayout } from '../parts/engine-layouts.js';
+import { getEngine, resolveEngine, engineDryMass } from '../parts/engines.js';
+import { getPropellant } from '../parts/propellants.js';
+import { buildRcsLayout } from '../parts/rcs.js';
+import { RCS_LAYOUT_DEFINITIONS } from '../parts/rcs-data.js';
+import { gridFinSurface } from '../parts/aero-surfaces.js';
+
+export class StackBuilderError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'StackBuilderError';
+    this.code = code;
+  }
+}
+const fail = (code, message) => {
+  throw new StackBuilderError(code, message);
+};
+
+const HALF_TURN_DEG = DEFAULTS.angles.fullTurnDeg / 2;
+const deg2rad = (d) => (d * Math.PI) / HALF_TURN_DEG;
+const SIZE_TOL = Math.sqrt(DEFAULTS.tolerance.relative);
+const MAX_TEMPLATE_DEPTH = 8; // structural recursion guard, not a physical value
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const rotZ = (deg) => [Math.cos(deg2rad(deg) / 2), 0, 0, Math.sin(deg2rad(deg) / 2)];
+const positive = (v, label) => {
+  if (!(typeof v === 'number' && Number.isFinite(v) && v > 0)) fail('bad_value', `${label}: must be a finite number > 0, got ${v}`);
+  return v;
+};
+
+// ---------------------------------------------------------------------------- template expansion
+
+function substitute(value, token, replacement) {
+  if (typeof value === 'string') return value.split(token).join(replacement);
+  if (Array.isArray(value)) return value.map((v) => substitute(v, token, replacement));
+  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substitute(v, token, replacement)]));
+  return value;
+}
+
+/** Expand `use` entries (recursively) into a flat list of plain items. */
+export function expandItems(list, templates, depth = 0) {
+  if (!Array.isArray(list)) fail('bad_stack', 'a stack must be an array of items');
+  if (depth > MAX_TEMPLATE_DEPTH) fail('template_depth', 'templates nest too deeply (cycle?)');
+  const out = [];
+  for (const entry of list) {
+    if (!isObject(entry)) fail('bad_stack', 'stack entries must be objects');
+    if (entry.use === undefined) {
+      out.push(entry);
+      continue;
+    }
+    const template = templates?.[entry.use];
+    if (!Array.isArray(template)) fail('unknown_template', `no template "${entry.use}"`);
+    const body = substitute(template, '$p', entry.prefix ?? '');
+    const items = expandItems(body, templates, depth + 1).map((item) => ({ ...item }));
+    if (items.length === 0) fail('bad_stack', `template "${entry.use}" is empty`);
+    if (entry.stage !== undefined) items[0].stage = entry.stage;
+    if (entry.extraAttachments) items[0].attachments = [...(items[0].attachments ?? []), ...entry.extraAttachments];
+    out.push(...items);
+  }
+  return out;
+}
+
+function expandRepeats(attachments) {
+  const out = [];
+  for (const att of attachments ?? []) {
+    if (!att.repeat) {
+      out.push(att);
+      continue;
+    }
+    att.repeat.azimuthsDeg.forEach((azimuthDeg, index) => {
+      const { repeat, ...rest } = att;
+      const copy = substitute(rest, '$k', String(index + 1));
+      out.push({ ...copy, point: { ...copy.point, azimuthDeg } });
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------- part factories
+
+/** Solid cylinder or thin ring about its own COM, axis +Z, centroid at half the length. */
+function bodyProperties({ massKg, radiusM, lengthM, shape }) {
+  positive(massKg, 'body.massKg');
+  positive(radiusM, 'body.radiusM');
+  positive(lengthM, 'body.lengthM');
+  const r2 = radiusM * radiusM;
+  const axial = shape === 'ring' ? massKg * r2 : (massKg * r2) / 2;
+  const transverse = shape === 'ring' ? (massKg * r2) / 2 + (massKg * lengthM * lengthM) / 12 : (massKg * (3 * r2 + lengthM * lengthM)) / 12;
+  return { mass: massKg, centroidZ: lengthM / 2, inertia: { Ixx: transverse, Iyy: transverse, Izz: axial } };
+}
+
+function mixtureRatioOf(propellant) {
+  const value = propellant.mixtureRatio?.value;
+  if (!(typeof value === 'number' && Number.isFinite(value) && value > 0)) {
+    fail('no_mixture_ratio', `propellant "${propellant.id}" has no usable mixture ratio (needed to split the stage load between tanks)`);
+  }
+  return value;
+}
+
+function structurePart(item, spec, ctx) {
+  const definition = ctx.structures.get(spec.structure);
+  if (!definition) fail('unknown_structure', `item "${item.id}": no structure definition "${spec.structure}"`);
+  const built = buildStructure(definition, spec.params ?? {}, spec.options ?? {});
+  const p = built.params;
+  const extent = Number.isFinite(p.length) ? p.length : Number.isFinite(p.cylinderLength) && Number.isFinite(p.ogiveLength) ? p.cylinderLength + p.ogiveLength : null;
+  return {
+    kind: built.kind,
+    massProperties: structureMassProperties(built),
+    capabilities: { ...built.capabilities, structureReport: built.report },
+    extent,
+    shapesHeight: extent !== null,
+  };
+}
+
+function tankPart(item, spec, ctx) {
+  const propellant = getPropellant(spec.propellant);
+  if (!propellant) fail('unknown_propellant', `item "${item.id}": no propellant "${spec.propellant}"`);
+  const share = spec.component === 'fuel' ? 1 / (1 + mixtureRatioOf(propellant)) : mixtureRatioOf(propellant) / (1 + mixtureRatioOf(propellant));
+  if (spec.component !== 'fuel' && spec.component !== 'oxidizer') fail('bad_value', `item "${item.id}": tank.component must be "fuel" or "oxidizer"`);
+  const massKg = positive(spec.totalPropellantKg, `item "${item.id}".totalPropellantKg`) * share;
+  const density = propellant[spec.component]?.densityKgM3?.value;
+  if (!(density > 0)) fail('no_density', `item "${item.id}": propellant "${spec.propellant}" has no liquid ${spec.component} density`);
+  const fill = spec.fillFraction;
+  if (!(fill > 0 && fill <= 1)) fail('bad_value', `item "${item.id}": fillFraction must be in (0, 1]`);
+  const neededVolume = massKg / density / fill;
+
+  const make = (barrelLength) => createTank({
+    id: item.id,
+    name: item.name,
+    params: { ...spec.params, barrelLength },
+    material: spec.material,
+    propellant: spec.propellant,
+    contents: [{ component: spec.component, volumeShare: 1 }],
+    ullage: spec.ullage,
+    defaultFillFraction: fill,
+  });
+  // Available volume is affine in the barrel length: two probes fix the length for the requested load.
+  const l0 = positive(spec.barrelGuessM, `item "${item.id}".barrelGuessM`);
+  const l1 = 2 * l0;
+  const v0 = make(l0).capacity.availableVolume;
+  const v1 = make(l1).capacity.availableVolume;
+  const length = l0 + ((neededVolume - v0) * (l1 - l0)) / (v1 - v0);
+  if (!(length >= 0)) fail('tank_too_small', `item "${item.id}": the domes alone exceed the volume needed for ${massKg} kg`);
+  const tank = make(length);
+  if (Math.abs(tank.capacity.availableVolume - neededVolume) > SIZE_TOL * neededVolume) {
+    fail('tank_sizing', `item "${item.id}": barrel sizing did not converge (${tank.capacity.availableVolume} vs ${neededVolume} m^3)`);
+  }
+  const holder = { tank, masses: { [`${spec.component}Mass`]: massKg }, state: null };
+  holder.state = createTankStateFromMasses(tank, holder.masses);
+  return {
+    kind: 'tank',
+    massProperties: () => tankMassProperties(tank, holder.state),
+    capabilities: { propellantTank: holder },
+    extent: tank.geometry.inner.zMax + tank.geometry.inner.zMin, // wall thickness added at both ends (symmetric approximation)
+    shapesHeight: true,
+  };
+}
+
+function bodyPart(item, spec) {
+  const capabilities = {};
+  if (spec.rcsLayout !== undefined) {
+    const definition = RCS_LAYOUT_DEFINITIONS.find((d) => d.id === spec.rcsLayout);
+    if (!definition) fail('unknown_rcs', `item "${item.id}": no RCS layout "${spec.rcsLayout}"`);
+    capabilities.rcsLayout = buildRcsLayout(definition);
+  }
+  if (spec.gridFin !== undefined) {
+    capabilities.aeroSurface = gridFinSurface({ id: 'surface', ...spec.gridFin });
+  }
+  return { kind: spec.kind, massProperties: bodyProperties(spec), capabilities, extent: spec.lengthM, shapesHeight: false };
+}
+
+function buildPart(item, ctx) {
+  const part = item.part;
+  if (!isObject(part)) fail('bad_item', `item "${item.id}": part must be an object`);
+  if (part.structure !== undefined) return structurePart(item, part, ctx);
+  if (part.tank !== undefined) return tankPart(item, part.tank, ctx);
+  if (part.body !== undefined) return bodyPart(item, part.body);
+  return fail('bad_item', `item "${item.id}": part needs one of structure | tank | body`);
+}
+
+function engineChildren(item, e, stage, ctx) {
+  const layout = getEngineLayout(e.layout);
+  if (!layout) fail('unknown_layout', `item "${item.id}": no engine layout "${e.layout}"`);
+  return layout.slots.map((slot) => {
+    const resolved = resolveEngine(slot.engineId, { acceptLegacy: e.acceptLegacy === true });
+    const envelope = ctx.envelopes[slot.engineId];
+    if (!isObject(envelope)) fail('no_envelope', `item "${item.id}": engineEnvelopes has no entry for "${slot.engineId}"`);
+    const massKg = engineDryMass(resolved).massKg;
+    const props = bodyProperties({ massKg, radiusM: envelope.radiusM, lengthM: envelope.lengthM, shape: 'cylinder' });
+    return {
+      pointName: `eng-${slot.id}`,
+      point: { position: [slot.position.y, slot.position.z, e.datumZ + slot.position.x] },
+      spec: {
+        id: `${item.id}-eng-${slot.id}`,
+        kind: 'engine',
+        name: `${slot.engineId} ${slot.id}`,
+        capabilities: { thruster: getEngine(slot.engineId), resolvedEngine: resolved, engineSlot: slot, layoutId: layout.id, stage },
+        // Exit plane is the part origin; the COM sits centroidFraction of the length above it.
+        massProperties: { ...props, centroidZ: envelope.centroidFraction * envelope.lengthM },
+      },
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------- building
+
+function pointFor(point, extent, owner) {
+  const radius = point.radius ?? 0;
+  const azimuth = point.azimuthDeg ?? 0;
+  let z = point.z;
+  if (z === undefined) {
+    if (point.zFraction === undefined || extent === null) fail('bad_point', `point "${point.name}" of "${owner}" needs z, or zFraction on a part with a known length`);
+    z = point.zFraction * extent;
+  }
+  const phi = deg2rad(azimuth);
+  return { position: [radius * Math.cos(phi), radius * Math.sin(phi), z], orientation: point.faceOutward === false ? [1, 0, 0, 0] : rotZ(azimuth) };
+}
+
+/**
+ * Build the assembly of one vehicle.
+ * @param {object} data   parsed data/vehicles/f9-vehicles.json
+ * @param {string} vehicleId
+ * @param {{structureDefinitions: object[]}} options  structure part definitions (e.g. data/parts/f9b5-structures.json `parts`)
+ * @returns {{assembly, info:{id,name,heightM,parts:{id,kind,stage}[],burns:object[]}}}
+ */
+export function buildVehicle(data, vehicleId, { structureDefinitions = [] } = {}) {
+  const vehicle = data.vehicles?.find((v) => v.id === vehicleId);
+  if (!vehicle) fail('unknown_vehicle', `no vehicle "${vehicleId}"`);
+  const ctx = {
+    structures: new Map([...structureDefinitions, ...(data.structureDefinitions ?? [])].map((d) => [d.id, d])),
+    envelopes: data.engineEnvelopes ?? {},
+    templates: data.templates ?? {},
+  };
+  const parts = [];
+  const heightParts = [];
+  let assembly = null;
+
+  const place = (items, anchor, inheritedStage) => {
+    let prev = anchor;
+    let stage = inheritedStage;
+    for (const item of expandItems(items, ctx.templates)) {
+      if (typeof item.id !== 'string') fail('bad_item', 'every item needs an id');
+      stage = item.stage ?? stage;
+      if (typeof stage !== 'string') fail('no_stage', `item "${item.id}" has no stage tag (set one on the first item of the stack)`);
+      const built = buildPart(item, ctx);
+      const attachments = expandRepeats(item.attachments);
+      const engines = item.engines ? engineChildren(item, item.engines, stage, ctx) : [];
+
+      const attach = {};
+      if (built.extent !== null) attach.fwd = { position: [0, 0, built.extent] };
+      for (const att of attachments) attach[att.point.name] = pointFor(att.point, built.extent, item.id);
+      for (const eng of engines) attach[eng.pointName] = eng.point;
+      const spec = {
+        id: item.id,
+        kind: built.kind,
+        name: item.name,
+        capabilities: { ...built.capabilities, stage },
+        attach,
+        massProperties: built.massProperties,
+      };
+      if (prev === null) assembly = createAssembly({ root: spec });
+      else assembly.attach(prev.partId, prev.point, spec);
+
+      parts.push({ id: item.id, kind: built.kind, stage });
+      if (built.shapesHeight) heightParts.push({ id: item.id, extent: built.extent });
+      for (const eng of engines) {
+        assembly.attach(item.id, eng.pointName, eng.spec);
+        parts.push({ id: eng.spec.id, kind: 'engine', stage });
+      }
+      for (const att of attachments) place(att.stack, { partId: item.id, point: att.point.name }, stage);
+      prev = { partId: item.id, point: 'fwd' };
+    }
+  };
+  place(vehicle.stack, null, undefined);
+
+  const verdict = assembly.validate();
+  if (!verdict.ok) fail('invalid_assembly', verdict.errors.map((e) => e.message).join('; '));
+
+  let top = -Infinity;
+  let bottom = Infinity;
+  for (const { id, extent } of heightParts) {
+    const pose = assembly.transformOf(id);
+    const axis = pose.matrix[8]; // z component of the part's +Z axis in the assembly frame
+    top = Math.max(top, pose.position[2] + Math.max(0, extent * axis));
+    bottom = Math.min(bottom, pose.position[2] + Math.min(0, extent * axis));
+  }
+  return {
+    assembly,
+    info: { id: vehicle.id, name: vehicle.name, heightM: top - bottom, parts, burns: vehicle.burns ?? [], targets: vehicle.targets ?? [] },
+  };
+}
+
+/**
+ * Change the propellant masses of one tank part and invalidate the mass caches.
+ * @param {string} partId
+ * @param {{fuelMass?:number, oxidizerMass?:number}} masses
+ */
+export function setTankMasses(assembly, partId, masses) {
+  const part = assembly.get(partId);
+  const holder = part.capabilities.propellantTank;
+  if (!holder) fail('not_a_tank', `part "${partId}" is not a propellant tank`);
+  holder.masses = { ...masses };
+  holder.state = createTankStateFromMasses(holder.tank, holder.masses);
+  part.invalidateMass();
+}
