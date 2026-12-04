@@ -176,13 +176,17 @@ function tankPart(item, spec, ctx) {
   if (Math.abs(tank.capacity.availableVolume - neededVolume) > SIZE_TOL * neededVolume) {
     fail('tank_sizing', `item "${item.id}": barrel sizing did not converge (${tank.capacity.availableVolume} vs ${neededVolume} m^3)`);
   }
+  const extent = tank.geometry.overallLength; // exact external envelope, z = 0 at the aft end
+  if (!(typeof extent === 'number' && Number.isFinite(extent) && extent > 0)) {
+    fail('tank_extent', `item "${item.id}": tank.geometry.overallLength must be a finite number > 0, got ${extent}`);
+  }
   const holder = { tank, masses: { [`${spec.component}Mass`]: massKg }, state: null };
   holder.state = createTankStateFromMasses(tank, holder.masses);
   return {
     kind: 'tank',
     massProperties: () => tankMassProperties(tank, holder.state),
     capabilities: { propellantTank: holder },
-    extent: tank.geometry.inner.zMax + tank.geometry.inner.zMin, // wall thickness added at both ends (symmetric approximation)
+    extent,
     shapesHeight: true,
   };
 }

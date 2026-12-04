@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S10 — Vehicle data & stack builder (next; not started)
+**Current step:** S10 — Vehicle data & stack builder (implementation pushed; local verification pending)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `feature/s06b-structures`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -24,7 +24,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S08b   Propellant feed system and fueling               done
   S08    Assembly, massprops, feed (combined milestone)   done
   S09    Aero surfaces, heating                           done
-  S10    Vehicle data & stack builder                     todo
+  S10    Vehicle data & stack builder                     in-progress
   S11    Rigid-body core                                  todo
   S12    Bus, events, recorder, scripted ascent           todo
   S13    Staging, multi-body, FH separation, fairing      todo
@@ -71,6 +71,14 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     `35b069121f47101c80aae731c880454557cb0ae8` was successfully pushed
     to `origin/feature/s06b-structures`.
 
+
+-   **S10:** Data-driven F9B5, Falcon Heavy (centre core plus two
+    radial side boosters) and legacy vehicle implementation pushed in
+    commit `af0ef0298b59030355bdd3dceb0a9212723b48ef`. The stack builder,
+    vehicle report and tests are delivered. Tank stack extent now uses
+    `tank.geometry.overallLength`, confirmed against the existing tank
+    API. Local repository tests and report verification remain pending.
+    S10 stays in progress until those checks and review are complete.
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -248,6 +256,35 @@ contract. - These corrections changed only
 the tests pass.
 
 ## Open issues
+
+### S10 --- integration verification and modelling assumptions
+
+-   Full repository verification is pending. After the corrected builder
+    is installed, run `npm test`, `npm run check` and
+    `node tests/vehicle-report.mjs`. Review the mass, height, thrust and
+    ideal-vacuum Δv targets; in particular, recheck height after using
+    the exact external tank envelope. Do not mark S10 done before review.
+-   Vehicle data explicitly labels assumptions: engine envelopes,
+    engine datum Z, leg hinge height, grid-fin mass/area/solidity, RCS
+    pack mass, tank dome heights/MEOP/fill, 3.8 m side-booster spacing,
+    55% FH core propellant consumption during the initial burn, and
+    15 t reference payload. The FH throttle profile is not modelled.
+-   The builder uses the propellant catalogue mixture ratio to divide
+    stage propellant load between fuel and oxidizer. Reconcile this with
+    the engine-specific O/F ownership and provenance rules in S08b
+    before vehicle feed integration.
+-   S10's `capabilities.propellantTank` holder is not yet proven to be
+    wired into the S08b feed API. Reconcile before feed integration.
+-   The RCS layout is `generic-gn2-acs-reference`, not verified Falcon 9
+    hardware. Its geometry and the vehicle RCS pack mass/placement are
+    reference assumptions, not published vehicle data.
+-   Merlin Vacuum dry mass uses the legacy TWR value with
+    `acceptLegacy: true`. Vehicle sanity tolerances are deliberately
+    broad: mass ±15%, height ±10%, sea-level thrust ±3%, ideal-vacuum
+    Δv ±30%. Published dry-mass targets are unavailable.
+-   If `npm run check` flags structural literals in the stack builder,
+    resolve them through the project constants policy rather than
+    weakening the checker.
 
 ### S06 --- remaining engineering qualification limits
 
@@ -450,6 +487,14 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-04 · S10 · by Claude (Sonnet 5.5), reviewed by ChatGPT
+
+Did: delivered data-driven F9B5, Falcon Heavy and legacy vehicle stacks, generic assembly builder with radial attachments, and mass/COM/inertia/TWR/ideal-vacuum Δv reporting. Corrected tank stack extent to the tank's exact external envelope.
+Files: `data/vehicles/f9-vehicles.json`, `src/vehicle/stack-builder.js`, `src/vehicle/vehicle-report.js`, `tests/vehicle/vehicle-data.mjs`, `tests/vehicle/stack-builder.test.mjs`, `tests/vehicle-report.mjs`.
+Contracts: vehicle data schema and stage, propellant-tank, engine, RCS and aero capabilities documented in the builder header and vehicle data.
+Tests: NOT RUN in the real Termux repository. Claude reported syntax checks only. Pending: `npm test`, `npm run check`, `node tests/vehicle-report.mjs`.
+Next: finish S10 local verification and any corrections; then S11. Notes and modelling assumptions are recorded under S10 Open issues.
 
 ### 2026-12-04 · S09 · review corrections and official closure
 
