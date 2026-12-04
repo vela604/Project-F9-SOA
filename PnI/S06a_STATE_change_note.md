@@ -1,7 +1,0 @@
-### 2026-12-02 · S06a audit · by Claude (claude-sonnet-5-5)
-Did: independent S06a audit and rewrite of tanks/geometry: exact dome cavity (normal offset), walls as outer-minus-cavity solids, von Mises dome sizing, plate-bending flat bulkheads, honest `status`/`sized` (no `pressureQualified: true`), baffle overlap/connectivity checks, zero-pressure consistency, validated mass-property subtraction, material allowable guard, faster fill inversion (~0.5 ms/state).
-Files: src/math/geometry.js, src/parts/tanks.js, tests/parts/tanks.test.mjs (10 tests revised), tests/parts/tanks-audit.test.mjs (new), tests/math/geometry-audit.test.mjs (new)
-Contracts: changed tanks wall/piece/allowable shapes and geometry.js API (see S06a_AUDIT.md "Contract changes"); `fullyPressureQualified` removed.
-Tests: scratch repo (uploaded files + stub units.js): 75/75 (14 geometry + 34 tanks + 11 geometry-audit + 16 tanks-audit); new audit tests fail on cde06d9. Full project `npm test`/`npm run check` NOT run by me. Node 22.
-Next: user runs the verification commands; then S06b structures. Needs: bundle S06b plus src/math/geometry.js, src/parts/tanks.js.
-Notes/risks: knuckle/buckling/welds still unmodelled (`wall.qualificationGaps`); catalog yields are room-temperature reference values; 0.1/0.2/10 K validity limits are local to tanks.js; flat plates are heavy by physics. src/config/units.js was missing from the S06a bundle.
