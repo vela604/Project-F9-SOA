@@ -75,6 +75,30 @@ test('stack-builder: setTankMasses changes the vehicle mass by exactly the remov
   close(fresh.assembly.massProperties().mass, before - fuel / 2, 1e-9, 'mass after draining half');
 });
 
+test('stack-builder: a rejected setTankMasses leaves masses, tank state and assembly mass properties unchanged', () => {
+  const fresh = buildOne(data, 'f9b5');
+  const holder = fresh.assembly.get('rp1').capabilities.propellantTank;
+  const before = fresh.assembly.massProperties();
+  const snapshot = { mass: before.mass, com: Array.from(before.centerOfMass), inertia: Array.from(before.inertia) };
+  const masses = holder.masses;
+  const massesCopy = { ...masses };
+  const state = holder.state;
+  const tooMuch = holder.tank.capacity.availableVolume * 1e6; // kg: far above any density x volume
+  for (const bad of [{ fuelMass: tooMuch }, { fuelMass: Number.NaN }, { fuelMass: -1 }]) {
+    assert.throws(() => setTankMasses(fresh.assembly, 'rp1', bad), `rejects ${JSON.stringify(bad)}`);
+    assert.equal(holder.masses, masses, 'same masses object');
+    assert.deepEqual(holder.masses, massesCopy, 'masses values unchanged');
+    assert.equal(holder.state, state, 'same tank state object');
+    const after = fresh.assembly.massProperties();
+    assert.equal(after.mass, snapshot.mass);
+    assert.deepEqual(Array.from(after.centerOfMass), snapshot.com);
+    assert.deepEqual(Array.from(after.inertia), snapshot.inertia);
+  }
+  // and a valid update still works afterwards
+  setTankMasses(fresh.assembly, 'rp1', { fuelMass: massesCopy.fuelMass / 2 });
+  close(fresh.assembly.massProperties().mass, snapshot.mass - massesCopy.fuelMass / 2, 1e-9, 'valid update after rejections');
+});
+
 test('stack-builder: burn summary is physically sensible (TWR, Isp, delta-v)', () => {
   const s = summariseVehicle(built.f9b5);
   const [b1, b2] = s.burns;

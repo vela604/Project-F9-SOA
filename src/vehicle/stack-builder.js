@@ -334,7 +334,11 @@ export function setTankMasses(assembly, partId, masses) {
   const part = assembly.get(partId);
   const holder = part.capabilities.propellantTank;
   if (!holder) fail('not_a_tank', `part "${partId}" is not a propellant tank`);
-  holder.masses = { ...masses };
-  holder.state = createTankStateFromMasses(holder.tank, holder.masses);
+  // Atomic: build and validate the new state first (it throws on invalid or over-capacity masses),
+  // publish masses and state together only afterwards, then invalidate the mass caches.
+  const proposed = { ...masses };
+  const state = createTankStateFromMasses(holder.tank, proposed);
+  holder.masses = proposed;
+  holder.state = state;
   part.invalidateMass();
 }
