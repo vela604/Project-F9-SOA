@@ -382,6 +382,7 @@ bending, propellant thermal behaviour, detailed ocean, contact physics for catch
 | D10 | — | sim-full first, sim-minimal second | User preference | locked |
 | D11 | — | Order F9→FH→GNC→Prism→Starship→Dragon | User preference | locked |
 | D13 | — | SpaceX-inspired real-location base | User preference | locked |
+| D-S11-1 | 2026-12-04 | Translation: kick-drift-kick (velocity Verlet); rotation: RK4 on (q, ω); no actuator sub-stepping at 80 Hz | Measured with `tools/measure-integrators.mjs`: KDK energy drift is at RK4 level (~2.6e-13 vs 9.2e-14 over two J2 orbits) at about half the cost; RK4 on (q, ω) holds torque-free energy and inertial angular momentum to ~1e-9 over 120 s | locked |
 
 *(Append new rows; never rewrite history. Add the date when committing.)*
 
@@ -389,7 +390,7 @@ bending, propellant thermal behaviour, detailed ocean, contact physics for catch
 
 ## 15. Open questions (to be resolved when their step starts)
 
-- Integrator choice & actuator sub-stepping (S11, measured).
+- ~~Integrator choice & actuator sub-stepping~~ — resolved in S11 by D-S11-1.
 - Exact US76 extrapolation above its table range (S04).
 - FH separation: simple impulse first vs pusher dynamics (S13 default: impulse + data hooks).
 - Droneship motion model depth (S21).

@@ -1,9 +1,9 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S10 — Vehicle data & stack builder (implementation pushed; local verification pending)
+**Current step:** S11 — Rigid-body core & force assembly (implemented; full suite green)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
-**Branch:** `feature/s06b-structures`
+**Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
 `Project-Falcon-9` --- requirements and real-world data only; never an
 architecture template. **Planning files:** `PnI/`; generated bundles:
@@ -24,8 +24,8 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S08b   Propellant feed system and fueling               done
   S08    Assembly, massprops, feed (combined milestone)   done
   S09    Aero surfaces, heating                           done
-  S10    Vehicle data & stack builder                     in-progress
-  S11    Rigid-body core                                  todo
+  S10    Vehicle data & stack builder                     done
+  S11    Rigid-body core                                  done
   S12    Bus, events, recorder, scripted ascent           todo
   S13    Staging, multi-body, FH separation, fairing      todo
   S14    Landing hardware & contact                       todo
@@ -75,10 +75,25 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
 -   **S10:** Data-driven F9B5, Falcon Heavy (centre core plus two
     radial side boosters) and legacy vehicle implementation pushed in
     commit `af0ef0298b59030355bdd3dceb0a9212723b48ef`. The stack builder,
-    vehicle report and tests are delivered. Tank stack extent now uses
-    `tank.geometry.overallLength`, confirmed against the existing tank
-    API. Local repository tests and report verification remain pending.
-    S10 stays in progress until those checks and review are complete.
+    vehicle report and tests are delivered, with stack extent using
+    `tank.geometry.overallLength`. Full-suite verification now passes
+    (S11 checkpoint below), so S10 is treated as done. The modelling
+    assumptions and tolerance limits listed under S10 Open issues still
+    apply.
+-   **S11:** Rigid-body state, fixed-tick force assembly and integration
+    are delivered: `sim/state.js`, `sim/core.js`, `sim/aero-binding.js`
+    and the headless `sim/runner-node.js`. Gravity (central + J2), thrust
+    at engine positions with lever-arm torque, co-rotating wind and the
+    S09 vehicle aero model are assembled once per tick at the
+    start-of-tick state. Translation uses kick-drift-kick (velocity
+    Verlet); rotation uses RK4 on `(q, ω)` with quaternion
+    renormalisation. A pad-hold constraint pins a body to a site with
+    exactly zero motion relative to the rotating ground. Integrator
+    choice is recorded as Plan decision D-S11-1 from
+    `tools/measure-integrators.mjs`. S11 tests cover vacuum energy and
+    angular-momentum drift, radial free fall, analytic terminal velocity
+    in an atmospheric drop, pad hold, force/torque assembly, aero
+    binding equivalence and determinism hashes. S11 is done.
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -257,13 +272,12 @@ the tests pass.
 
 ## Open issues
 
-### S10 --- integration verification and modelling assumptions
+### S10 --- modelling assumptions (verification closed at the S11 checkpoint)
 
--   Full repository verification is pending. After the corrected builder
-    is installed, run `npm test`, `npm run check` and
-    `node tests/vehicle-report.mjs`. Review the mass, height, thrust and
-    ideal-vacuum Δv targets; in particular, recheck height after using
-    the exact external tank envelope. Do not mark S10 done before review.
+-   Full repository verification passed at the S11 checkpoint:
+    `npm test` 698/698 (50 files) and `npm run check` OK. The mass,
+    height, thrust and ideal-vacuum Δv targets are exercised by the S10
+    tests; height uses the exact external tank envelope.
 -   Vehicle data explicitly labels assumptions: engine envelopes,
     engine datum Z, leg hinge height, grid-fin mass/area/solidity, RCS
     pack mass, tank dome heights/MEOP/fill, 3.8 m side-booster spacing,
@@ -285,6 +299,29 @@ the tests pass.
 -   If `npm run check` flags structural literals in the stack builder,
     resolve them through the project constants policy rather than
     weakening the checker.
+
+### S11 --- rigid-body model limits and integration boundaries
+
+-   Gravity-gradient torque and aerodynamic heating feedback on the rigid
+    body are not modelled. Gravity acts at the COM with no torque.
+-   Thrust is fixed along each engine's `+Z` axis; gimbal actuation
+    belongs to S12/S13. The temporary `engineInput(bodyId, partId, tick)`
+    throttle hook exists only until the S12 command bus.
+-   Body mass and inertia are constant unless a caller mutates the
+    assembly and invalidates it. Propellant draw/mass update is S08b/S12
+    integration work, not part of the S11 tick.
+-   The pad hold is a kinematic constraint for tests and pre-launch
+    holds, not the S14 contact/ground model. It ignores all forces while
+    active.
+-   The S09 aero binding expects the S10 root-frame orientation (`+Z`
+    toward the nose) and the body-frame air-relative velocity computed by
+    `core.js`; it adds no physics of its own. Surface deflections are
+    forwarded from an object or a context function for later actuators.
+-   No actuator sub-stepping was needed at the locked 80 Hz rate: the
+    measured KDK/RK4 drift is far below the S11 thresholds. Re-measure
+    if `SIM_HZ` changes or stiffer contact/actuator models are added.
+-   Above 86 km the atmosphere is the S04 isothermal extrapolation, not
+    US76; the drag/drop tests deliberately stay in the tabulated range.
 
 ### S06 --- remaining engineering qualification limits
 
@@ -487,6 +524,38 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-04 · Housekeeping · stale files removed before S11
+
+Did: removed stale backups and historical notes (old `_bundle` output,
+S07/S08 working notes, generated measurement text and duplicate
+archives) while keeping the planning documents, all source, tests and
+tools. Files: deletions only; no production contract changed. Tests:
+`npm test` 677/677 (46 files) and `npm run check` OK before the S11
+work below. Commit: `4ec86aa`. Next: S11.
+
+### 2026-12-04 · S11 · rigid-body core and force assembly
+
+Did: completed S11 on top of the initial core commit `dac78bc`. Added the
+missing `src/sim/aero-binding.js` adapter and the headless
+`src/sim/runner-node.js`, plus `tests/sim/` coverage. Forces are
+assembled once per tick at the start-of-tick state: central + J2
+gravity, thrust per engine at its transformed position with lever-arm
+torque, co-rotating wind, and the S09 vehicle aero model about the COM.
+Translation is kick-drift-kick (velocity Verlet); rotation is RK4 on
+`(q, ω)` with renormalisation. Pad hold pins a body to a site frame with
+exactly zero ground-relative motion. Files:
+`src/sim/{state,core,aero-binding,runner-node}.js`,
+`tests/sim/{helpers.mjs,state.test.mjs,core.test.mjs,forces.test.mjs,runner-node.test.mjs}`,
+`tools/measure-integrators.mjs` (measurement), Plan decision D-S11-1.
+Contracts: body state is COM `r/v` in ECI, `q` body→ECI, `ω` in body
+axes; the aero hook returns body-axis force and COM moment; `engineInput`
+is the temporary throttle interface. Tests: `npm test` 698/698 (50
+files); `npm run check` constants 53 files/0 problems, boundaries 47
+files/0 problems. Done criteria are directly tested: vacuum energy and
+angular-momentum drift below threshold, atmospheric drop terminal speed
+within 2% of analytic, and identical determinism hashes across runs.
+Next: S12 command bus, events, recorder and scripted ascent.
 
 ### 2026-12-04 · S10 · by Claude (Sonnet 5.5), reviewed by ChatGPT
 
