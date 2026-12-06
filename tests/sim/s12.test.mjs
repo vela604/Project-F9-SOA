@@ -1,7 +1,7 @@
 import { test, assert } from '../harness.mjs';
 import { DT } from '../../src/config/constants.js';
 import { DEG } from '../../src/config/units.js';
-import { createSiteFrame, earthRotationAngle, siteToEci, siteToEciVelocity } from '../../src/frames/frames.js';
+import { createSiteFrame, earthRotationAngle, siteToEci, siteToEciVelocity, siteToEciVector } from '../../src/frames/frames.js';
 import { createAssembly } from '../../src/vehicle/assembly.js';
 import { createVehicleFeed, setTankMasses } from '../../src/vehicle/stack-builder.js';
 import { collectAeroSurfaces, computeVehicleAero } from '../../src/vehicle/aero.js';
@@ -13,6 +13,7 @@ import { createCommandBus, replayCommandBus, validateCommand } from '../../src/s
 import { createEventSystem, measureBody } from '../../src/sim/events.js';
 import { addBodyChannels, createRecorder } from '../../src/sim/recorder.js';
 import { createFlightSession } from '../../src/sim/session.js';
+import { replayScriptedAscent, runScriptedAscent } from '../../src/sim/ascent.js';
 import { buildOne, loadVehicleData } from '../vehicle/vehicle-data.mjs';
 import { norm, sphereProps } from './helpers.mjs';
 
@@ -256,4 +257,83 @@ test('S12 recorder: channel registry, fast/slow sampling and CSV/JSON export', (
   assert.ok(recorder.exportCSV().startsWith('tick,timeS,'));
   assert.ok(JSON.parse(recorder.exportJSON()).rows.length === 4);
   assert.throws(() => recorder.addChannel({ id: 'tick', unit: 's', getter: () => 0 }), (e) => e.code === 'reserved_id');
+});
+
+// ------------------------------------------------------------------------------- G11 leg symmetry
+
+test('G11 legSet: four legs make pitch (XZ) and yaw (YZ) aerodynamics identical', () => {
+  const built = buildOne(DATA, 'f9b5');
+  const legs = collectAeroSurfaces(built.assembly).filter((s) => s.surface.kind === 'leg');
+  assert.equal(legs.length, 4, 'the leg set must expose one surface per strut');
+
+  const com = Float64Array.from(built.assembly.massProperties().centerOfMass);
+  const speed = 80;
+  const alpha = 4 * DEG;
+  const base = { density: 1.2, speedOfSound: 330, viscosity: 1.7e-5 };
+  const pitch = computeVehicleAero(built.assembly, { ...base, velocity: [Math.sin(alpha) * speed, 0, Math.cos(alpha) * speed] }, { momentReference: com });
+  const yaw = computeVehicleAero(built.assembly, { ...base, velocity: [0, Math.sin(alpha) * speed, Math.cos(alpha) * speed] }, { momentReference: com });
+
+  assert.ok(Math.abs(pitch.drag - yaw.drag) <= 1e-9 * Math.max(1, pitch.drag), `drag ${pitch.drag} vs ${yaw.drag}`);
+  assert.ok(Math.abs(pitch.liftMagnitude - yaw.liftMagnitude) <= 1e-9 * Math.max(1, pitch.liftMagnitude), `normal force ${pitch.liftMagnitude} vs ${yaw.liftMagnitude}`);
+  const normalX = Math.hypot(pitch.force[0], pitch.force[1]);
+  const normalY = Math.hypot(yaw.force[0], yaw.force[1]);
+  assert.ok(Math.abs(normalX - normalY) <= 1e-9 * Math.max(1, normalX), `lateral force ${normalX} vs ${normalY}`);
+});
+
+// ------------------------------------------------------------------------------- G10 vertical speed / liftoff
+
+test('G10 vertical speed is the geodetic Up projection, not the geocentric radial one', () => {
+  const built = buildOne(DATA, 'f9b5');
+  const { body, sim } = makeVehicle({ assembly: built.assembly });
+  const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  const up = siteToEciVector(new Float64Array(3), SITE, [0, 0, 1], theta);
+  const east = siteToEciVector(new Float64Array(3), SITE, [1, 0, 0], theta);
+  const north = siteToEciVector(new Float64Array(3), SITE, [0, 1, 0], theta);
+  for (let i = 0; i < 3; i += 1) body.v[i] = 100 * up[i] + 50 * east[i] + 30 * north[i];
+
+  const measured = measureBody(sim, body);
+  assert.ok(Math.abs(measured.verticalSpeedMps - 100) < 1e-9, `vertical speed ${measured.verticalSpeedMps}`);
+
+  const rn = Math.hypot(body.r[0], body.r[1], body.r[2]);
+  const geocentric = (body.r[0] * body.v[0] + body.r[1] * body.v[1] + body.r[2] * body.v[2]) / rn;
+  assert.ok(Math.abs(measured.verticalSpeedMps - geocentric) > 1e-3, 'the old geocentric projection must not be used');
+});
+
+test('G10 liftoff: a free climbing body logs exactly one liftoff event', () => {
+  const built = buildOne(DATA, 'f9b5');
+  const { body, sim } = makeVehicle({ assembly: built.assembly });
+  const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  const up = siteToEciVector(new Float64Array(3), SITE, [0, 0, 1], theta);
+  for (let i = 0; i < 3; i += 1) body.v[i] = 10 * up[i];
+
+  const events = createEventSystem();
+  events.update(sim);
+  assert.equal(events.log.count('liftoff'), 1);
+  events.update(sim);
+  assert.equal(events.log.count('liftoff'), 1, 'liftoff must be edge-triggered, not repeated');
+});
+
+// ------------------------------------------------------------------------------- G9 scripted ascent / replay
+
+test('G9 scripted ascent reaches 60 km / 2 km/s, logs liftoff/max-q/staging/MECO and replays exactly', () => {
+  const first = runScriptedAscent({ built: buildOne(DATA, 'f9b5'), site: SITE });
+  assert.equal(first.summary.reachedStaging, true, 'the script must reach staging conditions');
+  assert.ok(first.summary.altitudeM >= 60000, `altitude ${first.summary.altitudeM}`);
+  assert.ok(first.summary.speedMps >= 2000, `speed ${first.summary.speedMps}`);
+
+  const types = first.session.events.log.list().map((event) => event.type);
+  for (const type of ['liftoff', 'max-q', 'staging-conditions', 'meco']) {
+    assert.ok(types.includes(type), `missing ${type} event`);
+  }
+  assert.equal(first.session.events.log.count('meco'), 1);
+
+  // Rebuild the vehicle: the first run drained its tanks, so replay needs a pristine assembly.
+  const replayed = replayScriptedAscent({
+    built: buildOne(DATA, 'f9b5'),
+    site: SITE,
+    commands: first.session.bus.exportLog(),
+    untilTick: first.summary.tick,
+  });
+  assert.equal(replayed.summary.hash, first.summary.hash, 'replay must produce the same state hash');
+  assert.equal(JSON.stringify(replayed.session.recorder.rows), JSON.stringify(first.session.recorder.rows), 'replay must produce identical recorder rows');
 });

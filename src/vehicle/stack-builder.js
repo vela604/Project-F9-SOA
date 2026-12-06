@@ -199,11 +199,22 @@ function structureAeroSurface(item, built) {
   }
   if (type === 'legSet') {
     const len = p.legLength * Math.cos(p.stowedTilt);
-    return legSurface({
-      id: 'struts',
-      length: len,
-      width: p.legCount * p.outerDiameter,
-      frame: { position: [0, 0, -len], orientation: [1, 0, 0, 0] },
+    const n = p.legCount;
+    // G11: one planar leg per strut, spaced uniformly about +Z. A single aggregate plate made the
+    // pitch (XZ) and yaw (YZ) aerodynamics differ; four symmetric legs make the stack 4-fold
+    // symmetric so both planes see the same drag and normal force.
+    return Array.from({ length: n }, (_, k) => {
+      const deg = (k * DEFAULTS.angles.fullTurnDeg) / n;
+      const phi = deg2rad(deg);
+      return legSurface({
+        id: `leg-${k + 1}`,
+        length: len,
+        width: p.outerDiameter,
+        frame: {
+          position: [p.attachRadius * Math.cos(phi), p.attachRadius * Math.sin(phi), -len],
+          orientation: rotZ(deg),
+        },
+      });
     });
   }
   return undefined;

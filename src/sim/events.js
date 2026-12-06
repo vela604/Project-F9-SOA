@@ -166,8 +166,16 @@ export function measureBody(sim, body, scratch = null) {
   const vy = body.v[1] - s.vAir[1];
   const vz = body.v[2] - s.vAir[2];
   const relSpeed = Math.hypot(vx, vy, vz);
-  const rn = Math.hypot(body.r[0], body.r[1], body.r[2]);
-  const vertical = rn > 0 ? (body.r[0] * body.v[0] + body.r[1] * body.v[1] + body.r[2] * body.v[2]) / rn : 0;
+  // G10: vertical speed is the exact time derivative of the WGS84 altitude, i.e. v . Up where Up
+  // is the geodetic (ellipsoid-normal) unit vector in ECI. The old geocentric radial projection
+  // differed by up to ~0.2 deg of latitude.
+  const lat = s.lla[0];
+  const lonEci = s.lla[1] + theta;
+  const cl = Math.cos(lat);
+  const upX = cl * Math.cos(lonEci);
+  const upY = cl * Math.sin(lonEci);
+  const upZ = Math.sin(lat);
+  const vertical = body.v[0] * upX + body.v[1] * upY + body.v[2] * upZ;
   return Object.freeze({
     altitudeM: altitude,
     speedMps: Math.hypot(body.v[0], body.v[1], body.v[2]),
@@ -206,6 +214,7 @@ export class EventSystem {
       touchdownAltitudeM: options.touchdownAltitudeM ?? EVENT_DEFAULTS.touchdownAltitudeM,
       stagingAltitudeM: staging.altitudeM ?? options.stagingAltitudeM ?? EVENT_DEFAULTS.stagingAltitudeM,
       stagingSpeedMps: staging.speedMps ?? options.stagingSpeedMps ?? EVENT_DEFAULTS.stagingSpeedMps,
+      liftoffMinVerticalSpeedMps: options.liftoffMinVerticalSpeedMps ?? EVENT_DEFAULTS.liftoffMinVerticalSpeedMps,
     });
     this.#scratch = {
       rEcef: new Float64Array(3),
@@ -239,6 +248,7 @@ export class EventSystem {
         entryLogged: false,
         touchdownLogged: false,
         stagingLogged: false,
+        liftoffLogged: false,
       };
       this.#bodies.set(bodyId, state);
     }
@@ -261,6 +271,11 @@ export class EventSystem {
     } else if (!state.maxQLogged && state.maxQ >= this.#options.maxQMinPa && now.dynamicPressurePa < state.maxQ * (1 - this.#options.maxQDropFraction)) {
       state.maxQLogged = true;
       this.#record('max-q', tick, { ...state.maxQEvent, dynamicPressurePa: state.maxQ }, 'maximum dynamic pressure', 'info');
+    }
+
+    if (!state.liftoffLogged && !body.constraint && now.verticalSpeedMps >= this.#options.liftoffMinVerticalSpeedMps) {
+      state.liftoffLogged = true;
+      this.#record('liftoff', tick, { altitudeM: now.altitudeM, verticalSpeedMps: now.verticalSpeedMps }, 'liftoff', 'info');
     }
 
     if (previous) {

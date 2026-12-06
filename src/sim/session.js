@@ -61,6 +61,13 @@ function pitchBody(body, angle) {
   const out = new Float64Array(4);
   quat.multiply(out, body.q, local);
   quat.renormalize(body.q, out);
+  // G11: a pad hold re-applies body.q = qEnu * qRel every tick, so a pre-release pitch command
+  // must also advance qRel or applyPadHold would immediately overwrite it.
+  if (body.constraint?.kind === 'padHold') {
+    const rel = new Float64Array(4);
+    quat.multiply(rel, body.constraint.qRel, local);
+    quat.renormalize(body.constraint.qRel, rel);
+  }
 }
 
 /**
@@ -112,6 +119,7 @@ export function createFlightSession(sim, options = {}) {
       controls.set(part.id, {
         engine,
         part,
+        stage: part.capabilities?.stage ?? null,
         state: createEngineState(),
         command: { run: false, throttle: 0 },
         gimbal: pitch !== null && yaw !== null,
@@ -122,6 +130,16 @@ export function createFlightSession(sim, options = {}) {
       });
     }
   }
+
+  /** stage -> engines on that stage (fixed after construction). */
+  const stageGroups = new Map();
+  for (const c of controls.values()) {
+    if (c.stage == null) continue;
+    if (!stageGroups.has(c.stage)) stageGroups.set(c.stage, []);
+    stageGroups.get(c.stage).push(c);
+  }
+  /** Stages whose main engines have already been logged as cut off (G10). */
+  const mecoLogged = new Set();
 
   // Core reads the engine state flow and the gimbal positions through these two injections.
   sim.config.engineInput = (id, partId) => controls.get(partId)?.state.massFlowFraction ?? 0;
@@ -212,10 +230,23 @@ export function createFlightSession(sim, options = {}) {
       case 'attitude.pitch':
         pitchBody(body, command.pitch);
         break;
-      case 'attitude.set':
+      case 'attitude.set': {
+        // G11: keep the pad-hold relative attitude consistent with the commanded ECI attitude.
+        // applyPadHold writes q = qEnu * qRel, so qRel_new = qRel_old * q_old^-1 * q_new.
+        if (body.constraint?.kind === 'padHold') {
+          const invBody = quat.conjugate(new Float64Array(4), body.q);
+          const rel = new Float64Array(4);
+          quat.multiply(rel, body.constraint.qRel, invBody);
+          quat.multiply(rel, rel, command.q);
+          quat.renormalize(body.constraint.qRel, rel);
+        }
         body.q.set(command.q);
         quat.renormalize(body.q, body.q);
+        // Open-loop attitude commands hold the commanded profile: without this the integrator
+        // would keep the pre-command body rate and immediately rotate away from the target.
+        body.w.fill(0);
         break;
+      }
       case 'time.scale':
         // The fixed-tick core has no wall clock; the scale is recorded for UI/playback consumers.
         session.timeScale = command.scale;
@@ -241,6 +272,8 @@ export function createFlightSession(sim, options = {}) {
         for (const ev of result.events) {
           if (ev.type === 'ignition') recordEngine('ignition', c, 'engine ignition', { ignitionsUsed: ev.ignitionsUsed });
           else if (ev.type === 'ignition_refused') recordEngine('anomaly', c, `ignition refused: ${ev.reason}`, ev, 'warning');
+          else if (ev.type === 'startup_complete') recordEngine('startup_complete', c, 'engine startup complete', { phase: 'running' }, 'debug');
+          else if (ev.type === 'start_aborted') recordEngine('start_aborted', c, 'engine startup aborted', ev, 'warning');
         }
         continue;
       }
@@ -250,6 +283,25 @@ export function createFlightSession(sim, options = {}) {
       for (const ev of result.events) {
         if (ev.type === 'shutdown_commanded') recordEngine('shutdown', c, 'engine shutdown', { ignitionsUsed: ev.ignitionsUsed ?? c.state.ignitionsUsed });
         else if (ev.type === 'shutdown_complete') recordEngine('shutdown', c, 'engine shutdown complete', { phase: 'off' }, 'debug');
+        else if (ev.type === 'startup_complete') recordEngine('startup_complete', c, 'engine startup complete', { phase: 'running' }, 'debug');
+        else if (ev.type === 'start_aborted') recordEngine('start_aborted', c, 'engine startup aborted', ev, 'warning');
+      }
+    }
+
+    // G10: MECO is a stage fact, not an engine fact. Once every engine on a stage that has lit
+    // is commanded off and none is still starting/running, the stage's main engines are cut off.
+    for (const [stage, list] of stageGroups) {
+      if (mecoLogged.has(stage)) continue;
+      if (!list.some((c) => c.state.ignitionsUsed > 0)) continue;
+      const stillBurning = list.some((c) => c.state.phase === 'starting' || c.state.phase === 'running');
+      const commandedOff = list.every((c) => c.command.run === false);
+      if (!stillBurning && commandedOff) {
+        mecoLogged.add(stage);
+        events.log.record('meco', {
+          tick: sim.state.tick,
+          message: `main engine cutoff (${stage})`,
+          data: { stage, engines: list.map((c) => c.part.id) },
+        });
       }
     }
 

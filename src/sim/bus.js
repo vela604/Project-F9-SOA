@@ -190,7 +190,10 @@ export function validateCommand(input, { tick = 0, seq = 0 } = {}) {
       }
       const norm = Math.hypot(...input.q);
       if (!(norm > 0) || !Number.isFinite(norm)) fail('bad_quaternion', 'q', 'must have a finite non-zero norm');
-      out.q = Object.freeze(input.q.map((x) => x / norm));
+      // Re-normalising an already-unit quaternion is not bit-idempotent, and a replay feeds the
+      // logged (already normalised) q back through validation. Keep unit input untouched so a
+      // command log replays to bit-identical state.
+      out.q = Object.freeze(Math.abs(norm - 1) <= 1e-12 ? input.q.slice() : input.q.map((x) => x / norm));
       break;
     }
     case 'clamp.release': {

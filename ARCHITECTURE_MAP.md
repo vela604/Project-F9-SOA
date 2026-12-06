@@ -1,8 +1,8 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `f90c715` ("Include PnI planning documents in the Gemini bridge mirror"); S11 code is `5e46772`, plus the G1–G8/S12 working tree.
+**Snapshot:** branch `project-z`, commit `6205d4e` ("Recover S12 + G1-G8 working tree from Gemini bridge mirror"), plus the G9–G11/S12-exit working tree.
 **Mirror:** regenerated with `npm run bridge:sync` (see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
-**Verification at this snapshot:** `npm test` 707/707 tests, 51 files; `npm run check` constants 57 files / 0 problems, boundaries 51 files / 0 problems.
+**Verification at this snapshot:** `npm test` 711/711 tests, 51 files; `npm run check` constants 58 files / 0 problems, boundaries 52 files / 0 problems.
 
 This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
 
@@ -213,11 +213,12 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 | `state.js` | `SimState`/body model, id/state validation, mass-property refresh with scale-aware inertia symmetry, COM/root transform, canonical 64-bit FNV state hash (tick, theta0, id, r, v, q, w, mass, COM, inertia). |
 | `core.js` | Fixed-tick pipeline, environment evaluation, force/torque assembly, 2-axis gimbal thrust deflection with slot gating, feed delivered-fraction scaling, KDK translation + RK4 rotation, COM/root kinematic pad hold, hooks. |
 | `aero-binding.js` | Adapts `computeVehicleAero` to the `core.js` aero contract (force/moment about the COM). |
-| `bus.js` | Typed, tick-stamped, source-tagged command queue; validation on enqueue; stable `(tick, seq)` drain; append-only replay log; no truth imports. |
-| `events.js` | Append-only event log plus per-tick physics detector (max-Q, apogee, entry interface, touchdown, staging conditions) and `measureBody`. |
+| `bus.js` | Typed, tick-stamped, source-tagged command queue; validation on enqueue; stable `(tick, seq)` drain; append-only replay log; no truth imports. Quaternion commands are normalised idempotently so a replayed log is bit-identical (G9). |
+| `events.js` | Append-only event log plus per-tick physics detector (max-Q, apogee, entry interface, touchdown, staging conditions, `liftoff`) and `measureBody`. `verticalSpeedMps` is the geodetic Up projection (G10). |
 | `recorder.js` | Telemetry channel registry on the 80 Hz grid, carried-forward slow channels, CSV/JSON export, standard body channels. |
-| `session.js` | S12 flight session: command drain/apply, engine state machines, gimbal actuators with envelope/rate/accel limits, feed tick + delivery/starvation latch, events and recorder hooks. |
-| `runner-node.js` | Loads data, builds a vehicle, creates the sim, runs ticks, prints stable JSON with hash. |
+| `session.js` | S12 flight session: command drain/apply, engine state machines, gimbal actuators with envelope/rate/accel limits, feed tick + delivery/starvation latch, `startup_complete`/`start_aborted` and `meco` events, `attitude.set`/`pitchBody` `qRel` sync for `padHold`, events and recorder hooks. |
+| `ascent.js` | G9 open-loop scripted ascent: pitch programme, staged throttle commands, MECO detection, and deterministic replay of the recorded command log (`runScriptedAscent`/`replayScriptedAscent`). Pure sim; data loading stays in `runner-node.js`. |
+| `runner-node.js` | Loads data, builds a vehicle, creates the sim, runs ticks, prints stable JSON with hash. `--ascent` selects the G9 scripted ascent. |
 
 ### `tools`
 
@@ -228,11 +229,12 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 
 ### `tests`
 
-51 files, 707 assertions. Layout mirrors `src/` (`tests/math`, `tests/parts`, `tests/vehicle`,
+51 files, 711 assertions. Layout mirrors `src/` (`tests/math`, `tests/parts`, `tests/vehicle`,
 `tests/sim`, `tests/world`, `tests/frames`, `tests/config`, `tests/tools`) with shared
 `tests/harness.mjs`, `tests/helpers.mjs`, `tests/math/approx.mjs`, `tests/runner/run.test.mjs`.
 S11 tests are `tests/sim/state.test.mjs`, `core.test.mjs`, `forces.test.mjs`,
-`runner-node.test.mjs` and `tests/sim/helpers.mjs`; S12 is `tests/sim/s12.test.mjs`.
+`runner-node.test.mjs` and `tests/sim/helpers.mjs`; S12 is `tests/sim/s12.test.mjs`, which includes
+the G9 ascent/replay, G10 geodetic vertical speed + liftoff, and G11 leg-symmetry acceptance tests.
 
 ---
 
@@ -314,6 +316,18 @@ createSimulation({ aero: createAeroBinding() }) -> setPadHold unless --free
 stepSimulation x ticks -> hashState
 ```
 
+`runAscentHeadless` (`runner-node.js` + `sim/ascent.js`), selected with `--ascent`:
+
+```
+buildVehicle(data, 'f9b5') -> fresh rig
+createFlightSession with padHold (root anchor) and the G9 pitch programme
+each guidance tick: attitude.set + per-stage engine.throttle commands on the bus
+MECO when every engine on the lit stage is commanded off and none is starting/running
+stop coastTicksAfterMeco after MECO -> summary { tick, altitudeM, speedMps, stagingTick, mecoTick, hash }
+replay: rebuild a fresh vehicle, replay the exported command log via replayCommandBus,
+        step exactly untilTick -> identical hash and recorder rows
+```
+
 ---
 
 ## 7. Data flow and trust boundaries
@@ -361,12 +375,12 @@ Done and verified:
 | S10 | Vehicle data and stack builder: F9B5, FH, legacy. |
 | S11 | Rigid-body state, force assembly, KDK + RK4 integration, pad hold, headless runner. |
 | S12 | Command bus, events, recorder and the flight-session wiring (engine state machines, gimbal actuators, feed delivery/starvation, clamp release). |
+| S12 exit (G9–G11) | Open-loop scripted ascent to the 60 km / 2 km/s staging gate with deterministic command-log replay (`--ascent`); geodetic vertical speed, `liftoff`/`startup_complete`/`start_aborted`/`meco` events; 4-fold symmetric leg aerodynamics and `padHold` `qRel` sync. |
 
 Next:
 
 | Step | Scope (not yet implemented) |
 | --- | --- |
-| S12+ | Open-loop scripted ascent to the staging gates in the headless runner (bus/session primitives exist). |
 | S13 | Staging, multi-body, FH separation, fairing. |
 | S14 | Landing legs, grid fins, RCS actuation, ground/ocean/droneship contact. |
 | S15–S22 | Snapshots/replay, render core, cameras, UI, telemetry, fleet pages, scenery, M1 exit. |
@@ -408,11 +422,15 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
 - Gravity-gradient torque and aerodynamic heating feedback on the rigid body are not modelled.
 - Gimbal and propellant draw are S12; the session applies engine state machines and gimbal actuator
   limits. Thrust direction follows the S12 2-axis convention documented in `core.js`.
+- The G9 ascent is an open-loop pitch/throttle programme, not a guidance law: a linear pitch ramp
+  from vertical to 30° above the horizon and fixed stage throttle commands. It reaches the 60 km /
+  2 km/s gate with margin but does not target an orbit; closed-loop guidance is out of scope.
 - `createVehicleFeed` wires the S10 tank holders to S08b: feed ticks invalidate the assembly and
   refresh `holder.state`/`holder.masses`. A caller that does not use it keeps constant vehicle mass.
 - Pad hold is a kinematic test/pre-launch constraint, not the S14 contact model; it ignores forces
   while active. `anchor: 'root'` pins the aft root plane (S12 launch clamps) and refreshes mass/COM
-  during a hold-down burn; the default `'com'` keeps all S11 tests unchanged.
+  during a hold-down burn; the default `'com'` keeps all S11 tests unchanged. G11 keeps the
+  constraint's `qRel` in sync when `attitude.set` or `pitchBody` re-orients a held body.
 - Above 86 km the atmosphere is the S04 isothermal extrapolation, not US76.
 - S10 vehicle assumptions remain: engine envelopes/datum, leg hinge, grid-fin mass/area/solidity,
   RCS pack mass/placement, tank dome data, 3.8 m side-booster spacing, 55% FH core propellant

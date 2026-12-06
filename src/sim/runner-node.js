@@ -22,6 +22,7 @@ import { earthRotationAngle, siteToEci, siteToEciVelocity } from '../frames/fram
 import { createSitesRegistry } from '../world/sites.js';
 import { buildVehicle } from '../vehicle/stack-builder.js';
 import { createAeroBinding } from './aero-binding.js';
+import { runScriptedAscent } from './ascent.js';
 import { createSimulation, setPadHold, stepSimulation } from './core.js';
 import { addBody, createBody, createSimState, hashState } from './state.js';
 
@@ -110,6 +111,44 @@ export function runHeadless(options = {}) {
   };
 }
 
+/**
+ * Build the vehicle and run the S12 open-loop scripted ascent (G9). Returns a plain JSON summary;
+ * the S11 runHeadless() output is unchanged.
+ */
+export function runAscentHeadless(options = {}) {
+  const {
+    vehicleId = 'f9b5',
+    siteId = 'launch-f9-fl',
+    theta0 = 0,
+    vehicleFile = VEHICLES_FILE,
+    structuresFile = STRUCTURES_FILE,
+    sitesFile = SITES_FILE,
+  } = options;
+
+  const data = loadVehicleFile(vehicleFile);
+  const structureDefinitions = loadStructureDefinitionsNode(structuresFile);
+  const built = buildVehicle(data, vehicleId, { structureDefinitions });
+  const site = loadSitesFile(sitesFile).get(siteId).frame;
+
+  const { summary } = runScriptedAscent({ built, site, theta0 });
+  return {
+    vehicleId,
+    siteId,
+    ascent: true,
+    tick: summary.tick,
+    seconds: summary.seconds,
+    altitudeM: summary.altitudeM,
+    speedMps: summary.speedMps,
+    verticalSpeedMps: summary.verticalSpeedMps,
+    massKg: summary.massKg,
+    stagingTick: summary.stagingTick,
+    mecoTick: summary.mecoTick,
+    reachedStaging: summary.reachedStaging,
+    eventTypes: summary.eventTypes,
+    hash: summary.hash,
+  };
+}
+
 function usage() {
   return [
     'Usage: node src/sim/runner-node.js [options]',
@@ -120,6 +159,7 @@ function usage() {
     '  --altitude M    COM ENU altitude above the site [m] (default 0)',
     '  --theta0 RAD    Earth rotation angle at tick 0 (default 0)',
     '  --free          free body instead of pad hold',
+    '  --ascent        run the S12 open-loop scripted ascent to staging conditions (G9)',
     '  --no-j2         point-mass gravity instead of central + J2',
     '  --no-aero       do not attach the S09 aero adapter',
     '  --help          print this text',
@@ -133,6 +173,7 @@ export function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--free') options.free = true;
+    else if (arg === '--ascent') options.ascent = true;
     else if (arg === '--no-j2') options.j2 = false;
     else if (arg === '--no-aero') options.aero = false;
     else if (arg === '--vehicle') options.vehicleId = argv[(i += 1)];
@@ -157,7 +198,9 @@ if (isMain()) {
       console.log(usage());
     } else {
       delete options.help;
-      console.log(JSON.stringify(runHeadless(options)));
+      const ascent = options.ascent === true;
+      delete options.ascent;
+      console.log(JSON.stringify(ascent ? runAscentHeadless(options) : runHeadless(options)));
     }
   } catch (error) {
     console.error(`runner-node: ${error?.message ?? error}`);
