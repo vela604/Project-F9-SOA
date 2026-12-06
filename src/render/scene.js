@@ -1,5 +1,5 @@
-// Render world assembly (S16, Plan §9.3): scene, camera, floating origin, fleet, Earth, sky, ocean,
-// quality presets and the frame loop.
+// Render world assembly (S16/S17, Plan §9.2/§9.3): scene, camera, floating origin, fleet, Earth,
+// sky, ocean, camera rigs, planet view, quality presets and the frame loop.
 //
 // This module is the only place that knows how the pieces fit together. `createRenderWorld` builds
 // the scene graph without a renderer, so it runs in Node tests; `createRenderer` and
@@ -15,12 +15,14 @@ import { applyQualityToRenderer, pixelRatioFor, resolveQuality } from './quality
 import { createFleetView } from './vehicle-view.js';
 import { createEarthView, createOceanView } from './earth.js';
 import { createSkyView } from './sky.js';
+import { CAMERA_RIG_IDS, applyCameraPose, rigPose } from './camera-rigs.js';
+import { createPlanetView } from './planet-view.js';
 
 export const DEFAULT_FOV_DEG = 50;
 export const CAMERA_NEAR_M = 0.5;
-// Far enough to hold the Earth sphere from a surface focus (geocentre + radius); the renderer uses a
-// logarithmic depth buffer so a 70 m vehicle and a 6,400 km planet share the frustum.
-export const CAMERA_FAR_M = 2e7;
+// Far enough for a surface focus and for the planet view zoomed out past the Moon's distance; the
+// renderer uses a logarithmic depth buffer so a 70 m vehicle and a 6,400 km planet share the frustum.
+export const CAMERA_FAR_M = 5e8;
 
 /**
  * Build the render world (no WebGL context needed).
@@ -39,10 +41,14 @@ export function createRenderWorld({ quality = 'low', earthTexture = null, epheme
   const earth = createEarthView({ quality: preset, texture: earthTexture });
   const ocean = createOceanView({ quality: preset });
   const sky = createSkyView({ quality: preset });
+  const planet = createPlanetView(scene, { quality: preset });
   scene.add(earth.object, ocean.object, sky.object);
 
   let bodies = new Map();
   let focusId = null;
+  let rigId = null;
+  let rigOptions = {};
+  let cameraContext = {};
 
   const world = {
     scene,
@@ -54,8 +60,10 @@ export function createRenderWorld({ quality = 'low', earthTexture = null, epheme
     earth,
     ocean,
     sky,
+    planet,
     get bodies() { return bodies; },
     get focusBodyId() { return focusId; },
+    get cameraRig() { return rigId; },
 
     /**
      * Update the render graph from simulation state.
@@ -76,8 +84,63 @@ export function createRenderWorld({ quality = 'low', earthTexture = null, epheme
       earth.update(origin.focus, sky.sunDirection);
       ocean.update(origin.focus);
       if (flows) fleet.setFlows(flows);
-      if (activeCamera) sky.faceCamera(activeCamera);
+      if (rigId !== null) world.updateCamera({ ...cameraContext, bodies, focusBodyId: focusId, tick });
+      const renderCamera = activeCamera ?? (rigId === null ? null : world.camera);
+      if (renderCamera) sky.faceCamera(renderCamera);
+      if (planet.visible) planet.sync({ bodies, origin, tick, viewDistanceM: renderCamera?.position.length() ?? null });
       return skyInfo;
+    },
+
+    /**
+     * Activate a camera rig (one of CAMERA_RIG_IDS) or clear it with null. The rig is applied on
+     * every `sync` and can also be applied directly with `updateCamera`.
+     */
+    setCameraRig(id, options = {}) {
+      if (id === null || id === undefined) {
+        rigId = null;
+        return world;
+      }
+      if (!CAMERA_RIG_IDS.includes(id)) {
+        throw new RangeError(`renderWorld.setCameraRig: unknown rig "${String(id)}"; known: ${CAMERA_RIG_IDS.join(', ')}`);
+      }
+      if (options === null || typeof options !== 'object') throw new TypeError('renderWorld.setCameraRig: options must be an object');
+      rigId = id;
+      rigOptions = { ...options };
+      return world;
+    },
+
+    /** Clear the active rig (the caller then places the camera itself, e.g. from local view). */
+    clearCameraRig() {
+      rigId = null;
+      return world;
+    },
+
+    /**
+     * Context carried into every rig pose: usually `{ site }` from `siteFrameAtEci` for the ground
+     * rigs, plus optional `targetBody`, `free`, `timeS`.
+     */
+    setCameraContext(context = {}) {
+      if (context === null || typeof context !== 'object') throw new TypeError('renderWorld.setCameraContext: context must be an object');
+      cameraContext = { ...context };
+      return world;
+    },
+
+    /** Compute and apply the active rig's pose now (also done by `sync`). */
+    updateCamera(context = {}) {
+      if (rigId === null) throw new Error('renderWorld.updateCamera: no camera rig is active (call setCameraRig)');
+      const { options: callOptions = null, ...rigContext } = context;
+      const body = rigContext.body ?? bodies.get(focusId);
+      if (!body) throw new RangeError('renderWorld.updateCamera: no focused body');
+      const pose = rigPose(rigId, {
+        focus: origin.focus,
+        body,
+        bodies,
+        focusBodyId: focusId,
+        ...cameraContext,
+        ...rigContext,
+      }, { ...rigOptions, ...(callOptions ?? {}) });
+      applyCameraPose(camera, pose);
+      return pose;
     },
 
     /** Resize the viewport (camera aspect + renderer drawing buffer). */
@@ -108,6 +171,8 @@ export function createRenderWorld({ quality = 'low', earthTexture = null, epheme
         bodies: fleet.size,
         focusBodyId: focusId,
         quality: preset.id,
+        cameraRig: rigId,
+        planetVisible: planet.visible,
       });
     },
 
@@ -116,6 +181,7 @@ export function createRenderWorld({ quality = 'low', earthTexture = null, epheme
       earth.dispose();
       ocean.dispose();
       sky.dispose();
+      planet.dispose();
     },
   };
   return world;

@@ -1,6 +1,9 @@
-// S16 render-core demo: F9B5 standing on the pad at the launch site, drawn by the real render
+// S16/S17 render-core demo: F9B5 standing on the pad at the launch site, drawn by the real render
 // modules with the real vehicle data. This is a verification harness for the render core, not the
 // sim UI (S18) or the base scenery (S21): no simulation is stepped and no panels are built.
+//
+// S17 adds the camera rig registry, the constrained local view (drag/wheel) and the planet view
+// (arrows, trail, osculating orbit, ground/atmosphere markers).
 
 import * as quat from '../src/math/quat.js';
 import * as mat3 from '../src/math/mat3.js';
@@ -9,6 +12,8 @@ import { buildVehicle } from '../src/vehicle/stack-builder.js';
 import { createSitesRegistry } from '../src/world/sites.js';
 import { createEphemeris } from '../src/world/ephemeris.js';
 import { createRenderWorld, createRenderer, startRenderLoop } from '../src/render/scene.js';
+import { CAMERA_RIG_IDS, applyCameraPose, siteFrameAtEci } from '../src/render/camera-rigs.js';
+import { createLocalView } from '../src/render/local-view.js';
 
 const DATA = {
   vehicles: '/data/vehicles/f9-vehicles.json',
@@ -18,6 +23,9 @@ const DATA = {
 
 const params = new URLSearchParams(location.search);
 const quality = params.get('quality') ?? 'low';
+const requestedMode = params.get('camera') ?? 'pad';
+const modeIsRig = CAMERA_RIG_IDS.includes(requestedMode);
+let mode = requestedMode === 'local' || modeIsRig ? requestedMode : 'pad';
 
 function fail(error) {
   const box = document.getElementById('error');
@@ -31,6 +39,16 @@ async function loadJson(url) {
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   return response.json();
 }
+
+function syncCameraButtons() {
+  for (const button of document.querySelectorAll('button[data-camera]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.camera === mode));
+  }
+  const planetButton = document.querySelector('button[data-planet]');
+  planetButton?.setAttribute('aria-pressed', String(world?.planet.visible === true));
+}
+
+let world = null;
 
 async function main() {
   const [vehicles, structures, sitesJson] = await Promise.all([
@@ -56,23 +74,18 @@ async function main() {
 
   const body = { id: 'f9b5', assembly: built.assembly, r, v, q, legsDeploy: 0 };
   const bodies = new Map([[body.id, body]]);
+  const siteEci = siteFrameAtEci(site, theta);
 
   const canvas = document.getElementById('view');
   const { renderer, pixelRatio } = createRenderer({ canvas, quality, devicePixelRatio: window.devicePixelRatio });
-  const world = createRenderWorld({ quality, ephemeris: createEphemeris({ jd0: 2451545 }) });
+  world = createRenderWorld({ quality, ephemeris: createEphemeris({ jd0: 2451545 }) });
   world.resize(window.innerWidth, window.innerHeight, renderer);
+  world.setCameraContext({ site: siteEci });
+  world.setCameraRig(mode === 'local' ? null : mode);
   world.sync({ bodies, tick: 0, camera: world.camera });
 
-  // Camera in the body frame (metres): behind and above the aft quarter, looking at the vehicle.
-  const height = built.info.heightM;
-  const cameraBody = Float64Array.of(95, -150, 42);
-  const targetBody = Float64Array.of(0, 0, height * 0.45 - com[2]);
-  const cameraEci = quat.rotate(new Float64Array(3), q, cameraBody);
-  const targetEci = quat.rotate(new Float64Array(3), q, targetBody);
-  const upEci = quat.rotate(new Float64Array(3), q, Float64Array.of(0, 0, 1));
-  world.camera.position.set(cameraEci[0], cameraEci[1], cameraEci[2]);
-  world.camera.up.set(upEci[0], upEci[1], upEci[2]);
-  world.camera.lookAt(targetEci[0], targetEci[1], targetEci[2]);
+  // Local view: a constrained orbit camera around the vehicle (drag + wheel).
+  const local = createLocalView({ distanceM: 160, maxDistanceM: 1500, azimuthRad: Math.PI * 0.75, elevationRad: 0.2 });
 
   const hud = document.getElementById('hud');
   let fpsFrames = 0;
@@ -80,13 +93,15 @@ async function main() {
   let fps = 0;
 
   // Debug handle for the render-core check (read-only inspection from the browser console).
-  window.__f9Render = { world, bodies, body, camera: world.camera, renderer, built };
+  window.__f9Render = { world, bodies, body, camera: world.camera, renderer, built, local, getMode: () => mode };
 
   const loop = startRenderLoop({
     renderer,
     world,
     onFrame: ({ timeS }) => {
+      world.setCameraContext({ site: siteEci, timeS });
       world.sync({ bodies, tick: 0, camera: world.camera });
+      if (mode === 'local') applyCameraPose(world.camera, local.pose({ focus: world.origin.focus }));
       fpsFrames += 1;
       const now = performance.now();
       if (now - fpsTime > 500) {
@@ -94,8 +109,11 @@ async function main() {
         fpsFrames = 0;
         fpsTime = now;
         const description = world.describe();
+        const planet = world.planet.describe();
         hud.innerHTML = [
           `<b>F9B5 · pad</b>`,
+          `camera: ${mode}${mode === 'local' ? ` · ${local.distanceM.toFixed(0)} m${' · drag/wheel'}` : ''}`,
+          `planet view: ${planet.visible ? `on · ${planet.bodies} body · ${planet.trailPoints} trail points` : 'off'}`,
           `quality: ${quality} · pixel ratio ${pixelRatio.toFixed(2)}`,
           `parts: ${description.meshes} meshes · ${description.triangles.toLocaleString()} triangles`,
           `bodies: ${description.bodies} · focus: ${description.focusBodyId}`,
@@ -105,6 +123,14 @@ async function main() {
     },
   });
 
+  function setMode(next) {
+    mode = next;
+    world.clearCameraRig();
+    if (next !== 'local') world.setCameraRig(next);
+    syncCameraButtons();
+  }
+  syncCameraButtons();
+
   window.addEventListener('resize', () => world.resize(window.innerWidth, window.innerHeight, renderer));
   window.addEventListener('beforeunload', () => {
     loop.stop();
@@ -113,12 +139,46 @@ async function main() {
   });
 
   document.getElementById('controls').addEventListener('click', (event) => {
-    const next = event.target?.dataset?.quality;
-    if (!next || next === quality) return;
-    const url = new URL(location.href);
-    url.searchParams.set('quality', next);
-    location.href = url.toString();
+    const target = event.target;
+    const nextQuality = target?.dataset?.quality;
+    if (nextQuality && nextQuality !== quality) {
+      const url = new URL(location.href);
+      url.searchParams.set('quality', nextQuality);
+      location.href = url.toString();
+      return;
+    }
+    const nextCamera = target?.dataset?.camera;
+    if (nextCamera) {
+      setMode(nextCamera);
+      return;
+    }
+    if (target?.dataset?.planet) {
+      world.planet.setVisible(!world.planet.visible);
+      syncCameraButtons();
+    }
   });
+
+  // Local view input: one-finger/left-drag orbits, wheel/pinch zooms (both clamped).
+  let drag = null;
+  canvas.addEventListener('pointerdown', (event) => {
+    if (mode !== 'local') return;
+    drag = { x: event.clientX, y: event.clientY };
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener('pointermove', (event) => {
+    if (!drag || mode !== 'local') return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    drag = { x: event.clientX, y: event.clientY };
+    local.orbit(-dx * 0.006, dy * 0.004);
+  });
+  canvas.addEventListener('pointerup', () => { drag = null; });
+  canvas.addEventListener('pointercancel', () => { drag = null; });
+  canvas.addEventListener('wheel', (event) => {
+    if (mode !== 'local') return;
+    event.preventDefault();
+    local.zoomBy(Math.exp(event.deltaY * 0.0012));
+  }, { passive: false });
 }
 
 main().catch(fail);

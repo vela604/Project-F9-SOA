@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S17 — Cameras, local & planet view (S16 complete and pushed)
+**Current step:** S18 — Full-control UI framework (S17 complete)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -31,7 +31,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S14    Landing hardware & contact                       done
   S15    Snapshots, cheat, fast-forward                   done
   S16    Render core                                      done
-  S17    Cameras, local & planet view                     todo
+  S17    Cameras, local & planet view                     done
   S18    Full-control UI framework                        todo
   S19    Telemetry, graphs, body cards                    todo
   S20    Fleet pages                                      todo
@@ -171,6 +171,21 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     `scene.js` (render world, camera, quality, resize, frame loop), `quality.js` (low/medium/high)
     and `palette.js`. `demo/render.html` + `demo/render.js` is a pad-view harness (not the S18 UI).
     Tests: 777/777 (67 files); constants 76 files/0; boundaries 70 files/0. S16 is done.
+
+-   **S17:** Cameras, local view and planet view are delivered in `src/render/`. `orbit.js` is pure
+    two-body Kepler element extraction from (r, v) (circular/ellipse/parabola/hyperbola), in-plane
+    path sampling and sphere-crossing intersections. `camera-rigs.js` is a pure registry of the
+    nine planned rigs (chase, pad, booster-follow, onboard, ground, droneship, orbit, free,
+    cinematic) with a site-frame-to-ECI helper, focus-relative poses and a THREE pose applier;
+    ground rigs require an explicit ECI site frame. `local-view.js` is the constrained close-in
+    orbit camera (azimuth/elevation, zoom clamped to 12-3000 m, snapshot/restore). `planet-view.js`
+    draws per-body arrows (scaled by view distance), trails (quality point budget, dedup by tick),
+    osculating orbit lines and ground/atmosphere crossing rings, and ingests `fastForward` planet
+    samples so it stays live while the simulation is advanced off-screen. `scene.js` integrates
+    them: `setCameraRig`/`clearCameraRig`/`setCameraContext`/`updateCamera` and `world.planet`, with
+    `sync` applying the active rig and updating a visible planet view. `demo/render.html`/`render.js`
+    gained camera buttons, local-view drag/wheel and a planet toggle. Tests: `npm test` 793/793
+    (71 files); constants 80 files/0 problems; boundaries 74 files/0 problems. S17 is done.
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -504,6 +519,32 @@ the tests pass.
 -   `demo/render.js` loads the vehicle from raw JSON with `buildVehicle`, not through the fleet
     data/store (S20); it is a render harness, not an app route.
 
+### S17 --- camera and planet-view limits
+
+-   No browser/GPU check was possible in this session: the rigs, local view, planet view and the
+    demo wiring are covered by headless Node tests only. The demo has not been rendered or
+    screenshot-checked here; frame rate and visual quality remain unverified.
+-   Planet-view orbit lines are the two-body osculating path from (r, v): no drag, J2, Earth
+    rotation or third bodies. They are a display product, not a propagation of the state.
+-   Sphere-crossing markers use a spherical Earth at the mean radius and the atmosphere at the
+    US76 table top (86 km). Earth oblateness and the non-spherical geoid are intentionally ignored,
+    consistent with the two-body model.
+-   A circular orbit has no periapsis and no distinct sphere crossing, so `sphereIntersections`
+    returns [] and the planet view shows no ground/atmosphere rings for it even when its radius is
+    inside a shell. Elliptical and open orbits show up to two markers per shell.
+-   Trail points can be fed from live ticks or fast-forward samples; both are de-duplicated by tick
+    per body, and the trail buffer keeps the newest `quality.trailPoints` points. The trail is a
+    render aid, not recorded telemetry (the S12 recorder remains authoritative).
+-   `pad`, `ground` and `droneship` rigs need a site frame resolved to ECI (`siteFrameAtEci`) and
+    the matching Earth rotation angle; the render world does not resolve sites itself. `free` is
+    caller-driven, `cinematic` advances only by the `phaseRad`/`timeS` the caller supplies, and the
+    local view is a controller rather than a rig id (the demo implements the mode).
+-   Camera far plane was raised from 2e7 m to 5e8 m for planet-scale zoom. The logarithmic depth
+    buffer was already enabled; no visual depth-precision check was made.
+-   Planet markers and crossing rings disable depth testing so they remain visible through the
+    Earth; marker size is a visual fraction of the view distance (1 %, minimum 25 m), not a true
+    vehicle size.
+
 ### S13 --- staging limits and modelling choices
 
 -   Stage timing is propellant-driven, not a flight profile: the next burn's `dropBefore` tags
@@ -728,6 +769,17 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-06 · S17 · cameras, local view, planet view
+
+Did: added `render/orbit.js` (Kepler elements, path sampling, sphere crossings), `render/camera-rigs.js`
+(nine pure rigs, site ECI frame, pose application), `render/local-view.js` (clamped orbit camera) and
+`render/planet-view.js` (arrows, trails, osculating orbit lines, ground/atmosphere rings, fast-forward
+sample ingest); `scene.js` now owns rig state and the planet view; the demo gained camera modes, local
+drag/wheel and a planet toggle. Contracts: RenderWorld gained `setCameraRig`, `clearCameraRig`,
+`setCameraContext`, `updateCamera`, `cameraRig` and `planet`; the default (no rig) path is unchanged.
+Tests: `npm test` 793/793 (71 files); constants 80 files/0; boundaries 74 files/0. Next: S18 UI framework.
+Not done here: browser/phone render check of the demo.
 
 ### 2026-12-06 · S16 · render core
 

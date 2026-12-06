@@ -3,27 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>F9 render core — pad view</title>
+  <title>F9 render core — cameras, local & planet view</title>
   <style>
     :root { color-scheme: dark; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
     html, body { margin: 0; height: 100%; background: #02040a; color: #cfe3ff; overflow: hidden; }
-    canvas { display: block; width: 100vw; height: 100vh; }
+    canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
     .hud {
       position: fixed; top: 12px; left: 12px; padding: 10px 12px; border: 1px solid #1d3a57;
       background: rgba(3, 9, 18, 0.82); font-size: 12px; line-height: 1.55; border-radius: 4px;
-      max-width: 320px; pointer-events: none;
+      max-width: 340px; pointer-events: none;
     }
     .hud b { color: #8fd3ff; font-weight: 600; }
     .controls {
-      position: fixed; bottom: 12px; left: 12px; display: flex; gap: 6px; align-items: center;
-      font-size: 12px; padding: 8px 10px; border: 1px solid #1d3a57; border-radius: 4px;
-      background: rgba(3, 9, 18, 0.82);
+      position: fixed; bottom: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap;
+      gap: 6px; align-items: center; font-size: 12px; padding: 8px 10px;
+      border: 1px solid #1d3a57; border-radius: 4px; background: rgba(3, 9, 18, 0.82);
     }
     button {
       font: inherit; color: #cfe3ff; background: #0c1b2b; border: 1px solid #24486b;
       border-radius: 3px; padding: 4px 9px; cursor: pointer;
     }
     button[aria-pressed="true"] { background: #1a3f63; border-color: #57a5e0; color: #eaf6ff; }
+    .sep { width: 1px; height: 16px; background: #1d3a57; margin: 0 4px; }
     .error { position: fixed; inset: 0; display: none; place-items: center; padding: 24px; }
     .error pre { white-space: pre-wrap; max-width: 760px; color: #ffb3b3; }
   </style>
@@ -35,6 +36,15 @@
   <canvas id="view"></canvas>
   <div class="hud" id="hud">loading vehicle…</div>
   <div class="controls" id="controls">
+    <span>camera</span>
+    <button data-camera="pad" aria-pressed="true">pad</button>
+    <button data-camera="chase" aria-pressed="false">chase</button>
+    <button data-camera="orbit" aria-pressed="false">orbit</button>
+    <button data-camera="cinematic" aria-pressed="false">cinematic</button>
+    <button data-camera="local" aria-pressed="false">local</button>
+    <span class="sep"></span>
+    <button data-planet="toggle" aria-pressed="false">planet view</button>
+    <span class="sep"></span>
     <span>quality</span>
     <button data-quality="low" aria-pressed="true">low</button>
     <button data-quality="medium" aria-pressed="false">medium</button>
