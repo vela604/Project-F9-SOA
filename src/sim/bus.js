@@ -219,6 +219,44 @@ export class CommandBus {
     return applied;
   };
 
+  /** JSON-safe copy of the bus state: applied log, waiting queue and tick bookkeeping (S15 snapshots). */
+  snapshot() {
+    return {
+      tick: this.#tick,
+      nextTick: this.#nextTick,
+      queue: this.#queue.map((c) => ({ type: c.type, tick: c.tick, source: c.source, payload: c.payload })),
+      log: this.#log.map((c) => ({ type: c.type, tick: c.tick, source: c.source, payload: c.payload })),
+    };
+  }
+
+  /**
+   * Replace the bus state from `snapshot()` (S15 quickload). Payloads are re-validated through the
+   * same definitions as `send`, so a damaged snapshot is refused instead of applied.
+   */
+  restore(data) {
+    if (!isObject(data) || !Array.isArray(data.queue) || !Array.isArray(data.log)) {
+      throw new TypeError('bus.restore: snapshot must be { tick, nextTick, queue, log }');
+    }
+    if (!Number.isSafeInteger(data.tick) || !Number.isSafeInteger(data.nextTick)) {
+      fail('bad_snapshot', 'bus.restore', 'tick and nextTick must be safe integers');
+    }
+    const rebuild = (entry) => {
+      if (!isObject(entry) || !Object.hasOwn(DEFINITIONS, entry.type)) fail('bad_snapshot', 'bus.restore', `unknown command type ${String(entry?.type)}`);
+      if (!Number.isSafeInteger(entry.tick) || entry.tick < 0) fail('bad_snapshot', 'bus.restore', `bad command tick ${String(entry.tick)}`);
+      if (!COMMAND_SOURCES.includes(entry.source)) fail('bad_snapshot', 'bus.restore', `bad command source ${String(entry.source)}`);
+      return Object.freeze({ type: entry.type, tick: entry.tick, source: entry.source, payload: copyPayload(DEFINITIONS[entry.type](entry.payload)) });
+    };
+    const queue = data.queue.map(rebuild);
+    for (let i = 1; i < queue.length; i += 1) {
+      if (queue[i].tick < queue[i - 1].tick) fail('bad_snapshot', 'bus.restore', 'queued commands are not in tick order');
+    }
+    this.#queue = queue;
+    this.#log = data.log.map(rebuild);
+    this.#tick = data.tick;
+    this.#nextTick = data.nextTick;
+    return this;
+  }
+
   /** Re-queue a log's commands (oldest first) so the run can be replayed. */
   replay(log = this.#log) {
     if (!Array.isArray(log)) throw new TypeError('replay: log must be an array of commands');

@@ -96,6 +96,7 @@ export function createSimulation(config = {}) {
       hooks: { ...(config.hooks ?? {}) },
     },
     events: config.events ?? null,
+    cheated: false, // S15: a cheat edit sets this (see sim/cheat.js); summaries report it
     scratch: createScratch(),
     rk: createWorkspace(STATE_LEN),
   };

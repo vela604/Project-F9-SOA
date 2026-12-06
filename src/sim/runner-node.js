@@ -27,6 +27,7 @@ import { buildVehicle } from '../vehicle/stack-builder.js';
 import { wirePropellantFeed } from '../vehicle/feed-binding.js';
 import { createAeroBinding } from './aero-binding.js';
 import { attachContact, hullContactPoints, landingReport, legContactPoints } from './contact.js';
+import { attachControls, controlsHook } from './controls.js';
 import { createCommandBus } from './bus.js';
 import { coreCommandHandlers, createSimulation, flightState, setPadHold, stepSimulation } from './core.js';
 import { createEventLog } from './events.js';
@@ -35,6 +36,7 @@ import { createPropulsion } from './propulsion.js';
 import { createRecorder, flightChannels } from './recorder.js';
 import { createSelfChecks } from './selfchecks.js';
 import { createSeparationController, planSeparation } from './separation.js';
+import { applyScenario, listScenarios } from './scenarios.js';
 import { addBody, createBody, createSimState, getBody, hashState } from './state.js';
 
 const VEHICLES_FILE = fileURLToPath(new URL('../../data/vehicles/f9-vehicles.json', import.meta.url));
@@ -116,6 +118,7 @@ export function runHeadless(options = {}) {
     altitudeM: altitude,
     tick: state.tick,
     seconds: SECONDS(state.tick),
+    cheated: sim.cheated === true,
     massKg: props.mass,
     heightM: built.info.heightM,
     hash: hashState(state),
@@ -227,6 +230,7 @@ export function runAscent(options = {}) {
     maxQSeconds: maxQ ? SECONDS(maxQ.tick) : null,
     engines: plant.snapshot(),
     eventCounts,
+    cheated: sim.cheated === true,
     hash: hashState(state),
     commandCount: bus.log.length,
     commands: includeCommands ? bus.log : undefined,
@@ -305,6 +309,7 @@ export function runBoosterDrop(options = {}) {
     landing: report,
     altitudeM: flightState(sim, body).altitudeM,
     eventCounts,
+    cheated: sim.cheated === true,
     hash: hashState(state),
   };
 }
@@ -481,6 +486,7 @@ export function runStagedAscent(options = {}) {
     maxQPa: maxQ?.data.dynamicPressurePa ?? null,
     maxQSeconds: maxQ ? SECONDS(maxQ.tick) : null,
     eventCounts,
+    cheated: sim.cheated === true,
     hash: hashState(state),
     commandCount: bus.log.length,
     commands: includeCommands ? bus.log : undefined,
@@ -488,6 +494,96 @@ export function runStagedAscent(options = {}) {
     internals: withInternals ? { sim, plant, feed: wiring.feed, bus, events, separation } : undefined,
   };
 }
+
+/**
+ * Build one scenario world (S15): a vehicle with its feed, propulsion plant, control hardware,
+ * ground contact at the site and a command bus, then apply the scenario preset. Nothing is
+ * stepped, so a caller can snapshot, cheat, or run it piecewise. `runScenario` is the one-shot
+ * wrapper; tests use this to build two identical worlds for snapshot comparisons.
+ */
+export function createScenarioWorld(options = {}) {
+  const {
+    vehicleId = 'f9b5',
+    siteId = 'launch-f9-fl',
+    scenarioId = 'pad',
+    theta0 = 0,
+    fuelFraction = null,
+    legs = null,
+    vehicleFile = VEHICLES_FILE,
+    structuresFile = STRUCTURES_FILE,
+    sitesFile = SITES_FILE,
+  } = options;
+
+  const data = loadVehicleFile(vehicleFile);
+  const built = buildVehicle(data, vehicleId, { structureDefinitions: loadStructureDefinitionsNode(structuresFile) });
+  const registry = loadSitesFile(sitesFile);
+  const siteEntry = registry.get(siteId);
+  if (!siteEntry) throw new Error(`createScenarioWorld: no site "${siteId}" in the sites data`);
+  const site = Object.freeze({ ...siteEntry.frame, id: siteEntry.id });
+
+  const theta = earthRotationAngle(0, theta0);
+  const r = siteToEci(new Float64Array(3), site, new Float64Array(3), theta);
+  const v = siteToEciVelocity(new Float64Array(3), site, new Float64Array(3), new Float64Array(3), theta);
+  const state = createSimState({ theta0 });
+  const body = createBody({ id: vehicleId, assembly: built.assembly, r, v });
+  addBody(state, body);
+
+  const wiring = wirePropellantFeed(built.assembly);
+  const plant = createPropulsion({ feed: wiring.feed });
+  const controls = attachControls(body, { legsInitial: 0 });
+  const contact = attachContact(body, { site, siteId, surface: siteEntry.type, deploy: () => body.legsDeploy });
+  const events = createEventLog();
+  const bus = createCommandBus({ handlers: { ...coreCommandHandlers(), ...plant.handlers, ...controls.handlers } });
+  const sim = createSimulation({
+    state,
+    aero: createAeroBinding(),
+    events,
+    engineInput: plant.throttle,
+    engineGimbal: plant.gimbal,
+    hooks: {
+      commands: bus.dispatch,
+      actuators: [(each) => plant.actuators(each), controlsHook],
+    },
+  });
+  const scenario = applyScenario(sim, scenarioId, { bodyId: vehicleId, site, feed: wiring.feed, fuelFraction, legs });
+  return { sim, body, built, site, siteEntry, siteId, vehicleId, feed: wiring.feed, plant, controls, contact, bus, events, scenario };
+}
+
+/**
+ * Run one scenario for `ticks` fixed steps and summarise it (S15). `--scenario` uses this.
+ */
+export function runScenario(options = {}) {
+  const { ticks = TICKS(1), withInternals = false, ...worldOptions } = options;
+  if (!Number.isSafeInteger(ticks) || ticks < 0) throw new RangeError(`runScenario: ticks must be a non-negative integer, got ${ticks}`);
+  const world = createScenarioWorld(worldOptions);
+  for (let i = 0; i < ticks; i += 1) stepSimulation(world.sim);
+  const flight = flightState(world.sim, world.body);
+  const eventCounts = {};
+  for (const entry of world.events.entries) eventCounts[entry.type] = (eventCounts[entry.type] ?? 0) + 1;
+  return {
+    vehicleId: world.vehicleId,
+    siteId: world.siteId,
+    scenario: world.scenario.id,
+    title: world.scenario.title,
+    ticks: world.sim.state.tick,
+    seconds: SECONDS(world.sim.state.tick),
+    altitudeM: flight.altitudeM,
+    speedMps: flight.speedMps,
+    verticalSpeedMps: flight.verticalSpeedMps,
+    massKg: world.body.mass,
+    held: Boolean(world.body.constraint),
+    legsDeploy: world.body.legsDeploy,
+    fuelFraction: world.scenario.fuelFraction,
+    landing: landingReport(world.body),
+    eventCounts,
+    cheated: world.sim.cheated === true,
+    hash: hashState(world.sim.state),
+    internals: withInternals ? world : undefined,
+  };
+}
+
+/** Scenario ids and titles for menus and `--list-scenarios`. */
+export { listScenarios };
 
 function usage() {
   return [
@@ -505,6 +601,9 @@ function usage() {
     '  --staged-ascent staged, multi-body ascent with separations and self-checks (see runStagedAscent)',
     '  --drop-test     scripted booster drop onto a landing surface (see runBoosterDrop)',
     '  --deploy F      legs deployment fraction for the drop test, 0 = legs up (default 1)',
+    '  --scenario ID   start from a scenario preset (see --list-scenarios)',
+    '  --list-scenarios print the scenario presets',
+    '  --fuel F        scenario: propellant load fraction override [0, 1]',
     '  --drop-height M drop height above the deck for the drop test (default 0.5)',
     '  --max-ticks N   ascent: give up after N ticks (default TICKS(400))',
     '  --hold-down S   ascent: seconds to hold the clamps after ignition',
@@ -526,6 +625,9 @@ export function parseArgs(argv) {
     else if (arg === '--ascent') options.ascent = true;
     else if (arg === '--staged-ascent') options.stagedAscent = true;
     else if (arg === '--drop-test') options.dropTest = true;
+    else if (arg === '--list-scenarios') options.listScenarios = true;
+    else if (arg === '--scenario') options.scenarioId = argv[(i += 1)];
+    else if (arg === '--fuel') options.fuelFraction = Number(argv[(i += 1)]);
     else if (arg === '--vehicle') options.vehicleId = argv[(i += 1)];
     else if (arg === '--site') options.siteId = argv[(i += 1)];
     else if (arg === '--ticks') options.ticks = Number(argv[(i += 1)]);
@@ -552,6 +654,13 @@ if (isMain()) {
     const options = parseArgs(process.argv.slice(2));
     if (options.help) {
       console.log(usage());
+    } else if (options.listScenarios) {
+      console.log(JSON.stringify(listScenarios()));
+    } else if (options.scenarioId !== undefined) {
+      const { scenarioId, listScenarios: list, help, ...scenarioOptions } = options;
+      void list;
+      void help;
+      console.log(JSON.stringify(runScenario({ scenarioId, ...scenarioOptions })));
     } else if (options.ascent) {
       const { ascent, help, ...ascentOptions } = options;
       void ascent;

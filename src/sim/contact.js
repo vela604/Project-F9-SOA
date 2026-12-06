@@ -174,6 +174,24 @@ export function createContactModel({ site, siteId = null, surface = 'pad', deplo
     deploy,
     state,
     forces,
+    /** Plain copy of the detection/landing state (S15 snapshot). */
+    capture() {
+      return { ...state, reasons: [...state.reasons] };
+    },
+    /** Restore `capture()`; only the mutable detection state is replaced. */
+    restore(data) {
+      if (data === null || typeof data !== 'object' || !Array.isArray(data.reasons)) {
+        throw new TypeError('contact.restore: snapshot must be a contact state with reasons[]');
+      }
+      for (const key of Object.keys(state)) {
+        if (key === 'reasons') continue;
+        if (typeof data[key] !== 'boolean' && !Number.isFinite(data[key]) && data[key] !== null) {
+          throw new RangeError(`contact.restore: bad value for ${key}`);
+        }
+      }
+      Object.assign(state, data, { reasons: [...data.reasons] });
+      return data;
+    },
   });
 
   function forces(sim, body) {

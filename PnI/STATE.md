@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S15 — Snapshots, replay, cheat, fast-forward, scenarios (S14 complete and pushed)
+**Current step:** S16 — Render core (S15 complete and pushed)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -29,7 +29,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S12    Bus, events, recorder, scripted ascent           done
   S13    Staging, multi-body, FH separation, fairing      done
   S14    Landing hardware & contact                       done
-  S15    Snapshots, cheat, fast-forward                   todo
+  S15    Snapshots, cheat, fast-forward                   done
   S16    Render core                                      todo
   S17    Cameras, local & planet view                     todo
   S18    Full-control UI framework                        todo
@@ -147,6 +147,21 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     Tests cover deployment to the stop with contact geometry following, fin torque sign, the RCS
     wrench matching the S07 result, and handler-side refusals. `npm test` 741/741 (60 files);
     constants 63/0; boundaries 57/0. S14 is done.
+
+-   **S15:** Debug/productivity tools are delivered in the core. `sim/snapshot.js` captures and
+    restores the full mutable state (tick/theta0, body r/v/q/w and mass properties, flight flags,
+    pad-hold constraint by site id, contact detection state, plus contributors for the propulsion
+    plant, feed tanks, command bus, event log, ascent script and per-body control actuators), with
+    `createQuicksave()` as the named checkpoint store. Restore verifies the assembly-vs-snapshot
+    mass and refuses a different body set; a saved attitude is copied exactly (re-normalising
+    moved the last bits). `sim/fastforward.js` runs the same core to a tick or +X s, stops on the
+    first requested event, emits planet-view samples and offers a worker job entry plus
+    `createTimeControls()` (pause/single-step/0.1x-100x). `sim/cheat.js` edits body state, tick,
+    fuel, engine state and sends cheat commands, setting `sim.cheated` and logging a `cheat`
+    event; runner summaries report `cheated`. `sim/scenarios.js` adds pad, mid-ascent, apogee,
+    entry interface, orbit (circular speed from EARTH.GM) and landing approach, with
+    `createScenarioWorld()`/`runScenario()` and `--scenario`/`--list-scenarios`. Tests:
+    `npm test` 759/759 (64 files); constants 67 files/0; boundaries 61 files/0. S15 is done.
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -433,6 +448,30 @@ the tests pass.
 -   Controls are per body; a separated part keeps its own actuators and duties. No guidance
     layer uses them yet (M2).
 
+### S15 --- snapshot, fast-forward and scenario limits
+
+-   Snapshots hold state, not the world: assemblies, sites, wind and ephemeris are rebuilt by the
+    caller, and `restoreSnapshot` requires a simulation that already has the same body ids (it
+    refuses a different set and cross-checks the assembly mass). A pad-hold body needs its site id
+    in the snapshot and a resolver at restore (`resolveSite`, a sites registry, or the site frame).
+-   Recorder rows are an output log and are not captured; a restored run samples from the restored
+    tick. Multi-body staged-ascent orchestration (phase counter, pending separation, fairing timer)
+    lives in `runStagedAscent`'s closure, so snapshots taken from a rig capture the physics and
+    subsystems but not that runner bookkeeping; move it into a controller object before relying on
+    mid-staging checkpoints.
+-   Scenario presets are coarse, deterministic starting states (site-relative altitude/speed,
+    pitch from vertical toward site east, fuel fraction, leg command), not flown trajectories or
+    guidance products. The landing approach has no landing burn, so an unpowered drop from there is
+    a hard impact by design; it starts the approach, it does not demonstrate a soft landing.
+-   `orbit` uses the circular speed about a spherical Earth at the preset altitude
+    (`sqrt(EARTH.GM / (EARTH.a + altitude))`); the ECI state is then propagated by the normal core,
+    so J2 and drag act on it. It is not a fitted orbital insertion.
+-   Fast-forward is synchronous in this step (the same core in a loop). `runFastForwardJob` is the
+    JSON-safe entry a Worker can call, but no Worker is started here; planet-view samples are
+    position/velocity/mass/altitude/speed only (trails and osculating elements are S17).
+-   Time controls change how many integer ticks one `advance(realSeconds)` call performs and carry
+    the fractional remainder; the physics never sees a variable dt.
+
 ### S13 --- staging limits and modelling choices
 
 -   Stage timing is propellant-driven, not a flight profile: the next burn's `dropBefore` tags
@@ -657,6 +696,20 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-06 · S15 · snapshots, fast-forward, cheat, scenarios
+
+Did: added `sim/snapshot.js` (capture/restore of the full mutable state, built-in contributors for
+propulsion/feed/bus/events/script/controls, `createQuicksave`, mass cross-check), `sim/fastforward.js`
+(to-tick/+X s driver, event stop, planet samples, worker job entry, time controls),
+`sim/cheat.js` (flagged state edits + cheat commands), `sim/scenarios.js` (six presets) and
+`createScenarioWorld()`/`runScenario()` + `--scenario`/`--list-scenarios` in the runner. Subsystem
+support: `bus.snapshot/restore`, `EventLog.snapshot/restore`, plant `capture/restore`, controls
+`capture/restore`, contact `capture/restore`, ascent-script `snapshot/restore`, feed
+`captureTanks/restoreTanks` (exact tank state, no mass round-trip), `sim.cheated`. Snapshots are
+bit-identical on continuation for a powered ascent and for legs/contact; fast-forward matches a
+live run. Tests: `npm test` 759/759 (64 files); constants 67/0; boundaries 61/0. Next: S16 render
+core.
 
 ### 2026-12-06 · S14b · legs deploy, per-fin grid fins, 3D RCS
 

@@ -245,5 +245,51 @@ export function createPropulsion({ feed = null, acceptLegacyGimbal = true } = {}
     return Object.freeze(rows.map((row) => Object.freeze(row)));
   }
 
-  return Object.freeze({ handlers, actuators, feedTick, throttle, gimbal, snapshot, ensure, runtimeOf, moveEngines });
+  /**
+   * Full runtime state for an S15 snapshot: engine state machine, run/throttle flags, starvation and
+   * both gimbal actuator states (position, velocity, elapsed time, command target).
+   */
+  function capture() {
+    const engines = [];
+    for (const bodyId of [...byBody.keys()].sort()) {
+      const runtimes = byBody.get(bodyId);
+      for (const engineId of [...runtimes.keys()].sort()) {
+        const r = runtimes.get(engineId);
+        engines.push({
+          bodyId,
+          engineId,
+          state: { ...r.state },
+          run: r.run,
+          starved: r.starved,
+          throttle: r.throttle,
+          pitch: r.pitch ? r.pitch.snapshot() : null,
+          yaw: r.yaw ? r.yaw.snapshot() : null,
+        });
+      }
+    }
+    return { engines };
+  }
+
+  /** Restore `capture()` into the runtimes of `sim` (missing runtimes are created from the body). */
+  function restore(sim, data) {
+    if (!data || !Array.isArray(data.engines)) throw new TypeError('plant.restore: snapshot must be { engines: [...] }');
+    for (const entry of data.engines) {
+      const body = getBody(sim.state, entry.bodyId);
+      ensure(body);
+      const runtime = runtimeOf(entry.bodyId, entry.engineId);
+      if (!runtime) throw new RangeError(`plant.restore: body "${entry.bodyId}" has no engine "${entry.engineId}"`);
+      if ((entry.pitch === null) !== (runtime.pitch === null) || (entry.yaw === null) !== (runtime.yaw === null)) {
+        throw new RangeError(`plant.restore: gimbal fit of "${entry.engineId}" does not match this engine`);
+      }
+      runtime.state = createEngineState(entry.state);
+      runtime.run = entry.run === true;
+      runtime.starved = entry.starved === true;
+      runtime.throttle = entry.throttle;
+      if (runtime.pitch) runtime.pitch.restore(entry.pitch);
+      if (runtime.yaw) runtime.yaw.restore(entry.yaw);
+    }
+    return sim;
+  }
+
+  return Object.freeze({ handlers, actuators, feedTick, throttle, gimbal, snapshot, capture, restore, ensure, runtimeOf, moveEngines });
 }

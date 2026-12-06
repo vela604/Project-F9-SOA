@@ -87,6 +87,27 @@ export class EventLog {
   toJSON() {
     return this.#entries.map((e) => ({ seq: e.seq, tick: e.tick, type: e.type, source: e.source, data: JSON.parse(JSON.stringify(e.data)) }));
   }
+
+  /** JSON-safe log state (entries plus the next sequence number) for an S15 snapshot. */
+  snapshot() {
+    return { seq: this.#seq, entries: this.toJSON() };
+  }
+
+  /** Replace the log from `snapshot()`; the capacity of this log is kept. */
+  restore(data) {
+    if (data === null || typeof data !== 'object' || !Number.isSafeInteger(data.seq) || !Array.isArray(data.entries)) {
+      throw new TypeError('eventLog.restore: snapshot must be { seq, entries }');
+    }
+    const entries = data.entries.map((e) => {
+      if (e === null || typeof e !== 'object' || typeof e.type !== 'string' || !EVENT_SOURCES.includes(e.source) || !Number.isSafeInteger(e.tick) || !Number.isSafeInteger(e.seq)) {
+        throw new TypeError('eventLog.restore: every entry needs seq, tick, type and a known source');
+      }
+      return Object.freeze({ seq: e.seq, tick: e.tick, type: e.type, source: e.source, data: snapshot(e.data) });
+    });
+    this.#entries = entries;
+    this.#seq = data.seq;
+    return this;
+  }
 }
 
 /** Create an event log (see header). */

@@ -422,6 +422,35 @@ export class FeedSystem {
     return deepFreeze({ crossfeedEnabled: this.#crossfeed, tanks, engines, routes });
   }
 
+  /**
+   * Exact per-tank state for an S15 snapshot. The state object is copied as-is (layers, ullage,
+   * fractions): rebuilding it from component masses would round-trip masses through volumes and
+   * change the last bits, which a quickload must not do.
+   */
+  captureTanks() {
+    return {
+      tanks: [...this.#tanks.values()]
+        .sort((a, b) => cmp(a.id, b.id))
+        .map((t) => ({ id: t.id, state: JSON.parse(JSON.stringify(t.state)) })),
+    };
+  }
+
+  /** Install states from `captureTanks()`; every registered tank must be present. */
+  restoreTanks(data) {
+    if (!isObject(data) || !Array.isArray(data.tanks)) fail('bad_spec', 'restoreTanks', 'state must be { tanks: [...] }');
+    if (data.tanks.length !== this.#tanks.size) {
+      fail('tank_set_mismatch', 'restoreTanks', `the snapshot has ${data.tanks.length} tanks, this feed has ${this.#tanks.size}`);
+    }
+    const pending = new Map();
+    for (const saved of data.tanks) {
+      if (!isObject(saved) || typeof saved.id !== 'string' || !isObject(saved.state)) fail('bad_spec', 'restoreTanks.tanks', 'every entry needs { id, state }');
+      if (!this.#tanks.has(saved.id)) fail('unknown_tank', 'restoreTanks', `no tank "${saved.id}"`);
+      if (pending.has(saved.id)) fail('duplicate_id', 'restoreTanks', `tank "${saved.id}" appears twice`);
+      pending.set(saved.id, deepFreeze(saved.state));
+    }
+    return this.#commit(pending);
+  }
+
   /* ───────────────────────────────────────────── demand and tick */
 
   #requireEngineData(eng, f) {

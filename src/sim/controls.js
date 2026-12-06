@@ -128,6 +128,43 @@ export function createControls({ assembly, legsInitial = 0 } = {}) {
         target: state.target,
       };
     },
+    /** Full actuator, duty and emission state for an S15 snapshot. */
+    capture() {
+      return {
+        legs: legs.map((leg) => ({ partId: leg.partId, actuator: leg.actuator.snapshot() })),
+        fins: fins.map((fin) => ({ partId: fin.partId, actuator: fin.actuator.snapshot() })),
+        rcs: rcsParts.map((entry) => ({ partId: entry.partId, duties: { ...entry.duties } })),
+        state: { ...state },
+      };
+    },
+    /** Restore `capture()`; part ids must match this body's hardware. */
+    restore(data) {
+      if (!data || !Array.isArray(data.legs) || !Array.isArray(data.fins) || !Array.isArray(data.rcs) || !data.state) {
+        throw new TypeError('controls.restore: snapshot must be { legs, fins, rcs, state }');
+      }
+      if (data.legs.length !== legs.length || data.fins.length !== fins.length || data.rcs.length !== rcsParts.length) {
+        throw new RangeError('controls.restore: hardware count does not match this body');
+      }
+      for (const leg of legs) {
+        const saved = data.legs.find((entry) => entry.partId === leg.partId);
+        if (!saved) throw new RangeError(`controls.restore: no saved state for leg set "${leg.partId}"`);
+        leg.actuator.restore(saved.actuator);
+      }
+      for (const fin of fins) {
+        const saved = data.fins.find((entry) => entry.partId === fin.partId);
+        if (!saved) throw new RangeError(`controls.restore: no saved state for grid fin "${fin.partId}"`);
+        fin.actuator.restore(saved.actuator);
+      }
+      for (const entry of rcsParts) {
+        const saved = data.rcs.find((r) => r.partId === entry.partId);
+        if (!saved) throw new RangeError(`controls.restore: no saved state for RCS "${entry.partId}"`);
+        entry.duties = { ...saved.duties };
+      }
+      state.deployedEmitted = data.state.deployedEmitted === true;
+      state.deployCommanded = data.state.deployCommanded === true;
+      state.target = data.state.target;
+      return data;
+    },
   };
 
   function legsCommand(fraction) {

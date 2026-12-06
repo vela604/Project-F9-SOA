@@ -208,9 +208,26 @@ export function createAscentScript({ bus, assembly, bodyId, stageTags, program: 
     return Object.freeze({ t, pitchTarget, ...computeControl(sim, body, pitchTarget), released, started });
   }
 
+  /** Internal state for an S15 snapshot (commands already sent stay in the bus log). */
+  function snapshot() {
+    return { started, stopped, released, lastGimbal: lastGimbal ? { ...lastGimbal } : null };
+  }
+
+  /** Restore `snapshot()` so a quickloaded run does not re-ignite or re-release. */
+  function restore(data) {
+    if (data === null || typeof data !== 'object') throw new TypeError('ascentScript.restore: snapshot must be an object');
+    started = data.started === true;
+    stopped = data.stopped === true;
+    released = data.released === true;
+    lastGimbal = data.lastGimbal ? { pitch: data.lastGimbal.pitch, yaw: data.lastGimbal.yaw } : null;
+    return data;
+  }
+
   return Object.freeze({
     hook,
     diagnostics,
+    snapshot,
+    restore,
     stop() { stopped = true; },
     get stopped() { return stopped; },
     program,
