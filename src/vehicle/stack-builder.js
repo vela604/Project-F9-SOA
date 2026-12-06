@@ -159,6 +159,10 @@ function structurePart(item, spec, ctx) {
     kind: built.kind,
     massProperties: structureMassProperties(built),
     capabilities: { ...built.capabilities, structureReport: built.report },
+    // Resolved parameters and geometry travel with the instance: contact (legs) and rendering
+    // (procedural meshes) read the same numbers the masses were built from.
+    params: p,
+    geometry: built.geometry,
     extent,
     shapesHeight: extent !== null,
   };
@@ -313,6 +317,8 @@ export function buildVehicle(data, vehicleId, { structureDefinitions = [] } = {}
         capabilities: { ...built.capabilities, stage },
         attach,
         massProperties: built.massProperties,
+        ...(built.params ? { params: built.params } : {}),
+        ...(built.geometry ? { geometry: built.geometry } : {}),
       };
       if (prev === null) assembly = createAssembly({ root: spec });
       else assembly.attach(prev.partId, prev.point, spec);

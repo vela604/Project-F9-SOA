@@ -5,28 +5,103 @@
       "id": "f9b5-fairing-half",
       "name": "F9B5 payload fairing half",
       "kind": "fairing",
-      "geometry": { "type": "ogiveCylinder" },
+      "geometry": {
+        "type": "ogiveCylinder"
+      },
       "params": {
-        "material": { "type": "ref", "catalog": "material", "default": "carbon-epoxy-im7-8552" },
-        "radius": { "unit": "m", "min": 0.5, "max": 6, "default": 2.6 },
-        "cylinderLength": { "unit": "m", "min": 0.5, "max": 20, "default": 6.5 },
-        "ogiveLength": { "unit": "m", "min": 0.5, "max": 20, "default": 6.6 },
-        "ringFraction": { "unit": "-", "min": 0.1, "max": 1, "default": 0.5 },
-        "axialLoad": { "unit": "N", "min": 0, "max": 1e9, "default": 0 },
-        "safetyFactor": { "unit": "-", "min": 1, "max": 5, "default": 1.4 },
-        "minGauge": { "unit": "m", "min": 0.0001, "max": 0.05, "default": 0.0014 },
-        "stabilityKnockdown": { "unit": "-", "min": 0.01, "max": 1, "default": 0.3 },
-        "stiffenerFactor": { "unit": "-", "min": 1, "max": 3, "default": 1 },
-        "coreThickness": { "unit": "m", "min": 0.001, "max": 0.2, "default": 0.0254, "label": "Aluminium honeycomb core thickness", "description": "0.0254 m (1 in.) per SpaceX Falcon User's Guide, September 2021, §4.3.8, p.38. The guide applies to the 5.2 m Falcon fairing configuration and describes the core construction; it does not give a Block 5 drawing-level tolerance. Source: https://www.spacex.com/media/falcon-users-guide-2021-09.pdf" },
-        "coreDensity": { "unit": "kg/m3", "min": 10, "max": 500, "default": 48 }
+        "material": {
+          "type": "ref",
+          "catalog": "material",
+          "default": "carbon-epoxy-im7-8552"
+        },
+        "radius": {
+          "unit": "m",
+          "min": 0.5,
+          "max": 6,
+          "default": 2.6
+        },
+        "cylinderLength": {
+          "unit": "m",
+          "min": 0.5,
+          "max": 20,
+          "default": 6.5
+        },
+        "ogiveLength": {
+          "unit": "m",
+          "min": 0.5,
+          "max": 20,
+          "default": 6.6
+        },
+        "ringFraction": {
+          "unit": "-",
+          "min": 0.1,
+          "max": 1,
+          "default": 0.5
+        },
+        "axialLoad": {
+          "unit": "N",
+          "min": 0,
+          "max": 1000000000.0,
+          "default": 0
+        },
+        "safetyFactor": {
+          "unit": "-",
+          "min": 1,
+          "max": 5,
+          "default": 1.4
+        },
+        "minGauge": {
+          "unit": "m",
+          "min": 0.0001,
+          "max": 0.05,
+          "default": 0.0014
+        },
+        "stabilityKnockdown": {
+          "unit": "-",
+          "min": 0.01,
+          "max": 1,
+          "default": 0.3
+        },
+        "stiffenerFactor": {
+          "unit": "-",
+          "min": 1,
+          "max": 3,
+          "default": 1
+        },
+        "coreThickness": {
+          "unit": "m",
+          "min": 0.001,
+          "max": 0.2,
+          "default": 0.0254,
+          "label": "Aluminium honeycomb core thickness",
+          "description": "0.0254 m (1 in.) per SpaceX Falcon User's Guide, September 2021, \u00a74.3.8, p.38. The guide applies to the 5.2 m Falcon fairing configuration and describes the core construction; it does not give a Block 5 drawing-level tolerance. Source: https://www.spacex.com/media/falcon-users-guide-2021-09.pdf"
+        },
+        "coreDensity": {
+          "unit": "kg/m3",
+          "min": 10,
+          "max": 500,
+          "default": 48
+        }
       },
       "structure": {
         "construction": "sandwich",
         "allowableStressPa": 300000000,
         "allowableNote": "assumption: fraction of the IM7/8552 0-deg compressive test value (1483 MPa), not a design allowable",
         "subsystems": [
-          { "name": "separation system and latches", "massKg": 60, "at": 0.0, "radiusFraction": 1, "basis": "assumption" },
-          { "name": "acoustic blankets and paint", "massKg": 40, "at": 0.5, "radiusFraction": 1, "basis": "assumption" }
+          {
+            "name": "separation system and latches",
+            "massKg": 60,
+            "at": 0.0,
+            "radiusFraction": 1,
+            "basis": "assumption"
+          },
+          {
+            "name": "acoustic blankets and paint",
+            "massKg": 40,
+            "at": 0.5,
+            "radiusFraction": 1,
+            "basis": "assumption"
+          }
         ],
         "calibration": {
           "reference": "F9 fairing half mass (no standalone mass reference)",
@@ -37,22 +112,66 @@
           "note": "No per-half L3 calibration target. Keep residualKg at 0 unless a defensible half-level mass reference or measured breakdown is found."
         }
       },
-      "capabilities": { "structure": true, "separable": true }
+      "capabilities": {
+        "structure": true,
+        "separable": true
+      }
     },
     {
       "id": "f9b5-interstage",
       "name": "F9B5 interstage",
       "kind": "interstage",
-      "geometry": { "type": "cylinder" },
+      "geometry": {
+        "type": "cylinder"
+      },
       "params": {
-        "material": { "type": "ref", "catalog": "material", "default": "carbon-epoxy-im7-8552" },
-        "radius": { "unit": "m", "min": 0.5, "max": 6, "default": 1.83 },
-        "length": { "unit": "m", "min": 0.5, "max": 20, "default": 5 },
-        "axialLoad": { "unit": "N", "min": 0, "max": 1e9, "default": 5700000 },
-        "safetyFactor": { "unit": "-", "min": 1, "max": 5, "default": 1.4 },
-        "minGauge": { "unit": "m", "min": 0.0001, "max": 0.05, "default": 0.002 },
-        "stabilityKnockdown": { "unit": "-", "min": 0.01, "max": 1, "default": 0.3 },
-        "stiffenerFactor": { "unit": "-", "min": 1, "max": 3, "default": 1.25 }
+        "material": {
+          "type": "ref",
+          "catalog": "material",
+          "default": "carbon-epoxy-im7-8552"
+        },
+        "radius": {
+          "unit": "m",
+          "min": 0.5,
+          "max": 6,
+          "default": 1.83
+        },
+        "length": {
+          "unit": "m",
+          "min": 0.5,
+          "max": 20,
+          "default": 5
+        },
+        "axialLoad": {
+          "unit": "N",
+          "min": 0,
+          "max": 1000000000.0,
+          "default": 5700000
+        },
+        "safetyFactor": {
+          "unit": "-",
+          "min": 1,
+          "max": 5,
+          "default": 1.4
+        },
+        "minGauge": {
+          "unit": "m",
+          "min": 0.0001,
+          "max": 0.05,
+          "default": 0.002
+        },
+        "stabilityKnockdown": {
+          "unit": "-",
+          "min": 0.01,
+          "max": 1,
+          "default": 0.3
+        },
+        "stiffenerFactor": {
+          "unit": "-",
+          "min": 1,
+          "max": 3,
+          "default": 1.25
+        }
       },
       "structure": {
         "construction": "monocoque",
@@ -60,8 +179,20 @@
         "allowableNote": "assumption, see fairing",
         "stiffenerSource": "assumption: typical 20-30 % stringer/frame mass on a skin; replace with a source",
         "subsystems": [
-          { "name": "separation hardware (pushers, collet)", "massKg": 80, "at": 1.0, "radiusFraction": 1, "basis": "assumption" },
-          { "name": "grid-fin-free harness and brackets", "massKg": 30, "at": 0.5, "radiusFraction": 1, "basis": "assumption" }
+          {
+            "name": "separation hardware (pushers, collet)",
+            "massKg": 80,
+            "at": 1.0,
+            "radiusFraction": 1,
+            "basis": "assumption"
+          },
+          {
+            "name": "grid-fin-free harness and brackets",
+            "massKg": 30,
+            "at": 0.5,
+            "radiusFraction": 1,
+            "basis": "assumption"
+          }
         ],
         "calibration": {
           "reference": "F9B5 interstage mass",
@@ -72,28 +203,78 @@
           "note": "no calibration until a source is found"
         }
       },
-      "capabilities": { "structure": true, "separable": true }
+      "capabilities": {
+        "structure": true,
+        "separable": true
+      }
     },
     {
       "id": "f9b5-engine-section-skirt",
       "name": "F9B5 engine section skirt",
       "kind": "skirt",
-      "geometry": { "type": "cylinder" },
+      "geometry": {
+        "type": "cylinder"
+      },
       "params": {
-        "material": { "type": "ref", "catalog": "material", "default": "al-li-2195" },
-        "radius": { "unit": "m", "min": 0.5, "max": 6, "default": 1.83 },
-        "length": { "unit": "m", "min": 0.3, "max": 20, "default": 3 },
-        "axialLoad": { "unit": "N", "min": 0, "max": 1e9, "default": 8000000 },
-        "safetyFactor": { "unit": "-", "min": 1, "max": 5, "default": 1.4 },
-        "minGauge": { "unit": "m", "min": 0.0001, "max": 0.05, "default": 0.002 },
-        "stabilityKnockdown": { "unit": "-", "min": 0.01, "max": 1, "default": 0.3 },
-        "stiffenerFactor": { "unit": "-", "min": 1, "max": 3, "default": 1.3 }
+        "material": {
+          "type": "ref",
+          "catalog": "material",
+          "default": "al-li-2195"
+        },
+        "radius": {
+          "unit": "m",
+          "min": 0.5,
+          "max": 6,
+          "default": 1.83
+        },
+        "length": {
+          "unit": "m",
+          "min": 0.3,
+          "max": 20,
+          "default": 3
+        },
+        "axialLoad": {
+          "unit": "N",
+          "min": 0,
+          "max": 1000000000.0,
+          "default": 8000000
+        },
+        "safetyFactor": {
+          "unit": "-",
+          "min": 1,
+          "max": 5,
+          "default": 1.4
+        },
+        "minGauge": {
+          "unit": "m",
+          "min": 0.0001,
+          "max": 0.05,
+          "default": 0.002
+        },
+        "stabilityKnockdown": {
+          "unit": "-",
+          "min": 0.01,
+          "max": 1,
+          "default": 0.3
+        },
+        "stiffenerFactor": {
+          "unit": "-",
+          "min": 1,
+          "max": 3,
+          "default": 1.3
+        }
       },
       "structure": {
         "construction": "monocoque",
         "stiffenerSource": "assumption: stringers + frames + thrust-ring share",
         "subsystems": [
-          { "name": "thrust structure (octaweb)", "massKg": 700, "at": 0.0, "radiusFraction": 0.6, "basis": "assumption; engine mounts are S07" }
+          {
+            "name": "thrust structure (octaweb)",
+            "massKg": 700,
+            "at": 0.0,
+            "radiusFraction": 0.6,
+            "basis": "assumption; engine mounts are S07"
+          }
         ],
         "calibration": {
           "reference": "F9B5 engine section",
@@ -104,64 +285,210 @@
           "note": ""
         }
       },
-      "capabilities": { "structure": true }
+      "capabilities": {
+        "structure": true
+      }
     },
     {
       "id": "f9b5-payload-adapter",
       "name": "Payload adapter (conical)",
       "kind": "adapter",
-      "geometry": { "type": "frustum" },
+      "geometry": {
+        "type": "frustum"
+      },
       "params": {
-        "material": { "type": "ref", "catalog": "material", "default": "al-li-2195" },
-        "aftRadius": { "unit": "m", "min": 0.2, "max": 6, "default": 1.83 },
-        "forwardRadius": { "unit": "m", "min": 0.2, "max": 6, "default": 0.94 },
-        "length": { "unit": "m", "min": 0.1, "max": 10, "default": 0.6 },
-        "axialLoad": { "unit": "N", "min": 0, "max": 1e9, "default": 1200000 },
-        "safetyFactor": { "unit": "-", "min": 1, "max": 5, "default": 1.4 },
-        "minGauge": { "unit": "m", "min": 0.0001, "max": 0.05, "default": 0.002 },
-        "stabilityKnockdown": { "unit": "-", "min": 0.01, "max": 1, "default": 0.3 },
-        "stiffenerFactor": { "unit": "-", "min": 1, "max": 3, "default": 1.2 }
+        "material": {
+          "type": "ref",
+          "catalog": "material",
+          "default": "al-li-2195"
+        },
+        "aftRadius": {
+          "unit": "m",
+          "min": 0.2,
+          "max": 6,
+          "default": 1.83
+        },
+        "forwardRadius": {
+          "unit": "m",
+          "min": 0.2,
+          "max": 6,
+          "default": 0.94
+        },
+        "length": {
+          "unit": "m",
+          "min": 0.1,
+          "max": 10,
+          "default": 0.6
+        },
+        "axialLoad": {
+          "unit": "N",
+          "min": 0,
+          "max": 1000000000.0,
+          "default": 1200000
+        },
+        "safetyFactor": {
+          "unit": "-",
+          "min": 1,
+          "max": 5,
+          "default": 1.4
+        },
+        "minGauge": {
+          "unit": "m",
+          "min": 0.0001,
+          "max": 0.05,
+          "default": 0.002
+        },
+        "stabilityKnockdown": {
+          "unit": "-",
+          "min": 0.01,
+          "max": 1,
+          "default": 0.3
+        },
+        "stiffenerFactor": {
+          "unit": "-",
+          "min": 1,
+          "max": 3,
+          "default": 1.2
+        }
       },
       "structure": {
         "construction": "monocoque",
         "stiffenerSource": "assumption",
         "subsystems": [
-          { "name": "clamp-band separation system", "massKg": 25, "at": 1.0, "radiusFraction": 1, "basis": "assumption" }
+          {
+            "name": "clamp-band separation system",
+            "massKg": 25,
+            "at": 1.0,
+            "radiusFraction": 1,
+            "basis": "assumption"
+          }
         ],
-        "calibration": { "reference": "payload adapter", "expectedKg": null, "residualKg": 0, "sourceUrl": null, "evidence": "not established", "note": "" }
+        "calibration": {
+          "reference": "payload adapter",
+          "expectedKg": null,
+          "residualKg": 0,
+          "sourceUrl": null,
+          "evidence": "not established",
+          "note": ""
+        }
       },
-      "capabilities": { "structure": true, "separable": true }
+      "capabilities": {
+        "structure": true,
+        "separable": true
+      }
     },
     {
       "id": "f9b5-landing-legs",
       "name": "F9B5 landing leg set",
       "kind": "legs",
-      "geometry": { "type": "legSet" },
+      "geometry": {
+        "type": "legSet"
+      },
       "params": {
-        "material": { "type": "ref", "catalog": "material", "default": "carbon-epoxy-im7-8552" },
-        "legCount": { "type": "integer", "unit": "-", "min": 3, "max": 8, "default": 4 },
-        "legLength": { "unit": "m", "min": 0.5, "max": 15, "default": 7.5 },
-        "outerDiameter": { "unit": "m", "min": 0.02, "max": 1, "default": 0.25 },
-        "attachRadius": { "unit": "m", "min": 0.1, "max": 6, "default": 1.83 },
-        "stowedTilt": { "unit": "rad", "min": 0, "max": 1.5, "default": 0.05 },
-        "deployedTilt": { "unit": "rad", "min": 0, "max": 1.5, "default": 0.9 },
-        "landingLoad": { "unit": "N", "min": 0, "max": 1e9, "default": 700000 },
-        "safetyFactor": { "unit": "-", "min": 1, "max": 5, "default": 1.4 },
-        "minGauge": { "unit": "m", "min": 0.0001, "max": 0.05, "default": 0.003 },
-        "stabilityKnockdown": { "unit": "-", "min": 0.01, "max": 1, "default": 0.5 }
+        "material": {
+          "type": "ref",
+          "catalog": "material",
+          "default": "carbon-epoxy-im7-8552"
+        },
+        "legCount": {
+          "type": "integer",
+          "unit": "-",
+          "min": 3,
+          "max": 8,
+          "default": 4
+        },
+        "legLength": {
+          "unit": "m",
+          "min": 0.5,
+          "max": 15,
+          "default": 10.0
+        },
+        "outerDiameter": {
+          "unit": "m",
+          "min": 0.02,
+          "max": 1,
+          "default": 0.25
+        },
+        "attachRadius": {
+          "unit": "m",
+          "min": 0.1,
+          "max": 6,
+          "default": 1.83
+        },
+        "stowedTilt": {
+          "unit": "rad",
+          "min": 0,
+          "max": 1.5,
+          "default": 0.05
+        },
+        "deployedTilt": {
+          "unit": "rad",
+          "min": 0,
+          "max": 1.5,
+          "default": 0.64
+        },
+        "landingLoad": {
+          "unit": "N",
+          "min": 0,
+          "max": 1000000000.0,
+          "default": 700000
+        },
+        "safetyFactor": {
+          "unit": "-",
+          "min": 1,
+          "max": 5,
+          "default": 1.4
+        },
+        "minGauge": {
+          "unit": "m",
+          "min": 0.0001,
+          "max": 0.05,
+          "default": 0.003
+        },
+        "stabilityKnockdown": {
+          "unit": "-",
+          "min": 0.01,
+          "max": 1,
+          "default": 0.5
+        }
       },
       "structure": {
         "construction": "strut",
         "allowableStressPa": 300000000,
         "allowableNote": "assumption, see fairing",
         "subsystems": [
-          { "name": "foot pads", "massKg": 12, "along": 1.0, "basis": "assumption (per set)" },
-          { "name": "hinges and locks", "massKg": 60, "along": 0.0, "basis": "assumption (per set)" },
-          { "name": "deploy actuators", "massKg": 40, "along": 0.3, "basis": "assumption (per set)" }
+          {
+            "name": "foot pads",
+            "massKg": 12,
+            "along": 1.0,
+            "basis": "assumption (per set)"
+          },
+          {
+            "name": "hinges and locks",
+            "massKg": 60,
+            "along": 0.0,
+            "basis": "assumption (per set)"
+          },
+          {
+            "name": "deploy actuators",
+            "massKg": 40,
+            "along": 0.3,
+            "basis": "assumption (per set)"
+          }
         ],
-        "calibration": { "reference": "F9B5 landing legs", "expectedKg": null, "residualKg": 0, "sourceUrl": null, "evidence": "not established", "note": "" }
+        "calibration": {
+          "reference": "F9B5 landing legs",
+          "expectedKg": null,
+          "residualKg": 0,
+          "sourceUrl": null,
+          "evidence": "not established",
+          "note": "deployed strut 10 m at 0.64 rad from the body axis (hinge 7.5 m above the base) puts the foot pad below the aft plane; assumption, no published leg kinematics"
+        }
       },
-      "capabilities": { "structure": true, "deployable": true }
+      "capabilities": {
+        "structure": true,
+        "deployable": true
+      }
     }
   ],
   "references": [
@@ -185,7 +512,7 @@
       "name": "F9 fairing, both halves (nominal thesis estimate)",
       "massKg": 1800,
       "referenceKind": "thesis-estimate",
-      "evidence": "Gonçalo Vera-Cruz (2022), TU Delft MSc thesis, Reliability and Cost Modeling of Reusable Launch Vehicles, Table 5.1, lists Payload Fairing at 1,800 kg, quantity 1. This is an engineering mass estimate, not a SpaceX measurement or manufacturer specification.",
+      "evidence": "Gon\u00e7alo Vera-Cruz (2022), TU Delft MSc thesis, Reliability and Cost Modeling of Reusable Launch Vehicles, Table 5.1, lists Payload Fairing at 1,800 kg, quantity 1. This is an engineering mass estimate, not a SpaceX measurement or manufacturer specification.",
       "sourceUrl": "https://resolver.tudelft.nl/uuid:35d791b1-d613-4c2e-9faf-a0f67b435d2d",
       "coverage": "Complete fairing pair; explicit mapping to two fairing halves; nominal comparison reference",
       "components": [

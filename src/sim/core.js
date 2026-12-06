@@ -24,6 +24,9 @@
 //           Rx(yaw) * Ry(pitch): +pitch tilts thrust toward body +X, +yaw toward body +Y. No gimbal input = fixed axis.
 // Aero      config.aero(context) -> { forceBody, momentBody }: force [N] and moment ABOUT THE COM [N m], both in body axes,
 //           for the relative air velocity  v_rel = v_vehicle - v_air  expressed in body axes (never the reverse sign).
+// Contact   body.contact.forces(sim, body) -> { forceBody, momentBody } (S14, sim/contact.js): ground spring-damper
+//           and friction per foot/hull point. Bodies without a contact model are unaffected; pad-held bodies skip
+//           force assembly entirely (they are kinematically pinned).
 //           The air velocity is Rz(theta) (wind_ecef + w_earth x r_ecef): the atmosphere co-rotates, wind is relative to
 //           the ground. src/sim/aero-binding.js adapts vehicle/aero.js to this contract.
 // Frozen    Thrust and aerodynamic force/torque are held constant over the tick (piecewise-constant inputs); gravity is
@@ -104,7 +107,7 @@ function createScratch() {
   const v3 = () => new Float64Array(3);
   return {
     env: { t: 0, theta: 0, rEcef: v3(), lla: v3(), alt: 0, atm: createAtmosphereState(), windEnu: v3(), windEcef: v3(), vAir: v3(), vRelEci: v3(), vRelBody: v3() },
-    forces: { gravity: v3(), thrustBody: v3(), aeroBody: v3(), thrustTorque: v3(), aeroMoment: v3(), accelNonGravEci: v3(), torqueBody: v3() },
+    forces: { gravity: v3(), thrustBody: v3(), aeroBody: v3(), contactBody: v3(), thrustTorque: v3(), aeroMoment: v3(), contactMoment: v3(), accelNonGravEci: v3(), torqueBody: v3() },
     tmp: { a: v3(), b: v3(), c: v3(), vh: v3(), g1: v3(), tauBody: v3(), wd: v3(), wL: v3(), qd: new Float64Array(QUAT_LEN), y: new Float64Array(STATE_LEN) },
     pad: { e1: Float64Array.of(1, 0, 0), e2: Float64Array.of(0, 1, 0), e3: Float64Array.of(0, 0, 1), c1: v3(), c2: v3(), c3: v3(), m: mat3.create(), zero: v3(), omega: v3() },
   };
@@ -209,10 +212,20 @@ export function assembleForces(sim, body) {
     f.aeroMoment.set(result.momentBody);
   }
 
+  // Ground contact (S14): the body's own model, if any (see sim/contact.js). Same contract as aero.
+  f.contactBody.fill(0);
+  f.contactMoment.fill(0);
+  if (body.contact) {
+    const result = body.contact.forces(sim, body);
+    if (!result || !finite3(result.forceBody) || !finite3(result.momentBody)) fail('bad_contact', `contact model for body "${body.id}" must return finite { forceBody, momentBody }`);
+    f.contactBody.set(result.forceBody);
+    f.contactMoment.set(result.momentBody);
+  }
+
   // Non-gravitational acceleration in ECI (frozen over the tick) and total torque about the COM in body axes.
   for (let i = 0; i < 3; i += 1) {
-    a[i] = (f.thrustBody[i] + f.aeroBody[i]) / body.mass;
-    f.torqueBody[i] = f.thrustTorque[i] + f.aeroMoment[i];
+    a[i] = (f.thrustBody[i] + f.aeroBody[i] + f.contactBody[i]) / body.mass;
+    f.torqueBody[i] = f.thrustTorque[i] + f.aeroMoment[i] + f.contactMoment[i];
   }
   quat.rotate(f.accelNonGravEci, body.q, a);
   return f;

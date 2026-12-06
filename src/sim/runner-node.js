@@ -19,11 +19,14 @@ import { fileURLToPath } from 'node:url';
 
 import { SECONDS, TICKS } from '../config/constants.js';
 import { DEG } from '../config/units.js';
-import { earthRotationAngle, siteToEci, siteToEciVelocity } from '../frames/frames.js';
+import { earthRotationAngle, siteToEci, siteToEciVelocity, siteToEciVector } from '../frames/frames.js';
+import * as mat3 from '../math/mat3.js';
+import * as quat from '../math/quat.js';
 import { createSitesRegistry } from '../world/sites.js';
 import { buildVehicle } from '../vehicle/stack-builder.js';
 import { wirePropellantFeed } from '../vehicle/feed-binding.js';
 import { createAeroBinding } from './aero-binding.js';
+import { attachContact, hullContactPoints, landingReport, legContactPoints } from './contact.js';
 import { createCommandBus } from './bus.js';
 import { coreCommandHandlers, createSimulation, flightState, setPadHold, stepSimulation } from './core.js';
 import { createEventLog } from './events.js';
@@ -235,6 +238,78 @@ export function runAscent(options = {}) {
 }
 
 /**
+ * Scripted booster drop onto a landing surface (S14a): empty the tanks, deploy (or leave stowed) the
+ * legs, hold the body one `dropHeightM` above the deck and let contact physics take over.
+ * Returns the landing report, the events and a termination reason (`landed` | `crashed` | `maxTicks`).
+ */
+export function runBoosterDrop(options = {}) {
+  const {
+    vehicleId = 'f9b5',
+    siteId = 'lz-fl-1',
+    deploy = 1,
+    dropHeightM = 0.5,
+    maxTicks = TICKS(120),
+    siteFile = SITES_FILE,
+    vehicleFile = VEHICLES_FILE,
+    structuresFile = STRUCTURES_FILE,
+  } = options;
+  if (!(typeof dropHeightM === 'number' && Number.isFinite(dropHeightM) && dropHeightM >= 0)) throw new RangeError(`runBoosterDrop: dropHeightM must be >= 0, got ${dropHeightM}`);
+  if (!(typeof deploy === 'number' && Number.isFinite(deploy) && deploy >= 0 && deploy <= 1)) throw new RangeError(`runBoosterDrop: deploy must be in [0, 1], got ${deploy}`);
+
+  const data = loadVehicleFile(vehicleFile);
+  const built = buildVehicle(data, vehicleId, { structureDefinitions: loadStructureDefinitionsNode(structuresFile) });
+  const registry = loadSitesFile(siteFile);
+  const siteEntry = registry.get(siteId);
+  const site = Object.freeze({ ...siteEntry.frame, id: siteEntry.id });
+
+  const wiring = wirePropellantFeed(built.assembly);
+  for (const tankId of wiring.tankIds) wiring.feed.loadTank(tankId, 0);
+
+  const feet = deploy > 0 ? legContactPoints(built.assembly, deploy) : [];
+  const points = feet.length > 0 ? feet : hullContactPoints(built.assembly);
+  if (points.length === 0) throw new Error(`runBoosterDrop: vehicle "${vehicleId}" has no contact points`);
+  const lowestZ = Math.min(...points.map((point) => point.position[2]));
+  const comRootZ = built.assembly.massProperties().centerOfMass[2];
+  const comAboveDeckM = comRootZ - lowestZ + dropHeightM;
+
+  const theta = earthRotationAngle(0, 0);
+  const r = siteToEci(new Float64Array(3), site, Float64Array.of(0, 0, comAboveDeckM), theta);
+  const v = siteToEciVelocity(new Float64Array(3), site, new Float64Array(3), Float64Array.of(0, 0, comAboveDeckM), theta);
+  const c1 = siteToEciVector(new Float64Array(3), site, Float64Array.of(1, 0, 0), theta);
+  const c2 = siteToEciVector(new Float64Array(3), site, Float64Array.of(0, 1, 0), theta);
+  const c3 = siteToEciVector(new Float64Array(3), site, Float64Array.of(0, 0, 1), theta);
+  const q = quat.fromMat3(new Float64Array(4), mat3.fromColumns(new Float64Array(9), c1, c2, c3));
+
+  const state = createSimState();
+  const body = createBody({ id: vehicleId, assembly: built.assembly, r, v, q });
+  addBody(state, body);
+  attachContact(body, { site, siteId, surface: siteEntry.type, deploy });
+
+  const events = createEventLog();
+  const sim = createSimulation({ state, events });
+  let termination = 'maxTicks';
+  for (let i = 0; i < maxTicks; i += 1) {
+    stepSimulation(sim);
+    const report = landingReport(body);
+    if (report.landed) { termination = 'landed'; break; }
+    if (report.crashed) { termination = 'crashed'; break; }
+  }
+  const report = landingReport(body);
+  const eventCounts = {};
+  for (const entry of events.entries) eventCounts[entry.type] = (eventCounts[entry.type] ?? 0) + 1;
+  return {
+    vehicleId, siteId, surface: siteEntry.type, deploy, dropHeightM,
+    ticks: state.tick,
+    seconds: SECONDS(state.tick),
+    termination,
+    landing: report,
+    altitudeM: flightState(sim, body).altitudeM,
+    eventCounts,
+    hash: hashState(state),
+  };
+}
+
+/**
  * Staged, multi-body ascent (S13): fly the vehicle, separate every stage the vehicle data drops,
  * ignite the next stage, split the fairing, and run self-checks throughout.
  *
@@ -428,6 +503,9 @@ function usage() {
     '  --no-aero       do not attach the S09 aero adapter',
     '  --ascent        scripted ascent (see runAscent) instead of a short headless run',
     '  --staged-ascent staged, multi-body ascent with separations and self-checks (see runStagedAscent)',
+    '  --drop-test     scripted booster drop onto a landing surface (see runBoosterDrop)',
+    '  --deploy F      legs deployment fraction for the drop test, 0 = legs up (default 1)',
+    '  --drop-height M drop height above the deck for the drop test (default 0.5)',
     '  --max-ticks N   ascent: give up after N ticks (default TICKS(400))',
     '  --hold-down S   ascent: seconds to hold the clamps after ignition',
     '  --pitch-deg D   ascent: pitch-over target from vertical [deg]',
@@ -447,6 +525,7 @@ export function parseArgs(argv) {
     else if (arg === '--no-aero') options.aero = false;
     else if (arg === '--ascent') options.ascent = true;
     else if (arg === '--staged-ascent') options.stagedAscent = true;
+    else if (arg === '--drop-test') options.dropTest = true;
     else if (arg === '--vehicle') options.vehicleId = argv[(i += 1)];
     else if (arg === '--site') options.siteId = argv[(i += 1)];
     else if (arg === '--ticks') options.ticks = Number(argv[(i += 1)]);
@@ -456,6 +535,8 @@ export function parseArgs(argv) {
     else if (arg === '--hold-down') options.program = { ...(options.program ?? {}), holdDownS: Number(argv[(i += 1)]) };
     else if (arg === '--pitch-deg') options.program = { ...(options.program ?? {}), targetPitchDeg: Number(argv[(i += 1)]) };
     else if (arg === '--pitch-end') options.program = { ...(options.program ?? {}), pitchEndS: Number(argv[(i += 1)]) };
+    else if (arg === '--deploy') options.deploy = Number(argv[(i += 1)]);
+    else if (arg === '--drop-height') options.dropHeightM = Number(argv[(i += 1)])
     else throw new Error(`unknown argument "${arg}" (try --help)`);
   }
   return options;
@@ -478,6 +559,11 @@ if (isMain()) {
       const summary = runAscent(ascentOptions);
       delete summary.events;
       console.log(JSON.stringify(summary));
+    } else if (options.dropTest) {
+      const { dropTest, help, ...dropOptions } = options;
+      void dropTest;
+      void help;
+      console.log(JSON.stringify(runBoosterDrop(dropOptions)));
     } else if (options.stagedAscent) {
       const { stagedAscent, help, ...stagedOptions } = options;
       void stagedAscent;

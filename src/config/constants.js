@@ -215,6 +215,30 @@ export const EPHEMERIS = deepFreeze({
   },
 });
 
+// ---------------------------------------------------------------- Ground contact (S14)
+// One spring-damper per contact point. The leg spring comes from the leg part's own rated load
+// (landingLoad) compressed by legStrokeM, so a leg set is soft enough to absorb a landing and
+// stiff enough to hold the booster up. The hull is treated as effectively rigid: any hull contact
+// is a failed landing (the legs are the only intended ground interface).
+
+export const CONTACT = deepFreeze({
+  legStrokeM: 0.35,
+  dampingRatio: 0.7,
+  frictionCoefficient: 0.55,
+  // Regularisation speed for Coulomb friction: below it the force is proportional to the
+  // tangential speed instead of snapping to mu*N, so a body at rest is not pushed sideways by
+  // round-off in its ground-relative velocity.
+  frictionSpeedMps: 0.02,
+  hullStiffnessNPerM: 2e7,
+  hullDampingRatio: 1,
+  maxTouchdownVerticalSpeedMps: 4,
+  maxTouchdownHorizontalSpeedMps: 3,
+  maxTiltDeg: 15,
+  settleSpeedMps: 0.25,
+  settleTiltDeg: 2,
+  settleTimeS: 2,
+});
+
 // ---------------------------------------------------------------- Defaults
 // Provisional engineering defaults. Rates are in Hz and lengths in seconds or counts,
 // never in ticks, so that changing SIM_HZ does not change them.

@@ -116,6 +116,10 @@ export class Part {
     this.kind = spec.kind;
     this.name = typeof spec.name === 'string' ? spec.name : this.id;
     this.capabilities = Object.freeze({ ...(spec.capabilities ?? {}) });
+    // Resolved data-part parameters and geometry primitive travel with the instance so physics
+    // (legs, ground contact) and rendering read the same numbers the part was built from.
+    this.params = Object.freeze({ ...(spec.params ?? {}) });
+    this.geometry = isObject(spec.geometry) ? Object.freeze({ ...spec.geometry }) : null;
     this.attachPoints = normalizeAttachPoints(spec.attach, this.id);
     const source = spec.massProperties;
     if (typeof source !== 'function' && !isObject(source)) fail('bad_spec', `part "${this.id}": massProperties must be an object or a function`);

@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S14 — Landing hardware & contact (S13 complete and pushed)
+**Current step:** S14 — Landing hardware & contact (S14a contact done and pushed; S14b actuators next)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -28,7 +28,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S11    Rigid-body core                                  done
   S12    Bus, events, recorder, scripted ascent           done
   S13    Staging, multi-body, FH separation, fairing      done
-  S14    Landing hardware & contact                       todo
+  S14    Landing hardware & contact                       in-progress
   S15    Snapshots, cheat, fast-forward                   todo
   S16    Render core                                      todo
   S17    Cameras, local & planet view                     todo
@@ -128,6 +128,18 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     (5 separations, 6 bodies). Worst momentum error 2.7e-16 (F9) / 4.5e-17 (FH), mass error
     ~2e-16; every self-check passes. Tests: `npm test` 731/731 (58 files); constants 61 files/
     0 problems; boundaries 55 files/0 problems. S13 is done.
+
+-   **S14a:** Ground contact is delivered. `sim/contact.js` builds leg and hull contact points from
+    the part tree (`legSet` geometry and resolved-engine exit planes), applies a per-point
+    spring-damper with regularised Coulomb friction, and emits `touchdown`, `landed` and `crash`
+    (hull contact, too fast vertically/horizontally, tilt, leg overload, tip-over). The core adds
+    `body.contact` forces to thrust and aero. `runBoosterDrop()` + `--drop-test` empty the tanks,
+    place the booster above a landing-zone deck and let contact physics run: legs deployed settles
+    upright (206 ticks, peak leg load 628 kN, no crash); legs up crashes with `hull_contact`; a
+    3 m drop crashes with `vertical_speed`. The leg data now places deployed pads below the aft
+    plane (10 m strut at 0.64 rad; basis recorded in the part's calibration note). Tests:
+    `npm test` 736/736 (59 files); constants 62 files/0; boundaries 56 files/0. S14b (legs deploy
+    actuators, per-fin grid fins, 3D RCS) is pending.
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -384,6 +396,24 @@ the tests pass.
 -   The scripted ascent uses full throttle throughout; the real F9 throttle bucket through max-Q
     is not modelled.
 
+### S14 --- contact limits and modelling choices
+
+-   Surfaces are flat local ENU patches at the site's geodetic height (pad, landing zone, static
+    droneship deck). Earth curvature over a touchdown footprint and droneship heave/pitch are not
+    modelled; the sea surface is the WGS84 ellipsoid, as elsewhere.
+-   The leg spring is k = landingLoad / CONTACT.legStrokeM from each leg part's own rated load, and
+    damping is 2 zeta sqrt(k m_eff) with m_eff = body mass / leg count. Hull contact uses
+    CONTACT.hullStiffnessNPerM and is always a crash (the legs are the only intended interface).
+-   Friction is Coulomb with a regularisation speed (CONTACT.frictionSpeedMps); below it the force
+    is proportional to slip, so a body at rest sees no spurious sideways force.
+-   The F9 leg parameters were corrected for contact: legLength 10 m and deployedTilt 0.64 rad
+    (previously 7.5 m / 0.9 rad, which left the pads 2.8 m above the aft plane). The basis is in the
+    part's calibration note; no published F9 leg kinematics were found, so this is an assumption.
+-   Legs-up landings are reported through hull contact at the engine exit planes; engine crush,
+    leg stroke limits and buckling are not modelled beyond the overload force check.
+-   The drop test uses an empty-tank vehicle (no propellant mass) and zero aero; it is a contact
+    test, not a landing guidance demo.
+
 ### S13 --- staging limits and modelling choices
 
 -   Stage timing is propellant-driven, not a flight profile: the next burn's `dropBefore` tags
@@ -608,6 +638,16 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-06 · S14a · ground contact, touchdown/crash detection, scripted drop
+
+Did: added `sim/contact.js` (leg/hull contact points from part data, spring-damper + regularised
+friction, touchdown/landed/crash events, `landingReport`, `attachContact`); the core adds
+`body.contact` forces to thrust/aero; parts now carry their resolved `params` and `geometry`
+(`stack-builder` + `assembly.js`), which contact reads; added `CONTACT` constants, the leg data
+correction, `runBoosterDrop()` + `--drop-test`/`--deploy`/`--drop-height`, and
+`tests/sim/contact.test.mjs`. Tests: `npm test` 736/736 (59 files); constants 62/0; boundaries
+56/0. Next: S14b (legs deploy actuators, per-fin grid fins, 3D RCS).
 
 ### 2026-12-06 · S13 · separation, multi-body, staged ascents, self-checks
 
