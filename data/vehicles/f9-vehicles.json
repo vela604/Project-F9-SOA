@@ -42,7 +42,7 @@
         "id": "$pskirt",
         "name": "F9 first-stage engine section",
         "part": { "structure": "f9b5-engine-section-skirt" },
-        "engines": { "layout": "falcon9-octaweb", "datumZ": 0, "datumBasis": "assumption: engine exit plane at the skirt aft plane" }
+        "engines": { "layout": "falcon9-octaweb", "datumZ": 0, "datumBasis": "assumption: engine exit plane at the skirt aft plane", "acceptLegacy": true, "acceptLegacyBasis": "startup/shutdown transient durations and gimbal limits are legacy 2D-repo assumptions; no published values exist (engine-data.js). Accepted knowingly for S12 flight control, reported as legacy in each engine record." }
       }
     ],
     "f9-tankage": [

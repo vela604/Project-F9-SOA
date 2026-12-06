@@ -102,6 +102,7 @@ export function createBody(spec) {
     w: new Float64Array(3),
     constraint: null,
     cache: null,
+    flight: null, // core.js flight diagnostics (q, max-Q, release/liftoff flags); not part of the hash
   };
   const label = `body "${body.id}"`;
   if (!finiteVec(spec.r, 3)) fail('bad_state', `${label}: r must be 3 finite numbers`);

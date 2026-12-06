@@ -299,6 +299,19 @@ export class Assembly {
     this._dirty(part, false);
   }
 
+  /**
+   * Replace a dynamic part's mass provider (e.g. a tank whose mass now comes from the S08b feed
+   * system). The provider is called on every recomputation; invalidate after its state changes.
+   */
+  setMassProvider(id, provider) {
+    const part = this.get(id);
+    if (typeof provider !== 'function') fail('bad_spec', `setMassProvider("${id}"): provider must be a function`);
+    part.massSource = provider;
+    part.dynamic = true;
+    this._dirty(part, true);
+    return part;
+  }
+
   /** Mark a dynamic part's mass state changed (its provider is re-evaluated on next use). */
   invalidateMass(id) {
     this._dirty(this.get(id), true);

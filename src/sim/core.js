@@ -2,10 +2,9 @@
 //
 // ---- Tick pipeline (Plan §4.7) -----------------------------------------------------------------------
 // stepSimulation() advances `state.tick` by exactly one and runs, in this order:
-//   1. commands   hooks.commands(sim)   S12 command bus. Not implemented in S11: the hook is empty unless a caller injects one.
-//   2. actuators  hooks.actuators(sim)  S12/S13 (gimbal, throttle lag, fins). Not implemented in S11.
-//   3. feed       hooks.feed(sim)       S08b feed system (propellant draw, mass update). Not implemented in S11:
-//                                       body mass is constant unless the caller changes the assembly and invalidates it.
+//   1. commands   hooks.commands(sim)   S12 command bus (bus.dispatch) and the ascent script. Applies commands for THIS tick.
+//   2. actuators  hooks.actuators(sim)  S12 engine transients and gimbal actuators (sim/propulsion.js).
+//   3. feed       hooks.feed(sim)       S08b propellant feed (tank draw, starvation shutdown, mass invalidation).
 //   4. forces     assembleForces()      gravity, thrust, aerodynamics (wind-relative) -> force at the COM + torque about the COM.
 //   5. integrate  integrateBody()       translation and rotation, or the kinematic pad-hold constraint.
 //   6. events     hooks.events(sim)     S14+ (contact, separation, landing). Not implemented in S11.
@@ -16,11 +15,13 @@
 // Gravity   a_g = gravityAcceleration(r) (central + J2, ECI; no centrifugal term). Acts at the COM: no torque.
 //           Gravity-gradient torque is neglected (documented model limit).
 // Thrust    For every part with capabilities.resolvedEngine (S10 engine parts; no id or role is inspected):
-//           F = T * (engine +Z axis in the root frame), applied at the part origin (the engine exit-plane centre, the
-//           S10 convention); torque about the COM = (p_engine - comRoot) x F. T = engineThrust(engine, ...) from S07
-//           with the ambient pressure of the atmosphere model. Gimbal angles are S12; the thrust axis is fixed.
-//           TEMPORARY INPUT INTERFACE (until the S12 command bus): config.engineInput(bodyId, partId, tick) -> throttle
-//           fraction in [0, 1] (the S07 massFlowFraction); the default is 0 for every engine.
+//           F = T * (gimballed engine +Z axis in the root frame), applied at the part origin (the engine exit-plane
+//           centre, the S10 convention); torque about the COM = (p_engine - comRoot) x F. T = engineThrust(engine, ...)
+//           from S07 with the ambient pressure of the atmosphere model.
+//           config.engineInput(bodyId, partId, tick) -> mass-flow fraction in [0, 1]; the S12 propulsion controller
+//           supplies the flow its engine state machine actually reached (default: 0, engine off).
+//           config.engineGimbal(bodyId, partId, tick) -> { pitch, yaw } [rad] or null. The thrust axis is rotated by
+//           Rx(yaw) * Ry(pitch): +pitch tilts thrust toward body +X, +yaw toward body +Y. No gimbal input = fixed axis.
 // Aero      config.aero(context) -> { forceBody, momentBody }: force [N] and moment ABOUT THE COM [N m], both in body axes,
 //           for the relative air velocity  v_rel = v_vehicle - v_air  expressed in body axes (never the reverse sign).
 //           The air velocity is Rz(theta) (wind_ecef + w_earth x r_ecef): the atmosphere co-rotates, wind is relative to
@@ -47,12 +48,13 @@ import { DT, SECONDS } from '../config/constants.js';
 import * as quat from '../math/quat.js';
 import * as mat3 from '../math/mat3.js';
 import { createWorkspace, rk4, renormalizeQuats } from '../math/integrators.js';
-import { earthAngularVelocity, earthRotationAngle, eciToEcef, ecefToGeodetic, siteToEci, siteToEciVelocity, siteToEciVector } from '../frames/frames.js';
+import { earthAngularVelocity, earthRotationAngle, eciToEcef, ecefToGeodetic, ecefToEciVector, enuFromEcefMatrix, siteToEci, siteToEciVelocity, siteToEciVector } from '../frames/frames.js';
 import { gravityAcceleration } from '../world/gravity.js';
 import { atmosphere, createAtmosphereState } from '../world/atmosphere-us76.js';
 import { airVelocityEci, createWind, windAt, windEnuToEcef } from '../world/wind.js';
 import { engineThrust } from '../parts/engines.js';
-import { SimStateError, createSimState, refreshMassProperties, validateBody } from './state.js';
+import { SimStateError, createSimState, getBody, refreshMassProperties, validateBody } from './state.js';
+import { CommandError } from './bus.js';
 
 export const TICK_ORDER = Object.freeze(['commands', 'actuators', 'feed', 'forces', 'integrate', 'events', 'recorder']);
 
@@ -70,8 +72,10 @@ const finite3 = (v) => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length =
  * @param {object} [config.wind]          createWind() model (default: none)
  * @param {boolean} [config.j2=true]      J2 gravity (false: point mass)
  * @param {number} [config.deltaT=0]      atmosphere temperature offset [K]
- * @param {Function} [config.engineInput] (bodyId, partId, tick) -> throttle fraction [0, 1]  (temporary, see header)
+ * @param {Function} [config.engineInput] (bodyId, partId, tick) -> mass-flow fraction [0, 1] (see header)
+ * @param {Function} [config.engineGimbal] (bodyId, partId, tick) -> { pitch, yaw } [rad] or null
  * @param {Function} [config.aero]        aerodynamic model (see header)
+ * @param {object} [config.events]        event log (sim/events.js) that the core emits into
  * @param {object} [config.hooks]         { commands, actuators, feed, events, recorder }
  */
 export function createSimulation(config = {}) {
@@ -82,9 +86,11 @@ export function createSimulation(config = {}) {
       j2: config.j2 !== false,
       deltaT: config.deltaT ?? 0,
       engineInput: config.engineInput ?? (() => 0),
+      engineGimbal: config.engineGimbal ?? null,
       aero: config.aero ?? null,
       hooks: { ...(config.hooks ?? {}) },
     },
+    events: config.events ?? null,
     scratch: createScratch(),
     rk: createWorkspace(STATE_LEN),
   };
@@ -106,7 +112,7 @@ function createScratch() {
 
 // ---------------------------------------------------------------------------------------------- environment
 
-function evaluateEnvironment(sim, body) {
+export function bodyEnvironment(sim, body) {
   const { env } = sim.scratch;
   const { state, config } = sim;
   env.t = SECONDS(state.tick);
@@ -124,7 +130,7 @@ function evaluateEnvironment(sim, body) {
 }
 
 /** Engines of a body, cached per assembly revision: { id, engine, position (root frame), direction (root frame) }. */
-function engineList(body) {
+export function listEngines(body) {
   const assembly = body.assembly;
   if (!assembly) return [];
   if (body.cache && body.cache.revision === assembly.revision) return body.cache.engines;
@@ -149,7 +155,7 @@ function engineList(body) {
  */
 export function assembleForces(sim, body) {
   if (body.assembly && body.massRevision !== body.assembly.revision) refreshMassProperties(body);
-  const env = evaluateEnvironment(sim, body);
+  const env = bodyEnvironment(sim, body);
   const f = sim.scratch.forces;
   const { a, b } = sim.scratch.tmp;
 
@@ -157,13 +163,16 @@ export function assembleForces(sim, body) {
 
   f.thrustBody.fill(0);
   f.thrustTorque.fill(0);
-  for (const e of engineList(body)) {
+  for (const e of listEngines(body)) {
     const fraction = sim.config.engineInput(body.id, e.id, sim.state.tick);
     if (!(typeof fraction === 'number' && fraction >= 0 && fraction <= 1)) fail('bad_input', `engineInput(${body.id}, ${e.id}) must be a number in [0, 1], got ${fraction}`);
     if (fraction === 0) continue;
     const thrustN = engineThrust(e.engine, { massFlowFraction: fraction, ambientPressurePa: env.atm.p }).thrustN;
+    const gimbal = readGimbal(sim, body, e.id);
+    if (gimbal) gimbalDirection(a, e.direction, gimbal.pitch, gimbal.yaw);
+    else a.set(e.direction);
     for (let i = 0; i < 3; i += 1) {
-      a[i] = e.direction[i] * thrustN; // F
+      a[i] *= thrustN; // F
       b[i] = e.position[i] - body.comRoot[i]; // lever arm from the COM
     }
     for (let i = 0; i < 3; i += 1) f.thrustBody[i] += a[i];
@@ -171,6 +180,12 @@ export function assembleForces(sim, body) {
     f.thrustTorque[1] += b[2] * a[0] - b[0] * a[2];
     f.thrustTorque[2] += b[0] * a[1] - b[1] * a[0];
   }
+
+  // Air-relative dynamic pressure at this state: telemetry and the max-Q event, not a force.
+  let vRelSq = 0;
+  for (let i = 0; i < 3; i += 1) vRelSq += env.vRelBody[i] * env.vRelBody[i];
+  body.flight ??= createFlightState();
+  body.flight.dynamicPressure = HALF * env.atm.rho * vRelSq;
 
   f.aeroBody.fill(0);
   f.aeroMoment.fill(0);
@@ -294,6 +309,7 @@ export function stepSimulation(sim) {
   const newTick = sim.state.tick + 1;
   for (const body of sim.state.bodies.values()) {
     if (body.constraint) {
+      if (body.assembly && body.massRevision !== body.assembly.revision) refreshMassProperties(body);
       applyPadHold(sim, body, newTick);
     } else {
       const f = assembleForces(sim, body); // 4. forces
@@ -302,9 +318,115 @@ export function stepSimulation(sim) {
     validateBody(body);
   }
   sim.state.tick = newTick;
+  updateFlightEvents(sim, newTick);
   runHooks(sim, 'events');
   runHooks(sim, 'recorder');
   return sim;
+}
+
+// ---------------------------------------------------------------------------------------------- telemetry events
+
+function createFlightState() {
+  return { dynamicPressure: 0, qMax: 0, qRising: false, maxQEmitted: false, released: false, liftedOff: false };
+}
+
+/** Emit core flight events (max-Q, liftoff) for the tick just completed. */
+function updateFlightEvents(sim, tick) {
+  for (const body of sim.state.bodies.values()) {
+    const flight = body.flight;
+    if (!flight) continue;
+    const q = flight.dynamicPressure;
+    if (q > flight.qMax) {
+      flight.qMax = q;
+      flight.qRising = true;
+    } else if (flight.qRising && !flight.maxQEmitted && q < flight.qMax) {
+      flight.qRising = false;
+      flight.maxQEmitted = true;
+      emitSimEvent(sim, 'max_q', { bodyId: body.id, dynamicPressurePa: flight.qMax, altitudeM: flightState(sim, body).altitudeM }, 'sim', tick);
+    }
+    if (flight.released && !flight.liftedOff) {
+      const state = flightState(sim, body);
+      if (state.verticalSpeedMps > 0) {
+        flight.liftedOff = true;
+        emitSimEvent(sim, 'liftoff', { bodyId: body.id, altitudeM: state.altitudeM, verticalSpeedMps: state.verticalSpeedMps, speedMps: state.speedMps }, 'sim', tick);
+      }
+    }
+  }
+}
+
+const flightScratch = { rEcef: new Float64Array(3), lla: new Float64Array(3), m: new Float64Array(9), upEcef: new Float64Array(3), upEci: new Float64Array(3) };
+
+/** Ground-relative altitude, speed and vertical speed of a body at the current tick. */
+export function flightState(sim, body) {
+  const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  eciToEcef(flightScratch.rEcef, body.r, theta);
+  ecefToGeodetic(flightScratch.lla, flightScratch.rEcef);
+  enuFromEcefMatrix(flightScratch.m, flightScratch.lla[0], flightScratch.lla[1]);
+  for (let i = 0; i < 3; i += 1) flightScratch.upEcef[i] = flightScratch.m[6 + i];
+  ecefToEciVector(flightScratch.upEci, flightScratch.upEcef, theta);
+  const omega = earthAngularVelocity(new Float64Array(3));
+  const up = flightScratch.upEci;
+  const vx = body.v[0] - (omega[1] * body.r[2] - omega[2] * body.r[1]);
+  const vy = body.v[1] - (omega[2] * body.r[0] - omega[0] * body.r[2]);
+  const vz = body.v[2] - (omega[0] * body.r[1] - omega[1] * body.r[0]);
+  return {
+    altitudeM: flightScratch.lla[2],
+    speedMps: Math.hypot(vx, vy, vz),
+    verticalSpeedMps: vx * up[0] + vy * up[1] + vz * up[2],
+  };
+}
+
+/** Emit into the simulation's event log (a no-op when no log is attached). */
+export function emitSimEvent(sim, type, data = {}, source = 'sim', tick = sim.state.tick) {
+  sim.events?.emit(type, data, { tick, source });
+}
+
+// ---------------------------------------------------------------------------------------------- gimbal helpers
+
+function readGimbal(sim, body, engineId) {
+  if (!sim.config.engineGimbal) return null;
+  const gimbal = sim.config.engineGimbal(body.id, engineId, sim.state.tick);
+  if (gimbal === null || gimbal === undefined) return null;
+  if (typeof gimbal.pitch !== 'number' || !Number.isFinite(gimbal.pitch) || typeof gimbal.yaw !== 'number' || !Number.isFinite(gimbal.yaw)) {
+    fail('bad_gimbal', `engineGimbal(${body.id}, ${engineId}) must return finite { pitch, yaw } or null`);
+  }
+  return gimbal;
+}
+
+/** Rotate a unit thrust direction by Rx(yaw) * Ry(pitch); see the header convention. */
+export function gimbalDirection(out, direction, pitch, yaw) {
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const x = direction[0] * cp + direction[2] * sp;
+  const y0 = direction[1];
+  const z0 = -direction[0] * sp + direction[2] * cp;
+  out[0] = x;
+  out[1] = y0 * cy + z0 * sy;
+  out[2] = -y0 * sy + z0 * cy;
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------- commands
+
+/** Handlers for core-owned commands; merge with the propulsion handlers when creating a bus. */
+export function coreCommandHandlers() {
+  return Object.freeze({
+    'clamps.release': (command, sim) => {
+      let body;
+      try {
+        body = getBody(sim.state, command.payload.bodyId);
+      } catch {
+        throw new CommandError('unknown_body', 'clamps.release', `no body "${String(command.payload.bodyId)}"`);
+      }
+      if (!body.constraint) throw new CommandError('not_held', 'clamps.release', `body "${body.id}" is not held by clamps`);
+      clearConstraint(body);
+      body.flight ??= createFlightState();
+      body.flight.released = true;
+      emitSimEvent(sim, 'clamps_released', { bodyId: body.id }, command.source);
+    },
+  });
 }
 
 export function runTicks(sim, count) {

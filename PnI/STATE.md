@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S11 — Rigid-body core & force assembly (implemented; full suite green)
+**Current step:** S13 — Staging, multi-body, FH separation, fairing (S12 complete and pushed)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -26,7 +26,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S09    Aero surfaces, heating                           done
   S10    Vehicle data & stack builder                     done
   S11    Rigid-body core                                  done
-  S12    Bus, events, recorder, scripted ascent           todo
+  S12    Bus, events, recorder, scripted ascent           done
   S13    Staging, multi-body, FH separation, fairing      todo
   S14    Landing hardware & contact                       todo
   S15    Snapshots, cheat, fast-forward                   todo
@@ -94,6 +94,23 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     angular-momentum drift, radial free fall, analytic terminal velocity
     in an atmospheric drop, pad hold, force/torque assembly, aero
     binding equivalence and determinism hashes. S11 is done.
+
+-   **S12:** Command bus, event log, telemetry recorder, propellant feed wiring and a
+    scripted ascent are delivered. `sim/bus.js` (typed, tick-stamped, source-tagged commands
+    with strict payload validation, deterministic dispatch order, ordered replay log and
+    late-command refusal), `sim/events.js` (frozen, seq/tick-stamped log with filters and
+    capacity), `sim/recorder.js` (channel registry, integer tick cadence, standard flight
+    channels, CSV/JSON export), `sim/propulsion.js` (S07 engine state machines, S07 actuator
+    model on both gimbal axes, feed tick, starvation shutdown, engine command handlers),
+    `sim/ascent-script.js` (open-loop pitch program + PD gimbal pilot, explicitly a test
+    autopilot, not guidance), `vehicle/feed-binding.js` (stage-domain tank/engine routing and
+    live tank mass providers) and `assembly.setMassProvider`. Core gained gimbal input
+    (`engineGimbal`), air-relative dynamic pressure, `max_q`/`clamps_released`/`liftoff`
+    events, `flightState()` and `coreCommandHandlers()`. The scripted F9B5 ascent reaches
+    staging conditions at T+152 s (84.2 km, 2751 m/s, max-Q 36.1 kPa at T+64 s), is
+    bit-identical across runs and replays bit-identically from the command log. Tests:
+    `npm test` 720/720 (55 files); constants 59 files/0 problems; boundaries 53 files/
+    0 problems. S12 is done.
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -323,6 +340,33 @@ the tests pass.
 -   Above 86 km the atmosphere is the S04 isothermal extrapolation, not
     US76; the drag/drop tests deliberately stay in the tabulated range.
 
+### S12 --- integration limits and modelling choices
+
+-   The ascent script is an M1 verification pilot, not guidance: it reads the true state, uses
+    a fixed time-based pitch program and a PD gimbal law, and never estimates anything. GNC (M2)
+    replaces it.
+-   Merlin 1D startup/shutdown transient durations and gimbal limits are 'legacy' records in
+    `engine-data.js`. The S10 vehicle data now sets `acceptLegacy: true` for the F9 stage-1
+    engine mount, with the basis recorded in the data file. They are knowingly used for flight
+    control and stay flagged as legacy in the engine record.
+-   Merlin 1D design O/F is not established in its engine record. The feed wiring uses the S08b
+    explicit opt-in `mixtureRatio: { source: 'propellant-reference' }` (the propellant catalog's
+    Merlin/EIA overall-engine reference); the feed reports it as `propellant-reference`.
+-   One feed system serves the engine parts of the bodies stepped by one propulsion plant
+    (single-vehicle scope). Multi-body routing/ownership is S13 work.
+-   Engine thrust is evaluated at the flow the engine reached in this tick's actuator stage; the
+    feed charges exactly that flow. Propellant draw changes COM/inertia every tick, so mass
+    properties are recomputed each tick during a burn (measured: ~5.5 s for the full 152 s F9B5
+    ascent on Node 24, including aero).
+-   Throttle and gimbal commands apply immediately to their targets (engine ramp rates and
+    actuator rate/accel limits still shape the motion). Valve lag, min impulse and gimbal
+    hysteresis remain unmodelled.
+-   `max_q` is emitted at the first decrease of air-relative dynamic pressure after a rise; no
+    windowing/hysteresis is applied. Liftoff is the first positive ground-relative vertical
+    speed after clamp release (no contact model yet, S14).
+-   The scripted ascent uses full throttle throughout; the real F9 throttle bucket through max-Q
+    is not modelled.
+
 ### S06 --- remaining engineering qualification limits
 
 -   S06a tank models do not establish full pressure-vessel
@@ -524,6 +568,18 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-06 · S12 · command bus, events, recorder, feed wiring, scripted ascent
+
+Did: added `sim/{bus,events,recorder,propulsion,ascent-script}.js`,
+`vehicle/feed-binding.js` and `assembly.setMassProvider`; core gained gimbal input,
+dynamic-pressure telemetry, max-Q/liftoff/clamp events, `flightState()` and core command
+handlers; runner gained `runAscent()` and `--ascent` flags. Contracts: commands are
+`{type, tick, source, payload}` applied at the tick start by the `commands` stage; engine
+transients/gimbals run in `actuators`, feed in `feed`; `engineGimbal` returns `{pitch,yaw}`
+with `+pitch` tilting thrust toward body +X (so a below-COM engine yaws the nose toward -X).
+Tests: `npm test` 720/720 (55 files); constants 59/0; boundaries 53/0. Next: S13 staging and
+multi-body.
 
 ### 2026-12-04 · Housekeeping · stale files removed before S11
 

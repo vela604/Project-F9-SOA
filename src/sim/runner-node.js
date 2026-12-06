@@ -21,8 +21,14 @@ import { SECONDS, TICKS } from '../config/constants.js';
 import { earthRotationAngle, siteToEci, siteToEciVelocity } from '../frames/frames.js';
 import { createSitesRegistry } from '../world/sites.js';
 import { buildVehicle } from '../vehicle/stack-builder.js';
+import { wirePropellantFeed } from '../vehicle/feed-binding.js';
 import { createAeroBinding } from './aero-binding.js';
-import { createSimulation, setPadHold, stepSimulation } from './core.js';
+import { createCommandBus } from './bus.js';
+import { coreCommandHandlers, createSimulation, flightState, setPadHold, stepSimulation } from './core.js';
+import { createEventLog } from './events.js';
+import { createAscentScript } from './ascent-script.js';
+import { createPropulsion } from './propulsion.js';
+import { createRecorder, flightChannels } from './recorder.js';
 import { addBody, createBody, createSimState, hashState } from './state.js';
 
 const VEHICLES_FILE = fileURLToPath(new URL('../../data/vehicles/f9-vehicles.json', import.meta.url));
@@ -110,6 +116,121 @@ export function runHeadless(options = {}) {
   };
 }
 
+/**
+ * Scripted ascent (S12): build a vehicle, wire the feed, ignite under the open-loop ascent script
+ * and run until the liftoff stage's propellant is (almost) gone. Returns a summary, the event log
+ * and the command log so the run can be replayed.
+ *
+ * Pass `replay` (a previous run's command log) to fly the same commands without the script: the two
+ * runs must produce the same state hash (the S12 replay test).
+ */
+export function runAscent(options = {}) {
+  const {
+    vehicleId = 'f9b5',
+    siteId = 'launch-f9-fl',
+    theta0 = 0,
+    maxTicks = TICKS(400),
+    propellantEndFraction = 0.01,
+    includeCommands = false,
+    includeRecorder = false,
+    withInternals = false,
+    replay = null,
+    program: programOverride = {},
+    vehicleFile = VEHICLES_FILE,
+    structuresFile = STRUCTURES_FILE,
+    sitesFile = SITES_FILE,
+  } = options;
+  if (!Number.isSafeInteger(maxTicks) || maxTicks < 1) throw new RangeError(`runAscent: maxTicks must be a positive integer, got ${maxTicks}`);
+  if (!(propellantEndFraction >= 0 && propellantEndFraction < 1)) throw new RangeError('runAscent: propellantEndFraction must be in [0, 1)');
+
+  const data = loadVehicleFile(vehicleFile);
+  const built = buildVehicle(data, vehicleId, { structureDefinitions: loadStructureDefinitionsNode(structuresFile) });
+  const site = loadSitesFile(sitesFile).get(siteId).frame;
+  const ignitionBurn = built.info.burns?.[0];
+  if (!ignitionBurn || !Array.isArray(ignitionBurn.burning) || ignitionBurn.burning.length === 0) {
+    throw new Error(`runAscent: vehicle "${vehicleId}" declares no liftoff burn`);
+  }
+  const stageTags = [...ignitionBurn.burning];
+
+  const theta = earthRotationAngle(0, theta0);
+  const r = siteToEci(new Float64Array(3), site, new Float64Array(3), theta);
+  const v = siteToEciVelocity(new Float64Array(3), site, new Float64Array(3), new Float64Array(3), theta);
+  const state = createSimState({ theta0 });
+  const body = createBody({ id: vehicleId, assembly: built.assembly, r, v });
+  addBody(state, body);
+
+  const wiring = wirePropellantFeed(built.assembly);
+  const plant = createPropulsion({ feed: wiring.feed });
+  const events = createEventLog();
+  const recorder = createRecorder({ channels: flightChannels() });
+  const bus = createCommandBus({ handlers: { ...coreCommandHandlers(), ...plant.handlers } });
+  const script = replay === null ? createAscentScript({ bus, assembly: built.assembly, bodyId: vehicleId, stageTags, program: programOverride }) : null;
+
+  const sim = createSimulation({
+    state,
+    aero: createAeroBinding(),
+    events,
+    engineInput: plant.throttle,
+    engineGimbal: plant.gimbal,
+    hooks: {
+      commands: script ? [script.hook, bus.dispatch] : [bus.dispatch],
+      actuators: plant.actuators,
+      feed: plant.feedTick,
+      recorder: recorder.sample,
+    },
+  });
+  setPadHold(sim, body, { site });
+  if (replay !== null) bus.replay(replay);
+
+  const propellantOf = () => wiring.feed.snapshot().tanks
+    .filter((tank) => stageTags.includes(tank.domain))
+    .reduce((sum, tank) => sum + tank.propellantMassKg, 0);
+  const initialPropellantKg = propellantOf();
+  const stopAtKg = initialPropellantKg * propellantEndFraction;
+
+  let stagingReached = false;
+  let ticks = 0;
+  for (; ticks < maxTicks; ticks += 1) {
+    stepSimulation(sim);
+    if (ticks % 8 === 0 && propellantOf() <= stopAtKg) {
+      stagingReached = true;
+      break;
+    }
+  }
+
+  const flight = flightState(sim, body);
+  const remainingKg = propellantOf();
+  const maxQ = events.first('max_q');
+  const eventCounts = {};
+  for (const entry of events.entries) eventCounts[entry.type] = (eventCounts[entry.type] ?? 0) + 1;
+  return {
+    vehicleId,
+    siteId,
+    stageTags,
+    ticks: state.tick,
+    seconds: SECONDS(state.tick),
+    stagingReached,
+    altitudeM: flight.altitudeM,
+    speedMps: flight.speedMps,
+    verticalSpeedMps: flight.verticalSpeedMps,
+    massKg: body.mass,
+    initialPropellantKg,
+    propellantRemainingKg: remainingKg,
+    propellantFraction: initialPropellantKg > 0 ? remainingKg / initialPropellantKg : 1,
+    maxQPa: maxQ?.data.dynamicPressurePa ?? null,
+    maxQSeconds: maxQ ? SECONDS(maxQ.tick) : null,
+    engines: plant.snapshot(),
+    eventCounts,
+    hash: hashState(state),
+    commandCount: bus.log.length,
+    commands: includeCommands ? bus.log : undefined,
+    telemetry: includeRecorder ? recorder.toJSON() : undefined,
+    events: events.toJSON(),
+    recorderRows: recorder.rows.length,
+    internals: withInternals ? { sim, body, plant, feed: wiring.feed, bus, script, recorder, events } : undefined,
+  };
+}
+
 function usage() {
   return [
     'Usage: node src/sim/runner-node.js [options]',
@@ -122,6 +243,11 @@ function usage() {
     '  --free          free body instead of pad hold',
     '  --no-j2         point-mass gravity instead of central + J2',
     '  --no-aero       do not attach the S09 aero adapter',
+    '  --ascent        scripted ascent (see runAscent) instead of a short headless run',
+    '  --max-ticks N   ascent: give up after N ticks (default TICKS(400))',
+    '  --hold-down S   ascent: seconds to hold the clamps after ignition',
+    '  --pitch-deg D   ascent: pitch-over target from vertical [deg]',
+    '  --pitch-end S   ascent: time at which the pitch target is reached [s]',
     '  --help          print this text',
   ].join('\n');
 }
@@ -135,11 +261,16 @@ export function parseArgs(argv) {
     else if (arg === '--free') options.free = true;
     else if (arg === '--no-j2') options.j2 = false;
     else if (arg === '--no-aero') options.aero = false;
+    else if (arg === '--ascent') options.ascent = true;
     else if (arg === '--vehicle') options.vehicleId = argv[(i += 1)];
     else if (arg === '--site') options.siteId = argv[(i += 1)];
     else if (arg === '--ticks') options.ticks = Number(argv[(i += 1)]);
     else if (arg === '--altitude') options.altitude = Number(argv[(i += 1)]);
     else if (arg === '--theta0') options.theta0 = Number(argv[(i += 1)]);
+    else if (arg === '--max-ticks') options.maxTicks = Number(argv[(i += 1)]);
+    else if (arg === '--hold-down') options.program = { ...(options.program ?? {}), holdDownS: Number(argv[(i += 1)]) };
+    else if (arg === '--pitch-deg') options.program = { ...(options.program ?? {}), targetPitchDeg: Number(argv[(i += 1)]) };
+    else if (arg === '--pitch-end') options.program = { ...(options.program ?? {}), pitchEndS: Number(argv[(i += 1)]) };
     else throw new Error(`unknown argument "${arg}" (try --help)`);
   }
   return options;
@@ -155,6 +286,13 @@ if (isMain()) {
     const options = parseArgs(process.argv.slice(2));
     if (options.help) {
       console.log(usage());
+    } else if (options.ascent) {
+      const { ascent, help, ...ascentOptions } = options;
+      void ascent;
+      void help;
+      const summary = runAscent(ascentOptions);
+      delete summary.events;
+      console.log(JSON.stringify(summary));
     } else {
       delete options.help;
       console.log(JSON.stringify(runHeadless(options)));
