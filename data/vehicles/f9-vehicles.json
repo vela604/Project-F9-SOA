@@ -42,7 +42,11 @@
         "id": "$pskirt",
         "name": "F9 first-stage engine section",
         "part": { "structure": "f9b5-engine-section-skirt" },
-        "engines": { "layout": "falcon9-octaweb", "datumZ": 0, "datumBasis": "assumption: engine exit plane at the skirt aft plane" }
+        "engines": {
+          "layout": "falcon9-octaweb", "datumZ": 0, "datumBasis": "assumption: engine exit plane at the skirt aft plane",
+          "acceptLegacy": true,
+          "acceptLegacyBasis": "Merlin 1D startup/shutdown durations, throttle rates and gimbal limits are legacy values (engine-data.js)"
+        }
       }
     ],
     "f9-tankage": [
@@ -81,6 +85,7 @@
         "id": "$ps2-skirt",
         "stage": "$ps2",
         "name": "F9 second-stage engine section",
+        "aero": false,
         "part": { "structure": "f9b5-engine-section-skirt", "params": { "length": 1.2, "axialLoad": 2500000 }, "options": { "subsystemOverridesKg": { "thrust structure (octaweb)": 100 } } },
         "engines": { "layout": "falcon9-second-stage", "datumZ": -2.5, "datumBasis": "assumption: MVac exit plane 2.5 m below the stage-2 aft plane (nozzle sits inside the interstage)", "acceptLegacy": true, "acceptLegacyBasis": "MVac dry-mass TWR is a legacy value (engine-data.js)" }
       },
@@ -118,6 +123,7 @@
       {
         "id": "$padapter",
         "name": "F9 payload adapter",
+        "aero": false,
         "part": { "structure": "f9b5-payload-adapter" },
         "attachments": [
           { "point": { "name": "fairing-a", "z": 0, "radius": 0, "azimuthDeg": 0 }, "stack": [ { "id": "$pfairing-a", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half" } } ] },
@@ -128,6 +134,7 @@
         "id": "$ppayload",
         "stage": "$ppayload",
         "name": "Reference payload",
+        "aero": false,
         "part": { "body": { "kind": "payload", "shape": "cylinder", "massKg": 15000, "radiusM": 1.1, "lengthM": 4.5, "basis": "assumption: generic reference payload" } }
       }
     ],

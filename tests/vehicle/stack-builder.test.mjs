@@ -167,9 +167,17 @@ test('stack-builder: vehicle sanity targets are within their stated tolerances',
   }
 });
 
-test('stack-builder: grid fins carry aero surfaces (4 on F9B5, 12 on FH)', () => {
-  assert.equal(collectAeroSurfaces(built.f9b5.assembly).length, 4);
-  assert.equal(collectAeroSurfaces(built.fh.assembly).length, 12);
+test('stack-builder: grid fins carry aero surfaces (4 on F9B5, 12 on FH) and the hull is wired', () => {
+  const f9 = collectAeroSurfaces(built.f9b5.assembly);
+  const fh = collectAeroSurfaces(built.fh.assembly);
+  const fins = (list) => list.filter((s) => s.surface.kind === 'grid-fin').length;
+  assert.equal(fins(f9), 4);
+  assert.equal(fins(fh), 12);
+  // G1: tanks, skirts, interstage, fairing halves / nose cones and legs contribute external skin.
+  assert.ok(f9.length > fins(f9), `F9B5 should carry hull surfaces too, got ${f9.length}`);
+  assert.ok(fh.length > fins(fh), `FH should carry hull surfaces too, got ${fh.length}`);
+  assert.ok(f9.some((s) => s.surface.kind === 'cylinder' && s.part.kind === 'tank'));
+  assert.ok(f9.some((s) => s.part.capabilities?.structureReport && s.surface.kind === 'cylinder'));
 });
 
 test('stack-builder: FH side boosters detach as subtrees and leave the F9B5 mass behind', () => {

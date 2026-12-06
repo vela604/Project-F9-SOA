@@ -1,0 +1,457 @@
+# ARCHITECTURE MAP — Project-F9-SOA
+
+**Snapshot:** branch `project-z`, commit `f90c715` ("Include PnI planning documents in the Gemini bridge mirror"); S11 code is `5e46772`, plus the G1–G8/S12 working tree.
+**Mirror:** regenerated with `npm run bridge:sync` (see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
+**Verification at this snapshot:** `npm test` 707/707 tests, 51 files; `npm run check` constants 57 files / 0 problems, boundaries 51 files / 0 problems.
+
+This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
+
+---
+
+## 1. What the project is
+
+`Project-F9-SOA` is a from-scratch 3D, 6-DOF rocket simulator. It is not a renderer with physics
+bolted on: the simulation core is headless, deterministic and fully testable in Node, and the
+eventual UI (Three.js) will consume the same core.
+
+Milestone **M1 (Simulator)** is being built in numbered steps S01–S22 (S11 is complete). The
+vehicle is data-driven: Falcon 9 Block 5, Falcon Heavy and a legacy Falcon 9 are described in
+`data/vehicles/f9-vehicles.json`; the builder assembles them from part definitions and catalogs.
+Nothing in the code identifies a vehicle, engine or part by name; capabilities and data drive
+behaviour.
+
+Core design principles (from `PnI/PROJECT-F9_3D_PLAN.md`):
+
+- Physics in ECI; no rotating-frame pseudo-forces are added to the equations.
+- One source of truth for every physical constant (`src/config/constants.js`); no magic numbers.
+- Parts carry capabilities; vehicle behaviour emerges from the assembly tree, not from id checks.
+- Deterministic fixed-tick execution: no `Math.random`, no `Date`, fixed iteration order,
+  `Float64Array` state.
+- Debug and verification are first-class: canonical state hash, headless runner, boundary and
+  constant checkers, integrator measurement tool.
+
+---
+
+## 2. How to run and verify
+
+| Command | Purpose |
+| --- | --- |
+| `npm test` | Full suite: `tests/run.mjs` discovers and runs every `*.test.mjs`. |
+| `npm run check` | `check-constants` (literal/constant policy) + `check-boundaries` (import direction). |
+| `node src/sim/runner-node.js --help` | Headless vehicle run; prints one stable JSON object. |
+| `node src/sim/runner-node.js --free --ticks 800` | 10 s free-flight run from the pad position. |
+| `node tools/measure-integrators.mjs` | Integrator drift measurements behind decision D-S11-1. |
+| `npm run bridge:sync` | Refresh `mirror_code/`, manifest, protocol copy; prune duplicate Gemini replies. |
+| `node tools/serve.mjs` | Static file server for tools/diagnostics. |
+
+The runner's output includes `hash` (`hashState`), which makes determinism regressions visible.
+
+---
+
+## 3. Repository layout
+
+```
+Project-F9-SOA/
+├── GEMINI_OPENCODE_SYMBIOSIS.md   bridge protocol (copied to the Drive bridge)
+├── package.json                   ESM project, test/check/runner scripts
+├── README.md
+├── scripts/
+│   ├── gemini_bridge_sync.mjs     Drive mirror + manifest + reply pruning
+│   └── gemini_bridge_sync.cmd     Windows wrapper
+├── src/
+│   ├── config/                    constants, units
+│   ├── math/                      vec3, mat3, quat, geometry, integrators, interp, prng, stats
+│   ├── frames/                    WGS84 ellipsoid, ECI/ECEF/geodetic/site frames
+│   ├── world/                     Earth, US76 atmosphere, gravity, wind, ephemeris, sites
+│   ├── parts/                     schema, provenance, registry, materials, propellants,
+│   │                              actuators, engines, layouts, RCS, aero surfaces, thermal,
+│   │                              structures, tanks, mass layers
+│   ├── vehicle/                   assembly tree, mass properties, feed system, stack builder,
+│   │                              vehicle aero, report
+│   └── sim/                      state, fixed-tick core, aero binding, bus, events, recorder,
+                                    S12 flight session, headless runner
+├── data/
+│   ├── sites.json                 launch/landing sites
+│   ├── parts/f9b5-structures.json structure definitions
+│   └── vehicles/f9-vehicles.json  F9B5, FH, legacy vehicle stacks
+├── tests/                         mirror of src structure + shared harness/helpers
+├── tools/                         checkers, integrator measurement, static server, lexer
+└── PnI/                           plan, implementation steps, state, protocol, workflow
+                                    (mirrored: *.md only; PnI/tools is not mirrored)
+```
+
+`PnI/*.md` is mirrored so Gemini can read the original plan, decision log, state and open issues
+directly; `PnI/tools/` and other non-Markdown files are not mirrored. The bridge map is the concise,
+reviewable summary.
+
+---
+
+## 4. Layering and dependency direction
+
+Dependencies point downward only; `tools/check-boundaries.mjs` enforces this.
+
+```
+tests / tools / scripts
+        │
+        ▼
+      src/sim          (state, core, aero binding, runner)
+        │
+        ▼
+    src/vehicle        (assembly, massprops, feed, stack builder, aero, report)
+        │
+        ▼
+     src/parts         (schema, provenance, catalogs, part physics)
+        │
+        ▼
+   src/world  ──►  src/frames  ──►  src/math  ──►  src/config
+```
+
+Key concrete edges:
+
+- `sim/core.js` imports `math/quat`, `math/mat3`, `math/integrators`, `frames/frames`,
+  `world/gravity`, `world/atmosphere-us76`, `world/wind`, `parts/engines`, `sim/state`.
+- `sim/state.js` imports only `config/constants` + `math/quat` + `math/mat3`.
+- `sim/aero-binding.js` imports `vehicle/aero.js` and adds no physics.
+- `sim/bus.js` imports `config/constants.js` only: the truth-isolation boundary GNC is allowed to import.
+  It never imports `sim/state.js`, `sim/core.js` or `vehicle/*` (enforced by `check-boundaries`).
+- `sim/events.js` imports `config/constants`, `frames/frames`, `world/atmosphere-us76`, `world/wind`.
+- `sim/recorder.js` imports `config/constants` and `sim/events.js` (for `measureBody`).
+- `sim/session.js` wires `sim/bus.js`, `sim/events.js`, `sim/recorder.js` and `parts/{engines,actuators}`
+  into the core hooks; it imports no vehicle/truth module itself.
+- `vehicle/aero.js` imports `math/quat`, `config/constants`, `parts/aero-surfaces`.
+- `vehicle/stack-builder.js` imports `vehicle/assembly`, `vehicle/massprops`, and part builders
+  (`structures`, `tanks`, `engine-layouts`, `engines`, `propellants`, `rcs`, `rcs-data`,
+  `aero-surfaces`).
+- `parts/*` may import `math/*` and `config/*`; they never import `vehicle/*` or `sim/*`.
+- `frames/frames.js` imports `math/mat3`, `frames/ellipsoid`, `config/units`, `config/constants`.
+- `world/wind.js` imports `math/interp`, `math/mat3`, `math/prng`, `frames/frames`.
+
+There is no UI, DOM, Three.js or network dependency anywhere in `src/`. Node-only file I/O is
+confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
+
+---
+
+## 5. Module reference
+
+### `src/config`
+
+| File | Responsibility |
+| --- | --- |
+| `constants.js` | Physical constants (Earth, J2, US76 tables, atmosphere, solar), `SIM_HZ=80`, `DT=1/80`, `GUIDANCE_HZ=80`, `TICKS`/`SECONDS`, defaults and tolerances. Single source of truth. |
+| `units.js` | SI conversions, display units, temperature helpers. |
+
+### `src/math`
+
+| File | Responsibility |
+| --- | --- |
+| `vec3.js` | 3-vector operations on plain arrays / typed arrays. |
+| `mat3.js` | 3×3 row-major matrix ops, rotations, skew, outer, parallel-axis, inversion. |
+| `quat.js` | Unit quaternions `[w,x,y,z]`, rotation, derivatives, body-rate integration, conversion to/from matrices and Euler angles. |
+| `geometry.js` | Bodies of revolution (cylinder, frustum, ogive, dome, ring), Gauss–Legendre, volume/area, mass-property combination and subtraction. |
+| `integrators.js` | Euler, semi-implicit Euler, velocity Verlet, generic RK4, quaternion renormalisation, reusable workspace. |
+| `interp.js` | Clamped 1D/2D table lookup, slopes, smoothstep. |
+| `prng.js` | Deterministic seeded PRNG and string hashing (wind turbulence). |
+| `stats.js` | Running statistics, quantiles, correlation, histogram. |
+
+### `src/frames`
+
+| File | Responsibility |
+| --- | --- |
+| `ellipsoid.js` | WGS84 geometry: radii of curvature, geocentric latitude/radius. |
+| `frames.js` | ECI ↔ ECEF ↔ geodetic ↔ site ENU, Earth rotation angle/rate, site frame creation, position/vector/velocity transforms. |
+
+### `src/world`
+
+| File | Responsibility |
+| --- | --- |
+| `earth.js` | Earth-derived convenience values (circular/escape velocity, periods, ground speed). |
+| `atmosphere-us76.js` | US Standard Atmosphere 1976 with isothermal extrapolation above 86 km; density, pressure, temperature, sound speed, Sutherland viscosity. |
+| `gravity.js` | Central + J2 acceleration and potential. |
+| `wind.js` | Steady/shear/turbulent wind modes, ENU→ECEF, co-rotating air velocity in ECI. |
+| `ephemeris.js` | Low-precision Sun/Moon direction, angular radius, illumination, sidereal angle, Julian date. |
+| `sites.js` | Site registry/schema, site frames, ocean-area and surface-distance helpers. |
+| `sites-node.js` | Node-only JSON loader for `data/sites.json`. |
+
+### `src/parts`
+
+| File | Responsibility |
+| --- | --- |
+| `schema.js` | Parameter schema definition/validation, units, defaults, error formatting. |
+| `provenance.js` | Quantity provenance/confidence/derivation, literature vs estimate vs legacy, SI conversion. |
+| `registry.js` | Part registry keyed by stable ids. |
+| `materials.js` | Material catalog and reference resolution. |
+| `propellants.js` | Propellant catalog, bulk/gas density, mass fractions, volume and mixture split. |
+| `actuators.js` | Actuator kinds/domains, envelope limits, rate/step state, settling. |
+| `engines.js` | Engine definitions, state, ambient-pressure thrust/mass flow, gimbal specs, ignition bookkeeping, capability resolution. |
+| `engine-data.js` | Merlin/Raptor engine data with literature URLs and provenance. |
+| `engine-layout-data.js` | Octaweb/radial/side-booster layout definitions. |
+| `engine-layouts.js` | Layout validation, slot geometry, groups/rings, centroid, engine-part builder. |
+| `rcs.js` | RCS layout builder, wrench from commands, separation pusher. |
+| `rcs-data.js` | Generic GN2 ACS reference layout. |
+| `aero-data.js` | Coefficient sources and axisymmetric/plate profile tables. |
+| `aero-surfaces.js` | Aero-surface primitives, coefficient tables, gap/domain policies, per-surface load evaluation and evidence flags. |
+| `thermal.js` | Thermal nodes, material specific heat, stagnation heating correlations, emissivity/limit reports. |
+| `structures.js` | Structure part builder and mass report from geometry/materials. |
+| `tanks.js` | Tank geometry, propellant state, mass properties, dome membrane forces. |
+| `mass-layers.js` | 3-layer mass report assembly, residuals, formatting. |
+
+### `src/vehicle`
+
+| File | Responsibility |
+| --- | --- |
+| `assembly.js` | Assembly tree: parts, transforms, attachment/detachment, stable ids, revision counter. |
+| `massprops.js` | Local/aggregate mass properties, parallel-axis transforms, inertia validation, cached aggregation. |
+| `feed.js` | Per-tank bipropellant feed: demand/allocation, starvation, crossfeed, loading, mass-cache invalidation. |
+| `stack-builder.js` | Data-driven vehicle construction: stacks, attachments, templates, engine layouts, tanks, RCS, aero surfaces. |
+| `aero.js` | Aggregate vehicle force/moment from every aero surface; drag/lift, optional coefficients, centre of pressure. |
+| `vehicle-report.js` | Vehicle summary: mass, height, thrust, burn, stage breakdown. |
+
+### `src/sim`
+
+| File | Responsibility |
+| --- | --- |
+| `state.js` | `SimState`/body model, id/state validation, mass-property refresh with scale-aware inertia symmetry, COM/root transform, canonical 64-bit FNV state hash (tick, theta0, id, r, v, q, w, mass, COM, inertia). |
+| `core.js` | Fixed-tick pipeline, environment evaluation, force/torque assembly, 2-axis gimbal thrust deflection with slot gating, feed delivered-fraction scaling, KDK translation + RK4 rotation, COM/root kinematic pad hold, hooks. |
+| `aero-binding.js` | Adapts `computeVehicleAero` to the `core.js` aero contract (force/moment about the COM). |
+| `bus.js` | Typed, tick-stamped, source-tagged command queue; validation on enqueue; stable `(tick, seq)` drain; append-only replay log; no truth imports. |
+| `events.js` | Append-only event log plus per-tick physics detector (max-Q, apogee, entry interface, touchdown, staging conditions) and `measureBody`. |
+| `recorder.js` | Telemetry channel registry on the 80 Hz grid, carried-forward slow channels, CSV/JSON export, standard body channels. |
+| `session.js` | S12 flight session: command drain/apply, engine state machines, gimbal actuators with envelope/rate/accel limits, feed tick + delivery/starvation latch, events and recorder hooks. |
+| `runner-node.js` | Loads data, builds a vehicle, creates the sim, runs ticks, prints stable JSON with hash. |
+
+### `tools`
+
+`check-constants.mjs` (no magic physical literals), `check-boundaries.mjs` (import direction),
+`lib/js-lex.mjs` (lexer used by the checkers), `lib/files.mjs` (file discovery), `measure-integrators.mjs`
+(integrator drift evidence), `patch-engine-propellant-id.mjs` (one-off data migration),
+`serve.mjs` (static server).
+
+### `tests`
+
+51 files, 707 assertions. Layout mirrors `src/` (`tests/math`, `tests/parts`, `tests/vehicle`,
+`tests/sim`, `tests/world`, `tests/frames`, `tests/config`, `tests/tools`) with shared
+`tests/harness.mjs`, `tests/helpers.mjs`, `tests/math/approx.mjs`, `tests/runner/run.test.mjs`.
+S11 tests are `tests/sim/state.test.mjs`, `core.test.mjs`, `forces.test.mjs`,
+`runner-node.test.mjs` and `tests/sim/helpers.mjs`; S12 is `tests/sim/s12.test.mjs`.
+
+---
+
+## 6. Simulation tick — exact call map
+
+`stepSimulation(sim)` in `src/sim/core.js`:
+
+```
+1. runHooks('commands')        S12 bus.drain(tick) -> applyCommand()
+2. runHooks('actuators')       S12 engine state machines + gimbal actuators
+3. runHooks('feed')            S08b propellant draw -> sim.engineDelivery; starvation latch
+4. for each body in state.bodies (insertion order):
+     refreshMassProperties(body)   if assembly.revision changed (also during pad hold)
+     if body.constraint.kind === 'padHold':
+        applyPadHold(newTick)      kinematic site pin (COM or root anchor), zero ground-relative motion
+     else:
+        f = assembleForces(sim, body)
+        integrateFree(sim, body, f)
+     validateBody(body)
+5. state.tick += 1
+6. runHooks('events')          S12 max-Q/apogee/entry/touchdown/staging-conditions
+7. runHooks('recorder')        gets the NEW tick state
+```
+
+`assembleForces` (all inputs evaluated **once**, at the start-of-tick state):
+
+```
+refreshMassProperties(body)                  if assembly.revision changed
+evaluateEnvironment:
+  theta = earthRotationAngle(tick, theta0)
+  r_ecef = eciToEcef(r, theta)
+  lla = ecefToGeodetic(r_ecef)
+  atmosphere(atm, alt, deltaT)
+  windAt(windEnu, wind, alt, t)
+  windEnuToEcef / airVelocityEci             co-rotating air + Earth rate
+  v_rel_eci = v_vehicle - v_air
+  v_rel_body = R(q)^T v_rel_eci
+gravityAcceleration(f.gravity, r, {j2})     central + J2, at the COM, no torque
+for each engine part (capabilities.resolvedEngine):
+  flow = config.engineInput(bodyId, partId, tick)        S12 engine state (massFlowFraction)
+  delivered = sim.engineDelivery.get(partId) ?? 1        S12 feed deliveredFraction
+  effective = flow * delivered                           G7: no phantom thrust
+  if slot gimbals: u_local from config.gimbalInput(); u_root = R_engine u_local
+  else: u_root = engine +Z column of pose.matrix
+  T = engineThrust(engine, massFlowFraction=effective, ambientPressure)
+  F = T * u_root, applied at part origin
+  thrustTorque += (p_engine - comRoot) x F
+if config.aero:
+  { forceBody, momentBody } = config.aero(context)
+  (src/sim/aero-binding.js -> vehicle/aero.js computeVehicleAero, momentReference = comRoot)
+accelNonGravEci = R(q) * ((F_thrust + F_aero) / mass)
+torqueBody = thrustTorque + aeroMoment
+```
+
+`integrateFree`:
+
+```
+translation: kick-drift-kick (velocity Verlet)
+  v_half = v + 0.5*DT*(g_start + a_nonGrav)
+  r_new  = r + DT*v_half
+  g_new  = gravityAcceleration(r_new)
+  v_new  = v_half + 0.5*DT*(g_new + a_nonGrav)
+rotation: classical RK4 on y = (q, w), torque frozen
+  I w' = tau - w x (I w)
+  q'   = 0.5 * q * (0, w)
+  renormalize q every tick, then validateBody
+```
+
+`runHeadless` (`runner-node.js`):
+
+```
+read data/vehicles/f9-vehicles.json
+read data/parts/f9b5-structures.json
+buildVehicle(data, vehicleId) -> { assembly, info }
+load data/sites.json -> site.frame
+r, v = siteToEci / siteToEciVelocity (COM offset = [0,0,altitude])
+createSimState -> createBody -> addBody
+createSimulation({ aero: createAeroBinding() }) -> setPadHold unless --free
+stepSimulation x ticks -> hashState
+```
+
+---
+
+## 7. Data flow and trust boundaries
+
+```
+data/*.json ──► stack-builder ──► Assembly tree ──► massprops / engines / aero surfaces
+                                        │
+                                        ▼
+                                    Body (sim/state)
+                                        │
+                    atmosphere + wind + gravity + site frames
+                                        │
+                                        ▼
+                              core.js tick pipeline
+                                        │
+                                        ▼
+                         state + hashState (deterministic)
+```
+
+- Vehicle data is **input**, not physics: the builder validates and wires parts, and the sim
+  reads capabilities from the resulting assembly.
+- Part catalogs embed provenance (`literature`, `published`, `estimate`, `legacy`, `unknown`) and
+  confidence. Coefficient evidence gaps are flagged, not silently interpolated.
+- `data/` and `src/` are trusted repository content. The Google Drive bridge is untrusted input:
+  verify every Gemini claim against this repository before changing code.
+- The mirror intentionally excludes secrets, `.git`, `node_modules`, build output and lockfiles.
+
+---
+
+## 8. Current implementation state
+
+Done and verified:
+
+| Step | Scope |
+| --- | --- |
+| S01 | Repo skeleton, constants policy, tooling. |
+| S02 | Math library (vec3, mat3, quat, geometry, integrators, interp, PRNG, stats). |
+| S03 | WGS84 frames and Earth model. |
+| S04 | US76 atmosphere, wind, ephemeris, sites. |
+| S05 | Parts schema, provenance, registry, materials, propellants. |
+| S06 | Structures, tanks, 3-layer mass model. |
+| S07 | Engines, actuators, layouts, RCS reference model. |
+| S08 | Assembly, mass properties and per-tank bipropellant feed. |
+| S09 | Aero surfaces, vehicle aerodynamics, thermal. |
+| S10 | Vehicle data and stack builder: F9B5, FH, legacy. |
+| S11 | Rigid-body state, force assembly, KDK + RK4 integration, pad hold, headless runner. |
+| S12 | Command bus, events, recorder and the flight-session wiring (engine state machines, gimbal actuators, feed delivery/starvation, clamp release). |
+
+Next:
+
+| Step | Scope (not yet implemented) |
+| --- | --- |
+| S12+ | Open-loop scripted ascent to the staging gates in the headless runner (bus/session primitives exist). |
+| S13 | Staging, multi-body, FH separation, fairing. |
+| S14 | Landing legs, grid fins, RCS actuation, ground/ocean/droneship contact. |
+| S15–S22 | Snapshots/replay, render core, cameras, UI, telemetry, fleet pages, scenery, M1 exit. |
+
+The S11 hooks (`commands`, `actuators`, `feed`, `events`, `recorder`) are now populated by
+`src/sim/session.js` when a flight session is created; without a session they remain empty injection
+points. `config.engineInput` still exists as the low-level throttle input (the session supplies it
+from `stepEngine` state), and `sim.engineDelivery` is the feed's per-engine delivered fraction.
+
+---
+
+## 9. Invariants and conventions (review against these)
+
+1. **Frame:** physics is ECI. `body.r` is COM position [m], `body.v` COM velocity [m/s].
+2. **Attitude:** `body.q` is `[w,x,y,z]`, body → ECI (`v_eci = R(q) v_body`). Body axes are the
+   assembly root axes, `+Z` toward the nose. `body.w` is body-axes angular rate relative to ECI.
+3. **COM vs root:** `body.comRoot` is the COM in root-frame coordinates; the root origin is not
+   the COM. Engine torque uses `engine position - comRoot`.
+4. **Mass:** `body.mass`, full 3×3 inertia about the COM (`body.inertia`, row-major) and its
+   inverse. Refresh from `assembly.massProperties()` whenever `assembly.revision` changes.
+5. **Time:** `state.tick` is an integer at 80 Hz; seconds are always derived via `SECONDS(tick)`.
+6. **Determinism:** no `Math.random`, no `Date`, fixed Map insertion order, `Float64Array` state,
+   sorted ids in `hashState`. The same inputs must produce the same 16-hex-digit hash.
+7. **Units:** SI internally; display conversions only at boundaries. Physical literals live in
+   `config/constants.js` and are enforced by `check-constants`.
+8. **Layering:** imports point from sim → vehicle → parts → world/frames/math/config; enforced by
+   `check-boundaries`. No DOM/Three.js in `src/`.
+9. **Capabilities, not ids:** engines and aero surfaces are discovered by capability; detaching a
+   subtree removes its physics.
+10. **Bridge:** `mirror_code/` is generated and read-only; pending `[Lx]` tickets are immutable;
+    only Gemini issues `CLEAR AND OUT`.
+
+---
+
+## 10. Known limits at this snapshot
+
+From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
+
+- Gravity-gradient torque and aerodynamic heating feedback on the rigid body are not modelled.
+- Gimbal and propellant draw are S12; the session applies engine state machines and gimbal actuator
+  limits. Thrust direction follows the S12 2-axis convention documented in `core.js`.
+- `createVehicleFeed` wires the S10 tank holders to S08b: feed ticks invalidate the assembly and
+  refresh `holder.state`/`holder.masses`. A caller that does not use it keeps constant vehicle mass.
+- Pad hold is a kinematic test/pre-launch constraint, not the S14 contact model; it ignores forces
+  while active. `anchor: 'root'` pins the aft root plane (S12 launch clamps) and refreshes mass/COM
+  during a hold-down burn; the default `'com'` keeps all S11 tests unchanged.
+- Above 86 km the atmosphere is the S04 isothermal extrapolation, not US76.
+- S10 vehicle assumptions remain: engine envelopes/datum, leg hinge, grid-fin mass/area/solidity,
+  RCS pack mass/placement, tank dome data, 3.8 m side-booster spacing, 55% FH core propellant
+  consumption in the initial burn, 15 t reference payload; the FH throttle profile is not modelled.
+- S10 divides stage propellant by catalog mixture ratio; `createVehicleFeed` registers engines whose
+  record leaves O/F unknown with `mixtureRatio: { source: 'propellant-reference' }`, keeping the
+  split consistent and routing each stage's fuel/oxidizer tanks to that stage's liquid engines.
+- Merlin Vacuum dry mass uses a legacy TWR value (`acceptLegacy: true`); published dry-mass
+  targets are unavailable. Sanity tolerances are deliberately broad.
+- Rotation is RK4 on `(q,w)` with torque frozen per tick; translation is KDK. No actuator
+  sub-stepping at 80 Hz was needed. Re-measure if `SIM_HZ` changes or stiffer contact/actuator
+  models are added.
+
+---
+
+## 11. Suggested review focus for Gemini
+
+1. **Force/torque assembly correctness** (`src/sim/core.js`): sign conventions, engine lever arm
+   vs COM, ambient-pressure thrust, 2-axis gimbal rotation and its torque sign, feed
+   `deliveredFraction` scaling, aero force applied about the COM, gravity at the COM.
+2. **Rotation math** (`attitudeDerivative`, `integrateFree`, `math/quat.js`): `q' = 0.5 q⊗(0,ω)`
+   convention, `I w' = τ − ω×(Iω)`, quaternion normalisation and drift.
+3. **Mass-property cache invalidation** (`state.js`, `core.js`, `vehicle/massprops.js`): stale
+   mass/inertia after assembly mutation, singular inertia, symmetry.
+4. **Aero binding** (`sim/aero-binding.js`): air-relative velocity sign and frame, moment reference
+   (`comRoot`), zero-flow behaviour, evidence flags forwarded not swallowed.
+5. **Pad hold** (`applyPadHold`): exact zero ground-relative motion, Earth-rate body rate, attitude
+   composition order, COM vs root anchoring, mass refresh during a hold-down burn, no force leakage.
+6. **Determinism**: iteration order, hash coverage (tick, theta0, id, r, v, q, w, mass, COM, inertia), no hidden
+   state, stable floating-point paths.
+7. **Architecture boundaries** (`tools/check-boundaries.mjs`, `tools/check-constants.mjs`): whether
+   the enforced rules actually match the intended layering, and whether S12/S13 hooks can be added
+   without breaking them.
+8. **Security and trust**: no secrets in the mirror or tickets; vehicle/part data validated before
+   use; bridge content treated as untrusted; no evaluation of bridge-provided code.
+9. **Test adequacy**: whether S11 tests would catch a sign flip, a frame swap, a stale cache or a
+   non-deterministic path — not merely whether they pass.
+10. **Deferred integration risks** documented in §10: S10 propellant ownership vs S08b feed, and
+    the temporary `engineInput` interface that S12 replaces.
+11. **Plan/state conformance** (`PnI/PROJECT-F9_3D_PLAN.md`, `PnI/STATE.md`,
+    `PnI/IMPLEMENTATION_STEPS.md`): whether the code, this map and the ticket agree with the locked
+    decisions, step scope, open issues and verification claims in the original planning documents.

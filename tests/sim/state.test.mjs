@@ -92,8 +92,7 @@ test('state: mass properties refresh from a mutated assembly', () => {
   assert.equal(body.massRevision, assembly.revision);
 });
 
-test('state: hash is order independent, content sensitive and folds -0 into +0', () => {
-  const a = createBody({ id: 'a', massProperties: sphereProps(1), r: [1, 0, 0], v: [0, 1, 0] });
+test('state: hash is order independent, content sensitive and folds -0 into +0', () => {  const a = createBody({ id: 'a', massProperties: sphereProps(1), r: [1, 0, 0], v: [0, 1, 0] });
   const b = createBody({ id: 'b', massProperties: sphereProps(2), r: [0, 2, 0], v: [0, 0, 2] });
 
   const s1 = createSimState({ theta0: 0.5 });
@@ -123,4 +122,23 @@ test('state: hash is order independent, content sensitive and folds -0 into +0',
   addBody(s6h, createBody({ id: 'a', massProperties: sphereProps(1), r: [0, 0, 0], v: [0, 1, 0] }));
   addBody(s6h, b);
   assert.equal(hashState(s5h), hashState(s6h));
+});
+
+test('state: inertia symmetry is scale-aware and the stored tensor is bit-symmetric', () => {
+  // Full-scale inertia: off-diagonals differ by 1e-8, which is above the 1e-12 absolute default but
+  // far inside 1e-9 * scale (~0.5 for 5e8 terms).
+  const tensor = [5e8, 0, 0, 0, 5e8, 1e-8, 0, 0, 5e8];
+  const body = createBody({
+    id: 'heavy',
+    massProperties: { mass: 1.42e6, centerOfMass: [0, 0, 0], inertia: tensor },
+    r: [7e6, 0, 0],
+    v: [0, 0, 0],
+  });
+  assert.equal(body.inertia[1], body.inertia[3]);
+  assert.equal(body.inertia[2], body.inertia[6]);
+  assert.equal(body.inertia[5], body.inertia[7]);
+
+  // A genuinely asymmetric tensor still fails, at any scale.
+  const bad = [5e8, 0, 0, 0, 5e8, 1e5, 0, 0, 5e8];
+  rejects(() => createBody({ id: 'bad', massProperties: { mass: 1, centerOfMass: [0, 0, 0], inertia: bad }, r: [7e6, 0, 0], v: [0, 0, 0] }), 'bad_mass');
 });

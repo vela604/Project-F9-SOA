@@ -2,15 +2,15 @@
 //
 // ---- Tick pipeline (Plan §4.7) -----------------------------------------------------------------------
 // stepSimulation() advances `state.tick` by exactly one and runs, in this order:
-//   1. commands   hooks.commands(sim)   S12 command bus. Not implemented in S11: the hook is empty unless a caller injects one.
-//   2. actuators  hooks.actuators(sim)  S12/S13 (gimbal, throttle lag, fins). Not implemented in S11.
-//   3. feed       hooks.feed(sim)       S08b feed system (propellant draw, mass update). Not implemented in S11:
-//                                       body mass is constant unless the caller changes the assembly and invalidates it.
+//   1. commands   hooks.commands(sim)   S12 command bus (bus.js) drained and applied by the S12 session.
+//   2. actuators  hooks.actuators(sim)  engine state machines and gimbal actuators (S12/S13).
+//   3. feed       hooks.feed(sim)       S08b feed system (propellant draw, mass update) + delivery factors.
 //   4. forces     assembleForces()      gravity, thrust, aerodynamics (wind-relative) -> force at the COM + torque about the COM.
 //   5. integrate  integrateBody()       translation and rotation, or the kinematic pad-hold constraint.
-//   6. events     hooks.events(sim)     S14+ (contact, separation, landing). Not implemented in S11.
-//   7. recorder   hooks.recorder(sim)   called with the state of the NEW tick.
-// Steps 1-3 and 6-7 are injection points only; hooks may be a function or an array of functions, run in order.
+//   6. events     hooks.events(sim)     S12 physics/engine events, S14+ (contact, separation, landing).
+//   7. recorder   hooks.recorder(sim)   called with the state of the NEW tick (S12 channel registry).
+// Steps 1-3 and 6-7 are injection points; hooks may be a function or an array of functions, run in order.
+// `src/sim/session.js` wires the S12 bus/feed/events/recorder to these hooks.
 //
 // ---- Force assembly (everything below is evaluated ONCE per tick, at the start-of-tick state) -----------
 // Gravity   a_g = gravityAcceleration(r) (central + J2, ECI; no centrifugal term). Acts at the COM: no torque.
@@ -18,9 +18,26 @@
 // Thrust    For every part with capabilities.resolvedEngine (S10 engine parts; no id or role is inspected):
 //           F = T * (engine +Z axis in the root frame), applied at the part origin (the engine exit-plane centre, the
 //           S10 convention); torque about the COM = (p_engine - comRoot) x F. T = engineThrust(engine, ...) from S07
-//           with the ambient pressure of the atmosphere model. Gimbal angles are S12; the thrust axis is fixed.
-//           TEMPORARY INPUT INTERFACE (until the S12 command bus): config.engineInput(bodyId, partId, tick) -> throttle
-//           fraction in [0, 1] (the S07 massFlowFraction); the default is 0 for every engine.
+//           with the ambient pressure of the atmosphere model.
+//
+//           Gimbal (S12): config.gimbalInput(bodyId, partId, tick) -> { pitch, yaw } [rad] (default 0,0).
+//           The engine +Z axis is rotated inside the engine part frame by the two angles and then mapped by
+//           the part's body-frame rotation R_engine:
+//               u_local = [ sin(yaw) cos(pitch), -sin(pitch), cos(pitch) cos(yaw) ]
+//               u_root  = R_engine u_local
+//           Sign convention: +pitch tips the thrust toward the engine's -Y axis; +yaw tips it toward +X.
+//           Engines in a fixed slot (`engineSlot.capabilities.gimbal === false`) or without a gimbal record
+//           ignore gimbalInput entirely. Because a sea-level engine sits AFT of the COM (z < 0), +yaw
+//           (+Fx) produces a NEGATIVE pitch torque about the COM: tau_y = (z_engine - z_com) Fx < 0.
+//           The command bus/actuator layer owns rate/accel limits; this layer only applies the angle.
+//
+//           Propellant delivery (S12, G7): sim.engineDelivery is an optional Map engineId -> deliveredFraction
+//           in [0, 1] published by the feed hook. Thrust uses the product
+//               massFlowFraction * deliveredFraction,
+//           so a starved tick cannot produce phantom thrust while the state machine ramps down.
+//           TEMPORARY THROTTLE INPUT: config.engineInput(bodyId, partId, tick) -> throttle fraction in [0, 1]
+//           (the S07 massFlowFraction); the default is 0 for every engine. The S12 session supplies this from
+//           its engine state machines.
 // Aero      config.aero(context) -> { forceBody, momentBody }: force [N] and moment ABOUT THE COM [N m], both in body axes,
 //           for the relative air velocity  v_rel = v_vehicle - v_air  expressed in body axes (never the reverse sign).
 //           The air velocity is Rz(theta) (wind_ecef + w_earth x r_ecef): the atmosphere co-rotates, wind is relative to
@@ -71,6 +88,7 @@ const finite3 = (v) => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length =
  * @param {boolean} [config.j2=true]      J2 gravity (false: point mass)
  * @param {number} [config.deltaT=0]      atmosphere temperature offset [K]
  * @param {Function} [config.engineInput] (bodyId, partId, tick) -> throttle fraction [0, 1]  (temporary, see header)
+ * @param {Function} [config.gimbalInput] (bodyId, partId, tick) -> { pitch, yaw } [rad] (S12, see header)
  * @param {Function} [config.aero]        aerodynamic model (see header)
  * @param {object} [config.hooks]         { commands, actuators, feed, events, recorder }
  */
@@ -82,9 +100,12 @@ export function createSimulation(config = {}) {
       j2: config.j2 !== false,
       deltaT: config.deltaT ?? 0,
       engineInput: config.engineInput ?? (() => 0),
+      gimbalInput: config.gimbalInput ?? (() => null),
       aero: config.aero ?? null,
       hooks: { ...(config.hooks ?? {}) },
     },
+    // S12 feed hook publishes delivered fractions here; absent means "fully delivered".
+    engineDelivery: new Map(),
     scratch: createScratch(),
     rk: createWorkspace(STATE_LEN),
   };
@@ -100,7 +121,7 @@ function createScratch() {
     env: { t: 0, theta: 0, rEcef: v3(), lla: v3(), alt: 0, atm: createAtmosphereState(), windEnu: v3(), windEcef: v3(), vAir: v3(), vRelEci: v3(), vRelBody: v3() },
     forces: { gravity: v3(), thrustBody: v3(), aeroBody: v3(), thrustTorque: v3(), aeroMoment: v3(), accelNonGravEci: v3(), torqueBody: v3() },
     tmp: { a: v3(), b: v3(), c: v3(), vh: v3(), g1: v3(), tauBody: v3(), wd: v3(), wL: v3(), qd: new Float64Array(QUAT_LEN), y: new Float64Array(STATE_LEN) },
-    pad: { e1: Float64Array.of(1, 0, 0), e2: Float64Array.of(0, 1, 0), e3: Float64Array.of(0, 0, 1), c1: v3(), c2: v3(), c3: v3(), m: mat3.create(), zero: v3(), omega: v3() },
+    pad: { e1: Float64Array.of(1, 0, 0), e2: Float64Array.of(0, 1, 0), e3: Float64Array.of(0, 0, 1), c1: v3(), c2: v3(), c3: v3(), m: mat3.create(), zero: v3(), omega: v3(), root: v3() },
   };
 }
 
@@ -123,7 +144,7 @@ function evaluateEnvironment(sim, body) {
   return env;
 }
 
-/** Engines of a body, cached per assembly revision: { id, engine, position (root frame), direction (root frame) }. */
+/** Engines of a body, cached per assembly revision: { id, engine, position, direction, matrix, gimbal }. */
 function engineList(body) {
   const assembly = body.assembly;
   if (!assembly) return [];
@@ -134,7 +155,15 @@ function engineList(body) {
     if (!engine) continue;
     const pose = assembly.transformOf(part.id);
     const m = pose.matrix; // row-major R; the engine +Z axis is the third column
-    engines.push({ id: part.id, engine, position: Float64Array.from(pose.position), direction: Float64Array.of(m[2], m[5], m[8]) });
+    const slotGimbal = part.capabilities?.engineSlot?.capabilities?.gimbal;
+    engines.push({
+      id: part.id,
+      engine,
+      position: Float64Array.from(pose.position),
+      direction: Float64Array.of(m[2], m[5], m[8]), // undeflected, kept for callers/tests
+      matrix: Float64Array.from(m),
+      gimbal: Boolean(engine.gimbalCapable && slotGimbal !== false),
+    });
   }
   body.cache = { revision: assembly.revision, engines };
   return engines;
@@ -160,10 +189,38 @@ export function assembleForces(sim, body) {
   for (const e of engineList(body)) {
     const fraction = sim.config.engineInput(body.id, e.id, sim.state.tick);
     if (!(typeof fraction === 'number' && fraction >= 0 && fraction <= 1)) fail('bad_input', `engineInput(${body.id}, ${e.id}) must be a number in [0, 1], got ${fraction}`);
-    if (fraction === 0) continue;
-    const thrustN = engineThrust(e.engine, { massFlowFraction: fraction, ambientPressurePa: env.atm.p }).thrustN;
+    const delivered = sim.engineDelivery.get(e.id) ?? 1;
+    if (!(typeof delivered === 'number' && delivered >= 0 && delivered <= 1)) fail('bad_input', `engineDelivery(${e.id}) must be a number in [0, 1], got ${delivered}`);
+    const effective = fraction * delivered;
+    if (effective === 0) continue;
+
+    // Undeflected axis is the engine part's +Z column; a gimbal command rotates it in the part frame.
+    let ux = e.direction[0];
+    let uy = e.direction[1];
+    let uz = e.direction[2];
+    if (e.gimbal) {
+      const gimbal = sim.config.gimbalInput(body.id, e.id, sim.state.tick);
+      if (gimbal !== null && gimbal !== undefined) {
+        const pitch = gimbal.pitch ?? 0;
+        const yaw = gimbal.yaw ?? 0;
+        if (!Number.isFinite(pitch) || !Number.isFinite(yaw)) fail('bad_input', `gimbalInput(${body.id}, ${e.id}) must be finite { pitch, yaw } [rad]`);
+        const cp = Math.cos(pitch);
+        const sp = Math.sin(pitch);
+        const cy = Math.cos(yaw);
+        const sy = Math.sin(yaw);
+        const lx = sy * cp;
+        const ly = -sp;
+        const lz = cp * cy;
+        const m = e.matrix; // row-major engine -> root rotation
+        ux = m[0] * lx + m[1] * ly + m[2] * lz;
+        uy = m[3] * lx + m[4] * ly + m[5] * lz;
+        uz = m[6] * lx + m[7] * ly + m[8] * lz;
+      }
+    }
+
+    const thrustN = engineThrust(e.engine, { massFlowFraction: effective, ambientPressurePa: env.atm.p }).thrustN;
     for (let i = 0; i < 3; i += 1) {
-      a[i] = e.direction[i] * thrustN; // F
+      a[i] = (i === 0 ? ux : i === 1 ? uy : uz) * thrustN; // F
       b[i] = e.position[i] - body.comRoot[i]; // lever arm from the COM
     }
     for (let i = 0; i < 3; i += 1) f.thrustBody[i] += a[i];
@@ -246,13 +303,16 @@ function integrateFree(sim, body, f) {
 /**
  * Pin a body to a site (see header). `site` comes from createSiteFrame / the sites registry (`entry.frame`).
  * @param {object} body
- * @param {{site:object, enu?:ArrayLike<number>, qRel?:ArrayLike<number>}} hold  enu: COM offset in the site ENU frame [m];
- *        qRel: body -> site-ENU attitude (default identity: body +Z up).
+ * @param {{site:object, enu?:ArrayLike<number>, qRel?:ArrayLike<number>, anchor?:'com'|'root'}} hold
+ *        enu: COM offset (anchor 'com') or structural root offset (anchor 'root') in the site ENU frame [m];
+ *        qRel: body -> site-ENU attitude (default identity: body +Z up). 'root' keeps z = 0, the aft plane
+ *        bolted to the launch clamps, fixed while propellant drains and the COM shifts.
  */
-export function setPadHold(sim, body, { site, enu = [0, 0, 0], qRel = [1, 0, 0, 0] }) {
+export function setPadHold(sim, body, { site, enu = [0, 0, 0], qRel = [1, 0, 0, 0], anchor = 'com' }) {
   if (!site || !site.ecef || !site.enuFromEcef) fail('bad_hold', 'setPadHold: site must be a site frame (createSiteFrame)');
   if (!finite3(enu)) fail('bad_hold', 'setPadHold: enu must be 3 finite numbers');
-  body.constraint = { kind: 'padHold', site, enu: Float64Array.from(enu), qRel: quat.normalize(new Float64Array(QUAT_LEN), qRel) };
+  if (anchor !== 'com' && anchor !== 'root') fail('bad_hold', `setPadHold: anchor must be 'com' or 'root', got ${String(anchor)}`);
+  body.constraint = { kind: 'padHold', site, enu: Float64Array.from(enu), qRel: quat.normalize(new Float64Array(QUAT_LEN), qRel), anchor };
   applyPadHold(sim, body, sim.state.tick);
   validateBody(body);
 }
@@ -262,11 +322,10 @@ export function clearConstraint(body) {
 }
 
 function applyPadHold(sim, body, tick) {
-  const { site, enu, qRel } = body.constraint;
+  if (body.assembly && body.massRevision !== body.assembly.revision) refreshMassProperties(body);
+  const { site, enu, qRel, anchor = 'com' } = body.constraint;
   const p = sim.scratch.pad;
   const theta = earthRotationAngle(tick, sim.state.theta0);
-  siteToEci(body.r, site, enu, theta);
-  siteToEciVelocity(body.v, site, p.zero, enu, theta);
   siteToEciVector(p.c1, site, p.e1, theta);
   siteToEciVector(p.c2, site, p.e2, theta);
   siteToEciVector(p.c3, site, p.e3, theta);
@@ -274,7 +333,18 @@ function applyPadHold(sim, body, tick) {
   const qEnu = quat.fromMat3(sim.scratch.tmp.qd, p.m);
   quat.multiply(body.q, qEnu, qRel);
   quat.renormalize(body.q, body.q);
+
+  siteToEci(body.r, site, enu, theta);
+  if (anchor === 'root') {
+    // enu is the site position of the structural root origin (z = 0); the COM hangs off it.
+    quat.rotate(p.root, body.q, body.comRoot);
+    for (let i = 0; i < 3; i += 1) body.r[i] += p.root[i];
+  }
   earthAngularVelocity(p.omega);
+  // Exact co-rotating inertial velocity w_earth x r: the body has zero velocity relative to the ground.
+  body.v[0] = -p.omega[2] * body.r[1];
+  body.v[1] = p.omega[2] * body.r[0];
+  body.v[2] = 0;
   quat.rotateInverse(body.w, body.q, p.omega); // the body turns with the Earth
 }
 
@@ -293,6 +363,9 @@ export function stepSimulation(sim) {
   runHooks(sim, 'feed');
   const newTick = sim.state.tick + 1;
   for (const body of sim.state.bodies.values()) {
+    // G5: the feed hook may have drained propellant this tick; refresh BEFORE the constraint branch so
+    // a pre-release pad-hold burn never carries stale mass / COM / inertia (or hashes them).
+    if (body.assembly && body.massRevision !== body.assembly.revision) refreshMassProperties(body);
     if (body.constraint) {
       applyPadHold(sim, body, newTick);
     } else {

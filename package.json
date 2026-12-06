@@ -11,6 +11,8 @@
     "serve": "node tools/serve.mjs",
     "test": "node tests/run.mjs",
     "check": "node tools/check-constants.mjs && node tools/check-boundaries.mjs",
+    "bridge:sync": "node scripts/gemini_bridge_sync.mjs",
+    "bridge:sync:dry": "node scripts/gemini_bridge_sync.mjs --dry-run",
     "bundle": "node ../PnI/tools/bundle.mjs"
   }
 }

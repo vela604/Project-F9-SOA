@@ -47,10 +47,10 @@ test('the filter argument selects files', async () => {
   assert.equal(res.status, 0, res.stdout + res.stderr);
 });
 
-test('package.json is an ES module with the four scripts', () => {
+test('package.json is an ES module with the expected scripts', () => {
   const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.type, 'module');
-  assert.deepEqual(Object.keys(pkg.scripts).sort(), ['bundle', 'check', 'serve', 'test']);
+  assert.deepEqual(Object.keys(pkg.scripts).sort(), ['bridge:sync', 'bridge:sync:dry', 'bundle', 'check', 'serve', 'test']);
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 });

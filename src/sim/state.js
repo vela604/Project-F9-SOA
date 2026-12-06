@@ -12,7 +12,7 @@
 // Time       state.tick is an integer; seconds are derived with SECONDS(tick) from constants.js.
 // Bodies     state.bodies is a Map keyed by id; iteration order is insertion order and is the order every system uses.
 
-import { SECONDS } from '../config/constants.js';
+import { DEFAULTS, SECONDS } from '../config/constants.js';
 import * as quat from '../math/quat.js';
 import * as mat3 from '../math/mat3.js';
 
@@ -53,7 +53,20 @@ function setMassProperties(body, props, label) {
   if (!finiteVec(centerOfMass, 3)) fail('bad_mass', `${label}: centerOfMass must be 3 finite numbers`);
   if (!finiteVec(inertia, 9)) fail('bad_mass', `${label}: inertia must be 9 finite numbers (row-major 3x3 about the COM)`);
   const tensor = Float64Array.from(inertia);
-  if (!mat3.isSymmetric(tensor)) fail('bad_mass', `${label}: inertia tensor must be symmetric`);
+  // Scale-aware symmetry: full-scale vehicles have O(1e8-1e9) kg m^2 inertia terms, where a few
+  // ULP of round-off after R I R^T or a parallel-axis shift is far above an absolute 1e-9. The
+  // relative term is matched to vehicle/massprops.js. After the check the tensor is symmetrised
+  // exactly, so the stored body.inertia is bit-symmetric.
+  const scale = Math.abs(tensor[0]) + Math.abs(tensor[4]) + Math.abs(tensor[8]);
+  if (!mat3.isSymmetric(tensor, DEFAULTS.tolerance.relative * Math.max(1, scale))) {
+    fail('bad_mass', `${label}: inertia tensor must be symmetric`);
+  }
+  const m01 = (tensor[1] + tensor[3]) / 2;
+  const m02 = (tensor[2] + tensor[6]) / 2;
+  const m12 = (tensor[5] + tensor[7]) / 2;
+  tensor[1] = m01; tensor[3] = m01;
+  tensor[2] = m02; tensor[6] = m02;
+  tensor[5] = m12; tensor[7] = m12;
   const inverse = mat3.invert(mat3.create(), tensor); // throws on a singular tensor
   body.mass = mass;
   body.comRoot = Float64Array.from(centerOfMass);
@@ -182,7 +195,7 @@ function mixString(lanes, text) {
   mix(lanes, 0xff);
 }
 
-/** Deterministic 16-hex-digit digest of tick, theta0 and every body's id, r, v, q, w and mass. */
+/** Deterministic 16-hex-digit digest of tick, theta0 and every body's id, r, v, q, w, mass, COM and inertia. */
 export function hashState(state) {
   const lanes = [...LANE_OFFSETS];
   mixNumber(lanes, state.tick);
@@ -192,6 +205,9 @@ export function hashState(state) {
     mixString(lanes, id);
     for (const arr of [b.r, b.v, b.q, b.w]) for (let i = 0; i < arr.length; i += 1) mixNumber(lanes, arr[i]);
     mixNumber(lanes, b.mass);
+    // COM and inertia belong to the state: a propellant drain that shifts either must change the hash.
+    for (let i = 0; i < 3; i += 1) mixNumber(lanes, b.comRoot[i]);
+    for (let i = 0; i < 9; i += 1) mixNumber(lanes, b.inertia[i]);
   }
   return lanes.map((l) => l.toString(16).padStart(8, '0')).join('');
 }

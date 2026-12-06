@@ -35,7 +35,15 @@ import { getEngine, resolveEngine, engineDryMass } from '../parts/engines.js';
 import { getPropellant } from '../parts/propellants.js';
 import { buildRcsLayout } from '../parts/rcs.js';
 import { RCS_LAYOUT_DEFINITIONS } from '../parts/rcs-data.js';
-import { gridFinSurface } from '../parts/aero-surfaces.js';
+import {
+  cylinderSurface,
+  noseSurface,
+  flareSurface,
+  fairingHalfSurface,
+  legSurface,
+  gridFinSurface,
+} from '../parts/aero-surfaces.js';
+import { createFeedSystem } from './feed.js';
 
 export class StackBuilderError extends Error {
   constructor(code, message) {
@@ -149,16 +157,71 @@ function normaliseTankMasses(masses, label) {
   return Object.freeze(out);
 }
 
+/**
+ * Grid-fin surface frame: a -90 deg rotation about the part +Z (chord) axis.
+ * Surface local +Y (span/hinge) then points along part +X (radially outward once the part is
+ * mounted with rotZ(azimuth)), surface local +X (planar normal) along part -Y (tangential), and
+ * local +Z stays the chord/forward axis. A fin thus hinges about the radial axis and its lift is
+ * tangential, which is what generates roll and pitch/yaw control. `spec.gridFin.frame` overrides.
+ */
+const GRIDFIN_RADIAL_HINGE_QUAT = Object.freeze([Math.SQRT1_2, 0, 0, -Math.SQRT1_2]);
+
+/**
+ * Derive the aerodynamic surface(s) of a structure part from its built geometry.
+ * `item.aero === false` opts an internal/shrouded part out (no external skin).
+ * Returns a surface, an array of surfaces, or undefined.
+ */
+function structureAeroSurface(item, built) {
+  if (item.aero === false) return undefined;
+  const p = built.params;
+  const type = built.geometry?.type;
+  if (type === 'cylinder') {
+    return cylinderSurface({ id: 'wall', radius: p.radius, length: p.length });
+  }
+  if (type === 'frustum') {
+    return flareSurface({ id: 'wall', aftRadius: p.aftRadius, forwardRadius: p.forwardRadius, length: p.length });
+  }
+  if (type === 'ogiveCylinder') {
+    const f = p.ringFraction ?? built.geometry?.ringFraction ?? 1;
+    if (f < 1) {
+      return fairingHalfSurface({ id: 'shell', radius: p.radius, cylinderLength: p.cylinderLength, ogiveLength: p.ogiveLength, sectorFraction: f });
+    }
+    return [
+      cylinderSurface({ id: 'wall', radius: p.radius, length: p.cylinderLength }),
+      noseSurface({
+        id: 'ogive',
+        radius: p.radius,
+        length: p.ogiveLength,
+        shape: 'tangent-ogive',
+        frame: { position: [0, 0, p.cylinderLength], orientation: [1, 0, 0, 0] },
+      }),
+    ];
+  }
+  if (type === 'legSet') {
+    const len = p.legLength * Math.cos(p.stowedTilt);
+    return legSurface({
+      id: 'struts',
+      length: len,
+      width: p.legCount * p.outerDiameter,
+      frame: { position: [0, 0, -len], orientation: [1, 0, 0, 0] },
+    });
+  }
+  return undefined;
+}
+
 function structurePart(item, spec, ctx) {
   const definition = ctx.structures.get(spec.structure);
   if (!definition) fail('unknown_structure', `item "${item.id}": no structure definition "${spec.structure}"`);
   const built = buildStructure(definition, spec.params ?? {}, spec.options ?? {});
   const p = built.params;
   const extent = Number.isFinite(p.length) ? p.length : Number.isFinite(p.cylinderLength) && Number.isFinite(p.ogiveLength) ? p.cylinderLength + p.ogiveLength : null;
+  const capabilities = { ...built.capabilities, structureReport: built.report };
+  const aeroSurface = structureAeroSurface(item, built);
+  if (aeroSurface !== undefined) capabilities.aeroSurface = aeroSurface;
   return {
     kind: built.kind,
     massProperties: structureMassProperties(built),
-    capabilities: { ...built.capabilities, structureReport: built.report },
+    capabilities,
     extent,
     shapesHeight: extent !== null,
   };
@@ -203,10 +266,14 @@ function tankPart(item, spec, ctx) {
   }
   const holder = { tank, masses: normaliseTankMasses({ [`${spec.component}Mass`]: massKg }, `item "${item.id}"`), state: null };
   holder.state = createTankStateFromMasses(tank, holder.masses);
+  const capabilities = { propellantTank: holder };
+  if (item.aero !== false) {
+    capabilities.aeroSurface = cylinderSurface({ id: 'wall', radius: tank.params.outerRadius, length: tank.geometry.overallLength });
+  }
   return {
     kind: 'tank',
     massProperties: () => tankMassProperties(tank, holder.state),
-    capabilities: { propellantTank: holder },
+    capabilities,
     extent,
     shapesHeight: true,
   };
@@ -219,8 +286,9 @@ function bodyPart(item, spec) {
     if (!definition) fail('unknown_rcs', `item "${item.id}": no RCS layout "${spec.rcsLayout}"`);
     capabilities.rcsLayout = buildRcsLayout(definition);
   }
-  if (spec.gridFin !== undefined) {
-    capabilities.aeroSurface = gridFinSurface({ id: 'surface', ...spec.gridFin });
+  if (spec.gridFin !== undefined && item.aero !== false) {
+    const defaultFrame = { position: [0, 0, 0], orientation: GRIDFIN_RADIAL_HINGE_QUAT };
+    capabilities.aeroSurface = gridFinSurface({ id: 'surface', frame: defaultFrame, ...spec.gridFin });
   }
   return { kind: spec.kind, massProperties: bodyProperties(spec), capabilities, extent: spec.lengthM, shapesHeight: false };
 }
@@ -344,6 +412,96 @@ export function buildVehicle(data, vehicleId, { structureDefinitions = [] } = {}
     assembly,
     info: { id: vehicle.id, name: vehicle.name, heightM: top - bottom, parts, burns: vehicle.burns ?? [], targets: vehicle.targets ?? [] },
   };
+}
+
+/**
+ * Build a FeedSystem for a built vehicle (S08b <-> S10 integration).
+ *
+ * Every tank part is registered in its stage domain with the propellant it already holds; every
+ * liquid-bipropellant engine is registered in its stage domain and routed to that stage's fuel and
+ * oxidizer tanks. Engines whose record does not establish an O/F are registered with the
+ * propellant catalog's overall-engine reference (`{ source: 'propellant-reference' }`).
+ *
+ * The tank holder (`part.capabilities.propellantTank`) and the feed share ONE source of truth:
+ *   - `part.massSource` reads the feed's live state (so assembly mass properties never go stale),
+ *   - every `feed.tick()` refreshes `holder.state` and `holder.masses`.
+ * @returns {object} the validated FeedSystem (its `tick` is wrapped to sync the holders)
+ */
+export function createVehicleFeed(assembly, info, { crossfeed = false } = {}) {
+  if (!assembly || typeof assembly.get !== 'function' || typeof assembly.invalidateMass !== 'function') {
+    fail('bad_assembly', 'createVehicleFeed: expected an Assembly');
+  }
+  if (!isObject(info) || !Array.isArray(info.parts)) fail('bad_info', 'createVehicleFeed: info.parts is required');
+  const feed = createFeedSystem({ crossfeed });
+  const tanksByStage = new Map();
+  const syncers = [];
+
+  const stageOf = (part, entry, what) => {
+    const stage = part.capabilities?.stage ?? entry.stage;
+    if (typeof stage !== 'string' || stage.length === 0) fail('no_stage', `${what} "${part.id}" has no stage tag`);
+    return stage;
+  };
+
+  for (const entry of info.parts) {
+    const part = assembly.get(entry.id);
+    const holder = part.capabilities?.propellantTank;
+    if (!holder) continue;
+    const stage = stageOf(part, entry, 'tank');
+    feed.addTank({ id: part.id, tank: holder.tank, domain: stage, ...holder.masses });
+    const components = holder.tank.contents.map((c) => c.component);
+    if (!tanksByStage.has(stage)) tanksByStage.set(stage, []);
+    tanksByStage.get(stage).push({ id: part.id, components });
+    // The holder keeps only the fields the vehicle data established (e.g. fuelMass); mirror them.
+    const keys = Object.keys(holder.masses);
+    const sync = () => {
+      const live = feed.getTankState(part.id);
+      holder.state = live;
+      holder.masses = Object.freeze(Object.fromEntries(keys.map((key) => [key, live[key]])));
+    };
+    syncers.push(sync);
+    const feedSource = feed.massSource(part.id);
+    part.massSource = () => {
+      sync();
+      return feedSource();
+    };
+    part.invalidateMass();
+    feed.bindMassTarget(part.id, { assembly, partId: part.id });
+  }
+
+  for (const entry of info.parts) {
+    const part = assembly.get(entry.id);
+    const engine = part.capabilities?.resolvedEngine;
+    if (!engine || engine.kind !== 'liquid-bipropellant') continue;
+    const stage = stageOf(part, entry, 'engine');
+    feed.addEngine({
+      id: part.id,
+      engine,
+      domain: stage,
+      ...(engine.mixtureRatio === null ? { mixtureRatio: { source: 'propellant-reference' } } : {}),
+    });
+    for (const tank of tanksByStage.get(stage) ?? []) {
+      for (const component of tank.components) feed.addRoute({ tankId: tank.id, engineId: part.id, component });
+    }
+  }
+
+  const verdict = feed.validate();
+  if (!verdict.ok) fail('invalid_feed', `createVehicleFeed: ${verdict.errors.map((e) => e.message).join('; ')}`);
+
+  const syncAll = () => {
+    for (const sync of syncers) sync();
+  };
+  // Every mutating feed entry point refreshes the vehicle holders, so assembly mass properties and
+  // summariseVehicle() can never read a stale propellant mass between ticks.
+  for (const name of ['tick', 'loadTank', 'setTankMasses', 'loadMaster']) {
+    if (typeof feed[name] !== 'function') continue;
+    const base = feed[name].bind(feed);
+    feed[name] = (...args) => {
+      const result = base(...args);
+      syncAll();
+      return result;
+    };
+  }
+  return feed;
 }
 
 /**

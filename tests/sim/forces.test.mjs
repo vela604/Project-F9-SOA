@@ -101,7 +101,7 @@ test('aero binding: options are forwarded and deflections may be a function of t
     speedOfSound: 330,
     viscosity: 1.7e-5,
   };
-  const key = collectAeroSurfaces(assembly)[0].key;
+  const key = collectAeroSurfaces(assembly).find((s) => s.surface.kind === 'grid-fin').key;
   const deflection = 0.05;
   let calls = 0;
   const deflections = (ctx) => {
