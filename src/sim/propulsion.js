@@ -62,6 +62,7 @@ export function createPropulsion({ feed = null, acceptLegacyGimbal = true } = {}
       engine: entry.engine,
       state: createEngineState(),
       run: false,
+      starved: false,
       throttle,
       gimbalSpec: spec,
       pitch: spec ? createActuator(spec) : null,
@@ -152,7 +153,28 @@ export function createPropulsion({ feed = null, acceptLegacyGimbal = true } = {}
       for (const runtime of engines.values()) states[runtime.engineId] = runtime.state;
     }
     const result = feed.tick(DT, states);
-    for (const event of result.events) emit(sim, `propellant.${event.type}`, event.data ?? event, 'sim');
+    const byEngine = new Map();
+    for (const engines of byBody.values()) for (const runtime of engines.values()) byEngine.set(runtime.engineId, runtime);
+    for (const event of result.events) {
+      if (event.type === 'starvation') continue; // reported once per starvation episode below
+      emit(sim, `propellant.${event.type}`, event.data ?? event, 'sim');
+    }
+    for (const allocation of result.allocations) {
+      const runtime = byEngine.get(allocation.engineId);
+      if (!runtime) continue;
+      if (allocation.status === 'starved') {
+        if (!runtime.starved) {
+          runtime.starved = true;
+          emit(sim, 'propellant.starvation', {
+            engineId: allocation.engineId, bodyId: runtime.bodyId,
+            deliveredFraction: allocation.deliveredFraction,
+            requested: allocation.requested, delivered: allocation.delivered,
+          }, 'sim');
+        }
+      } else if (runtime.starved) {
+        runtime.starved = false;
+      }
+    }
     for (const request of result.shutdownRequests) {
       const engineId = request.engineId;
       for (const engines of byBody.values()) {
@@ -169,6 +191,28 @@ export function createPropulsion({ feed = null, acceptLegacyGimbal = true } = {}
 
   function emit(sim, type, data, source) {
     sim.events?.emit(type, data, { tick: sim.state.tick, source });
+  }
+
+  /** Move engine runtimes to another body id (separation, S13), keeping their states. */
+  function moveEngines(fromBodyId, toBodyId, engineIds) {
+    const from = byBody.get(fromBodyId);
+    if (!from) return [];
+    let to = byBody.get(toBodyId);
+    if (!to) {
+      to = new Map();
+      byBody.set(toBodyId, to);
+    }
+    const moved = [];
+    for (const engineId of engineIds) {
+      const runtime = from.get(engineId);
+      if (!runtime) continue;
+      from.delete(engineId);
+      runtime.bodyId = toBodyId;
+      to.set(engineId, runtime);
+      moved.push(engineId);
+    }
+    if (from.size === 0) byBody.delete(fromBodyId);
+    return moved;
   }
 
   /** Core engineInput: the flow fraction the engine reached in this tick's actuator stage. */
@@ -201,5 +245,5 @@ export function createPropulsion({ feed = null, acceptLegacyGimbal = true } = {}
     return Object.freeze(rows.map((row) => Object.freeze(row)));
   }
 
-  return Object.freeze({ handlers, actuators, feedTick, throttle, gimbal, snapshot, ensure, runtimeOf });
+  return Object.freeze({ handlers, actuators, feedTick, throttle, gimbal, snapshot, ensure, runtimeOf, moveEngines });
 }

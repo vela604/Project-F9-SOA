@@ -30,6 +30,7 @@ export const ASCENT_PROGRAM = Object.freeze({
   verticalHoldS: 12,
   pitchEndS: 150,
   targetPitchDeg: 72,
+  initialPitchDeg: 0,
   controlHz: GUIDANCE_HZ,
   pitchGain: 1.8,
   rateGain: 3.2,
@@ -40,9 +41,10 @@ const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 
 /** Target pitch from vertical [rad] at mission time t [s]. */
 export function targetPitch(t, program) {
-  if (t <= program.verticalHoldS) return 0;
+  const base = program.initialPitchDeg * DEG;
+  if (t <= program.verticalHoldS) return base;
   const span = Math.max(program.pitchEndS - program.verticalHoldS, Number.EPSILON);
-  return program.targetPitchDeg * DEG * smoothstep(clamp((t - program.verticalHoldS) / span, 0, 1));
+  return base + program.targetPitchDeg * DEG * smoothstep(clamp((t - program.verticalHoldS) / span, 0, 1));
 }
 
 const scratch = {
@@ -86,13 +88,13 @@ const BODY_Z = Float64Array.of(0, 0, 1);
  * @param {string[]} options.stageTags stage tags that ignite at liftoff
  * @param {object} [options.program]  overrides for ASCENT_PROGRAM
  */
-export function createAscentScript({ bus, assembly, bodyId, stageTags, program: override = {} } = {}) {
+export function createAscentScript({ bus, assembly, bodyId, stageTags, program: override = {}, ignite = true, releaseClamps = true } = {}) {
   if (!bus || typeof bus.send !== 'function') throw new TypeError('createAscentScript: needs a command bus');
   if (!assembly || typeof assembly.nodes?.values !== 'function') throw new TypeError('createAscentScript: needs an assembly');
   if (typeof bodyId !== 'string' || bodyId.length === 0) throw new TypeError('createAscentScript: bodyId must be a non-empty string');
   if (!Array.isArray(stageTags) || stageTags.length === 0) throw new TypeError('createAscentScript: stageTags must be a non-empty array');
   const program = Object.freeze({ ...ASCENT_PROGRAM, ...override });
-  for (const key of ['throttle', 'holdDownS', 'verticalHoldS', 'pitchEndS', 'targetPitchDeg', 'controlHz', 'pitchGain', 'rateGain']) {
+  for (const key of ['throttle', 'holdDownS', 'verticalHoldS', 'pitchEndS', 'targetPitchDeg', 'initialPitchDeg', 'controlHz', 'pitchGain', 'rateGain']) {
     if (typeof program[key] !== 'number' || !Number.isFinite(program[key])) throw new TypeError(`createAscentScript: program.${key} must be a finite number`);
   }
   if (!(program.pitchEndS > program.verticalHoldS)) throw new RangeError('createAscentScript: pitchEndS must be greater than verticalHoldS');
@@ -120,7 +122,8 @@ export function createAscentScript({ bus, assembly, bodyId, stageTags, program: 
 
   const everyTicks = Math.max(1, Math.round(SIM_HZ / program.controlHz));
   let started = false;
-  let released = false;
+  let stopped = false;
+  let released = !releaseClamps;
   let lastGimbal = null;
 
   function sendGimbal(sim, pitch, yaw) {
@@ -175,16 +178,19 @@ export function createAscentScript({ bus, assembly, bodyId, stageTags, program: 
 
   /** Command hook: runs before bus.dispatch, so commands for this tick apply now. */
   function hook(sim) {
+    if (stopped) return;
     const body = getBody(sim.state, bodyId);
     const tick = sim.state.tick;
     const t = SECONDS(tick);
     if (!started) {
       started = true;
-      for (const { id } of engines) {
-        bus.send('engine.run', { bodyId, engineId: id, run: true, throttle: program.throttle }, { tick, source: 'script' });
+      if (ignite) {
+        for (const { id } of engines) {
+          bus.send('engine.run', { bodyId, engineId: id, run: true, throttle: program.throttle }, { tick, source: 'script' });
+        }
       }
     }
-    if (!released && t >= program.holdDownS) {
+    if (releaseClamps && !released && t >= program.holdDownS) {
       released = true;
       bus.send('clamps.release', { bodyId }, { tick, source: 'script' });
     }
@@ -205,6 +211,8 @@ export function createAscentScript({ bus, assembly, bodyId, stageTags, program: 
   return Object.freeze({
     hook,
     diagnostics,
+    stop() { stopped = true; },
+    get stopped() { return stopped; },
     program,
     engines: Object.freeze(engines.map((e) => Object.freeze({ id: e.id, gimballed: e.gimballed }))),
     get released() { return released; },

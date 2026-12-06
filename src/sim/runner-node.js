@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { SECONDS, TICKS } from '../config/constants.js';
+import { DEG } from '../config/units.js';
 import { earthRotationAngle, siteToEci, siteToEciVelocity } from '../frames/frames.js';
 import { createSitesRegistry } from '../world/sites.js';
 import { buildVehicle } from '../vehicle/stack-builder.js';
@@ -26,10 +27,12 @@ import { createAeroBinding } from './aero-binding.js';
 import { createCommandBus } from './bus.js';
 import { coreCommandHandlers, createSimulation, flightState, setPadHold, stepSimulation } from './core.js';
 import { createEventLog } from './events.js';
-import { createAscentScript } from './ascent-script.js';
+import { createAscentScript, targetPitch } from './ascent-script.js';
 import { createPropulsion } from './propulsion.js';
 import { createRecorder, flightChannels } from './recorder.js';
-import { addBody, createBody, createSimState, hashState } from './state.js';
+import { createSelfChecks } from './selfchecks.js';
+import { createSeparationController, planSeparation } from './separation.js';
+import { addBody, createBody, createSimState, getBody, hashState } from './state.js';
 
 const VEHICLES_FILE = fileURLToPath(new URL('../../data/vehicles/f9-vehicles.json', import.meta.url));
 const STRUCTURES_FILE = fileURLToPath(new URL('../../data/parts/f9b5-structures.json', import.meta.url));
@@ -231,6 +234,186 @@ export function runAscent(options = {}) {
   };
 }
 
+/**
+ * Staged, multi-body ascent (S13): fly the vehicle, separate every stage the vehicle data drops,
+ * ignite the next stage, split the fairing, and run self-checks throughout.
+ *
+ * Separation timing comes from the vehicle data: when the current burn's stage propellant is
+ * (almost) exhausted, the next burn's `dropBefore` tags separate. Tags other than the fairing are
+ * detached through the command bus (`stage.separate`); the fairing splits `fairingDelayS` after the
+ * upper stage ignites. Returns the event log, the body list, the last self-check report and the
+ * command log for replay.
+ */
+export function runStagedAscent(options = {}) {
+  const {
+    vehicleId = 'f9b5',
+    siteId = 'launch-f9-fl',
+    theta0 = 0,
+    maxTicks = TICKS(200),
+    propellantEndFraction = 0.01,
+    fairingDelayS = 8,
+    includeCommands = false,
+    includeRecorder = false,
+    withInternals = false,
+    replay = null,
+    program: programOverride = {},
+    vehicleFile = VEHICLES_FILE,
+    structuresFile = STRUCTURES_FILE,
+    sitesFile = SITES_FILE,
+  } = options;
+  if (!Number.isSafeInteger(maxTicks) || maxTicks < 1) throw new RangeError(`runStagedAscent: maxTicks must be a positive integer, got ${maxTicks}`);
+
+  const data = loadVehicleFile(vehicleFile);
+  const built = buildVehicle(data, vehicleId, { structureDefinitions: loadStructureDefinitionsNode(structuresFile) });
+  const site = loadSitesFile(sitesFile).get(siteId).frame;
+  const burns = built.info.burns;
+  if (!burns || burns.length === 0) throw new Error(`runStagedAscent: vehicle "${vehicleId}" declares no burns`);
+  const stageTags = [...burns[0].burning];
+
+  const theta = earthRotationAngle(0, theta0);
+  const r = siteToEci(new Float64Array(3), site, new Float64Array(3), theta);
+  const v = siteToEciVelocity(new Float64Array(3), site, new Float64Array(3), new Float64Array(3), theta);
+  const state = createSimState({ theta0 });
+  const body = createBody({ id: vehicleId, assembly: built.assembly, r, v });
+  addBody(state, body);
+
+  const wiring = wirePropellantFeed(built.assembly);
+  const plant = createPropulsion({ feed: wiring.feed });
+  const separation = createSeparationController({ feed: wiring.feed, plant });
+  const events = createEventLog();
+  const recorder = createRecorder({ channels: flightChannels() });
+  const bus = createCommandBus({ handlers: { ...coreCommandHandlers(), ...plant.handlers, ...separation.handlers } });
+  const selfChecks = createSelfChecks({ feed: wiring.feed });
+
+  const tankPropellant = (tags) => wiring.feed.snapshot().tanks
+    .filter((tank) => tags.includes(tank.domain))
+    .reduce((sum, tank) => sum + tank.propellantMassKg, 0);
+  const initialPropellant = new Map();
+  for (const burn of burns) for (const tag of burn.burning) if (!initialPropellant.has(tag)) initialPropellant.set(tag, tankPropellant([tag]));
+
+  let phase = 0;
+  let activeBodyId = vehicleId;
+  let activeAssembly = built.assembly;
+  const firstScript = createAscentScript({ bus, assembly: activeAssembly, bodyId: activeBodyId, stageTags, program: programOverride });
+  let script = replay === null ? firstScript : null;
+  let pendingSeparation = null;
+  let fairingSent = false;
+  let upperStageStartTick = null;
+
+  const sim = createSimulation({
+    state,
+    aero: createAeroBinding(),
+    events,
+    engineInput: plant.throttle,
+    engineGimbal: plant.gimbal,
+    hooks: {
+      commands: [() => { if (script) script.hook(sim); }, bus.dispatch],
+      actuators: plant.actuators,
+      feed: plant.feedTick,
+      events: (s) => { if (s.state.tick % 8 === 0) selfChecks.hook(s); },
+      recorder: recorder.sample,
+    },
+  });
+  setPadHold(sim, body, { site });
+  if (replay !== null) bus.replay(replay);
+
+  const burnFinished = (burn) => {
+    const remaining = tankPropellant(burn.burning);
+    const initial = burn.burning.reduce((sum, tag) => sum + (initialPropellant.get(tag) ?? 0), 0);
+    return initial > 0 && remaining <= propellantEndFraction * initial;
+  };
+
+  const driftTags = (next) => (next?.dropBefore ?? []).filter((tag) => tag !== 'fairing');
+
+  for (let i = 0; i < maxTicks; i += 1) {
+    stepSimulation(sim);
+    const tick = sim.state.tick;
+    if (pendingSeparation !== null) {
+      // The separation commands were dispatched during this step: continue as the right body.
+      if (pendingSeparation.mode === 'root-leaves') {
+        activeBodyId = pendingSeparation.newBodyIds[0];
+        activeAssembly = getBody(sim.state, activeBodyId).assembly;
+        phase = pendingSeparation.nextPhase;
+        const nextTags = burns[phase].burning;
+        script?.stop();
+        const pitchNow = script ? targetPitch(SECONDS(tick), script.program) / DEG : 0;
+        script = replay === null
+          ? createAscentScript({
+            bus, assembly: activeAssembly, bodyId: activeBodyId, stageTags: nextTags,
+            ignite: true, releaseClamps: false,
+            program: { initialPitchDeg: pitchNow, targetPitchDeg: 0, verticalHoldS: 0, pitchEndS: 1, holdDownS: 0 },
+          })
+          : null;
+        upperStageStartTick = tick;
+      } else {
+        phase = pendingSeparation.nextPhase;
+      }
+      pendingSeparation = null;
+    }
+
+    const nextBurn = burns[phase + 1];
+    if (pendingSeparation === null && nextBurn && burnFinished(burns[phase])) {
+      const tags = driftTags(nextBurn);
+      if (tags.length > 0) {
+        const plan = planSeparation(activeAssembly, tags);
+        const newBodyIds = plan.partIds.map((partId) => `${vehicleId}-${plan.mode === 'root-leaves' ? 'upper' : partId}`);
+        for (let k = 0; k < plan.partIds.length; k += 1) {
+          bus.send('stage.separate', { bodyId: activeBodyId, partId: plan.partIds[k], newBodyId: newBodyIds[k] }, { tick, source: 'script' });
+        }
+        pendingSeparation = { mode: plan.mode, partIds: plan.partIds, newBodyIds, nextPhase: phase + 1, sentTick: tick };
+      } else {
+        phase += 1;
+      }
+    }
+
+    if (!fairingSent && upperStageStartTick !== null && SECONDS(tick - upperStageStartTick) >= fairingDelayS) {
+      const halves = [...activeAssembly.nodes.values()]
+        .filter((part) => part.capabilities?.stage === 'fairing' && part.parent && part.parent.capabilities?.stage !== 'fairing')
+        .map((part) => part.id);
+      if (halves.length === 2) {
+        bus.send('fairing.split', { bodyId: activeBodyId, partIds: halves, newBodyIds: halves.map((_, index) => `${vehicleId}-fairing-${index + 1}`) }, { tick, source: 'script' });
+      }
+      fairingSent = true;
+    }
+
+    if (pendingSeparation === null && !burns[phase + 1] && burnFinished(burns[phase])) break;
+  }
+
+  const eventCounts = {};
+  for (const entry of events.entries) eventCounts[entry.type] = (eventCounts[entry.type] ?? 0) + 1;
+  const separationEvents = events.list({ type: 'separation' });
+  const bodies = [...sim.state.bodies.values()].map((each) => {
+    const flight = flightState(sim, each);
+    return { id: each.id, massKg: each.mass, parts: each.assembly?.size ?? 0, altitudeM: flight.altitudeM, speedMps: flight.speedMps };
+  });
+  const maxQ = events.first('max_q');
+  return {
+    vehicleId,
+    siteId,
+    phase,
+    ticks: state.tick,
+    seconds: SECONDS(state.tick),
+    bodies,
+    separations: separationEvents.map((entry) => ({ tick: entry.tick, ...entry.data })),
+    separationCount: separationEvents.length,
+    maxSeparationMomentumErrorRel: separationEvents.reduce((max, entry) => Math.max(max, entry.data.momentumErrorRel ?? 0), 0),
+    maxSeparationMassErrorRel: separationEvents.reduce((max, entry) => Math.max(max, entry.data.massErrorRel ?? 0), 0),
+    fairingSplit: fairingSent,
+    massKg: body.mass,
+    totalMassKg: bodies.reduce((sum, each) => sum + each.massKg, 0),
+    altitudeM: flightState(sim, body).altitudeM,
+    selfCheck: selfChecks.last,
+    maxQPa: maxQ?.data.dynamicPressurePa ?? null,
+    maxQSeconds: maxQ ? SECONDS(maxQ.tick) : null,
+    eventCounts,
+    hash: hashState(state),
+    commandCount: bus.log.length,
+    commands: includeCommands ? bus.log : undefined,
+    telemetry: includeRecorder ? recorder.toJSON() : undefined,
+    internals: withInternals ? { sim, plant, feed: wiring.feed, bus, events, separation } : undefined,
+  };
+}
+
 function usage() {
   return [
     'Usage: node src/sim/runner-node.js [options]',
@@ -244,6 +427,7 @@ function usage() {
     '  --no-j2         point-mass gravity instead of central + J2',
     '  --no-aero       do not attach the S09 aero adapter',
     '  --ascent        scripted ascent (see runAscent) instead of a short headless run',
+    '  --staged-ascent staged, multi-body ascent with separations and self-checks (see runStagedAscent)',
     '  --max-ticks N   ascent: give up after N ticks (default TICKS(400))',
     '  --hold-down S   ascent: seconds to hold the clamps after ignition',
     '  --pitch-deg D   ascent: pitch-over target from vertical [deg]',
@@ -262,6 +446,7 @@ export function parseArgs(argv) {
     else if (arg === '--no-j2') options.j2 = false;
     else if (arg === '--no-aero') options.aero = false;
     else if (arg === '--ascent') options.ascent = true;
+    else if (arg === '--staged-ascent') options.stagedAscent = true;
     else if (arg === '--vehicle') options.vehicleId = argv[(i += 1)];
     else if (arg === '--site') options.siteId = argv[(i += 1)];
     else if (arg === '--ticks') options.ticks = Number(argv[(i += 1)]);
@@ -292,6 +477,12 @@ if (isMain()) {
       void help;
       const summary = runAscent(ascentOptions);
       delete summary.events;
+      console.log(JSON.stringify(summary));
+    } else if (options.stagedAscent) {
+      const { stagedAscent, help, ...stagedOptions } = options;
+      void stagedAscent;
+      void help;
+      const summary = runStagedAscent(stagedOptions);
       console.log(JSON.stringify(summary));
     } else {
       delete options.help;

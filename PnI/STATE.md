@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S13 — Staging, multi-body, FH separation, fairing (S12 complete and pushed)
+**Current step:** S14 — Landing hardware & contact (S13 complete and pushed)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -27,7 +27,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S10    Vehicle data & stack builder                     done
   S11    Rigid-body core                                  done
   S12    Bus, events, recorder, scripted ascent           done
-  S13    Staging, multi-body, FH separation, fairing      todo
+  S13    Staging, multi-body, FH separation, fairing      done
   S14    Landing hardware & contact                       todo
   S15    Snapshots, cheat, fast-forward                   todo
   S16    Render core                                      todo
@@ -111,6 +111,23 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     bit-identical across runs and replays bit-identically from the command log. Tests:
     `npm test` 720/720 (55 files); constants 59 files/0 problems; boundaries 53 files/
     0 problems. S12 is done.
+
+-   **S13:** Staging is delivered. `sim/separation.js` turns a subtree into an independent body
+    (root pose from the parent transform, rigid-body velocity field about the parent COM, parent
+    COM/r/v re-derived so the root pose does not move, optional pusher impulse, feed tank rebind,
+    propulsion runtime migration) and checks total mass and linear momentum before/after every
+    cut (`massErrorRel`, `momentumErrorRel` thrown above 1e-9). `planSeparation()` covers both
+    shapes in the data: root-leaves (F9/FH continue below the dropped stage tag, so the interstage
+    stays with the booster) and children-leave (FH side boosters, fairing halves).
+    `sim/selfchecks.js` checks the S11 body contract, unit quaternions, assembly-vs-body mass
+    (stale cache detection) and feed tank bounds, and throws on the first failing tick.
+    `runAscent`'s rig grew `runStagedAscent()` + `--staged-ascent`: burn-driven staging from the
+    vehicle data, upper-stage ignition script, fairing split 8 s after upper-stage ignition, and
+    self-checks every 8 ticks. F9B5 separates upper stack + two fairing halves at T+152.4 s and
+    T+160.4 s (4 bodies); Falcon Heavy drops both side boosters, the core and the fairing
+    (5 separations, 6 bodies). Worst momentum error 2.7e-16 (F9) / 4.5e-17 (FH), mass error
+    ~2e-16; every self-check passes. Tests: `npm test` 731/731 (58 files); constants 61 files/
+    0 problems; boundaries 55 files/0 problems. S13 is done.
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -367,6 +384,29 @@ the tests pass.
 -   The scripted ascent uses full throttle throughout; the real F9 throttle bucket through max-Q
     is not modelled.
 
+### S13 --- staging limits and modelling choices
+
+-   Stage timing is propellant-driven, not a flight profile: the next burn's `dropBefore` tags
+    separate when the current burn's tanks reach `propellantEndFraction` (1%) of their initial load.
+    The runner does not model core throttling, so on Falcon Heavy the centre core empties together
+    with the boosters and separates one tick after them (T+152.4 s / T+152.5 s). A real profile
+    (booster separation at ~T+140 s, core at ~T+190 s) needs the S12 script or a future guidance
+    layer to command throttle buckets; the separation code itself does not change.
+-   Separation has no contact/collision model and no separation springs: the optional `impulse`
+    pusher is available but the staged runner passes none, so parts part with the parent's
+    rigid-body velocity (relative speed 0). Gap/jettison dynamics, tip-off rates and plume loads
+    are out of scope for M1.
+-   Detached bodies keep their parent's angular velocity and COM frame; the parent's new COM is
+    re-derived from the remaining assembly and its r/v are recomputed so the root pose is
+    continuous (checked in `tests/sim/separation.test.mjs`).
+-   The fairing splits a fixed 8 s after upper-stage ignition, regardless of altitude/q; the
+    real constraint (q-alpha and altitude) is S22 validation work.
+-   `propellant.starvation` is emitted once per starvation episode per engine (re-armed when the
+    feed delivers again) instead of every tick of the shutdown transient.
+-   The staged run stops at `maxTicks` or when the last burn's tanks are empty; the CLI default is
+    200 s, so the F9 upper stage is still burning when it stops. Orbit insertion and SECO are not
+    modelled yet (S22).
+
 ### S06 --- remaining engineering qualification limits
 
 -   S06a tank models do not establish full pressure-vessel
@@ -568,6 +608,17 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-06 · S13 · separation, multi-body, staged ascents, self-checks
+
+Did: added `sim/separation.js` (subtree → body with rigid-body kinematics, momentum/mass checks,
+feed rebind, engine migration, `planSeparation`), `sim/selfchecks.js` (body/assembly/feed checks,
+throwing hook) and `plant.moveEngines`; the bus gained validated `stage.separate` and
+`fairing.split` commands; `runStagedAscent()` + `--staged-ascent` fly F9B5 and Falcon Heavy through
+every separation in the vehicle data, with an upper-stage ignition script and an 8 s fairing timer.
+Contracts: a cut keeps the parent root pose fixed (parent COM/r/v re-derived), detached velocity =
+parent rigid-body field at its COM, and no mass or momentum is created. Tests: `npm test` 731/731
+(58 files); constants 61/0; boundaries 55/0. Next: S14 landing hardware and contact.
 
 ### 2026-12-06 · S12 · command bus, events, recorder, feed wiring, scripted ascent
 

@@ -84,6 +84,20 @@ const DEFINITIONS = Object.freeze({
     requireKeys(payload, ['bodyId'], 'clamps.release');
     return out;
   },
+  'stage.separate': (payload) => {
+    const out = { bodyId: requireId(payload, 'bodyId'), partId: requireId(payload, 'partId'), newBodyId: requireId(payload, 'newBodyId') };
+    requireKeys(payload, ['bodyId', 'partId', 'newBodyId'], 'stage.separate');
+    return out;
+  },
+  'fairing.split': (payload) => {
+    const out = { bodyId: requireId(payload, 'bodyId') };
+    if (!Array.isArray(payload.partIds) || payload.partIds.length !== 2) fail('bad_payload', 'partIds', 'must be an array of two part ids');
+    if (!Array.isArray(payload.newBodyIds) || payload.newBodyIds.length !== 2) fail('bad_payload', 'newBodyIds', 'must be an array of two body ids');
+    out.partIds = payload.partIds.map((id) => requireId({ partId: id }, 'partId'));
+    out.newBodyIds = payload.newBodyIds.map((id) => requireId({ bodyId: id }, 'bodyId'));
+    requireKeys(payload, ['bodyId', 'partIds', 'newBodyIds'], 'fairing.split');
+    return out;
+  },
 });
 
 function requireKeys(payload, allowed, type) {
