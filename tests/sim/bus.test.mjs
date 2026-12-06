@@ -19,7 +19,7 @@ function recordingBus() {
 const throttle = { bodyId: 'v', engineId: 'e1', throttle: 0.5 };
 
 test('bus: only the documented command types exist and each payload is validated strictly', () => {
-  assert.deepEqual([...COMMAND_TYPES].sort(), ['clamps.release', 'engine.gimbal', 'engine.run', 'engine.throttle', 'fairing.split', 'stage.separate']);
+  assert.deepEqual([...COMMAND_TYPES].sort(), ['clamps.release', 'engine.gimbal', 'engine.run', 'engine.throttle', 'fairing.split', 'gridfin.set', 'legs.deploy', 'rcs.set', 'stage.separate']);
   assert.deepEqual([...COMMAND_SOURCES], ['manual', 'script', 'cheat', 'guidance']);
   const { bus } = recordingBus();
   const code = (fn) => {

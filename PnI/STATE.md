@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S14 — Landing hardware & contact (S14a contact done and pushed; S14b actuators next)
+**Current step:** S15 — Snapshots, replay, cheat, fast-forward, scenarios (S14 complete and pushed)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -28,7 +28,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S11    Rigid-body core                                  done
   S12    Bus, events, recorder, scripted ascent           done
   S13    Staging, multi-body, FH separation, fairing      done
-  S14    Landing hardware & contact                       in-progress
+  S14    Landing hardware & contact                       done
   S15    Snapshots, cheat, fast-forward                   todo
   S16    Render core                                      todo
   S17    Cameras, local & planet view                     todo
@@ -138,8 +138,15 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     upright (206 ticks, peak leg load 628 kN, no crash); legs up crashes with `hull_contact`; a
     3 m drop crashes with `vertical_speed`. The leg data now places deployed pads below the aft
     plane (10 m strut at 0.64 rad; basis recorded in the part's calibration note). Tests:
-    `npm test` 736/736 (59 files); constants 62 files/0; boundaries 56 files/0. S14b (legs deploy
-    actuators, per-fin grid fins, 3D RCS) is pending.
+    `npm test` 736/736 (59 files); constants 62 files/0; boundaries 56 files/0.
+    S14b adds `sim/controls.js`: one actuator per leg set and per grid fin (S07 model,
+    CONTROL limits), `legs.deploy`/`gridfin.set`/`rcs.set` commands with strict payloads, the S07
+    `rcsWrench` for the current duties, and a flat-plate grid-fin normal force (2*pi per rad on the
+    fin's normal reference area) along the fin's tangential direction. The mean leg position is
+    `body.legsDeploy`, which a contact model can read through `deploy: () => body.legsDeploy`.
+    Tests cover deployment to the stop with contact geometry following, fin torque sign, the RCS
+    wrench matching the S07 result, and handler-side refusals. `npm test` 741/741 (60 files);
+    constants 63/0; boundaries 57/0. S14 is done.
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -396,7 +403,7 @@ the tests pass.
 -   The scripted ascent uses full throttle throughout; the real F9 throttle bucket through max-Q
     is not modelled.
 
-### S14 --- contact limits and modelling choices
+### S14 --- contact and control-hardware limits and modelling choices
 
 -   Surfaces are flat local ENU patches at the site's geodetic height (pad, landing zone, static
     droneship deck). Earth curvature over a touchdown footprint and droneship heave/pitch are not
@@ -413,6 +420,18 @@ the tests pass.
     leg stroke limits and buckling are not modelled beyond the overload force check.
 -   The drop test uses an empty-tank vehicle (no propellant mass) and zero aero; it is a contact
     test, not a landing guidance demo.
+-   Leg and fin actuator envelopes are assumptions (CONTROL): legs 0.35/s and 1/s^2, fins
+    +-0.35 rad at 1.5 rad/s and 20 rad/s^2. Deployment/deflection is rate/accel limited by the S07
+    model; hinge locks, leg stroke limits and fin stall are not modelled.
+-   The grid-fin force model is a control-sign flat plate (q * A_normal * 2*pi * delta along the
+    station's tangential direction). It is not validated grid-fin aerodynamics (no lattice
+    interference, transonic or hinge-moment data), and the fin's own drag/lift is not added to
+    the S09 aero forces; only the commanded control force is.
+-   RCS wrenches are evaluated at vacuum: the cold-gas thruster records have no established nozzle
+    exit area and `engineThrust` refuses Pa > 0 without it. Cold-gas thrust is pressure-independent
+    in this model. PWM/valve dynamics stay unmodelled (the S07 RCS contract already says so).
+-   Controls are per body; a separated part keeps its own actuators and duties. No guidance
+    layer uses them yet (M2).
 
 ### S13 --- staging limits and modelling choices
 
@@ -638,6 +657,15 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-06 · S14b · legs deploy, per-fin grid fins, 3D RCS
+
+Did: added `sim/controls.js` (S07 actuators for leg sets and grid fins, per-fin `gridfin.set`,
+leg `legs.deploy`, `rcs.set` duties through `rcsWrench`, grid-fin normal force from dynamic
+pressure), `CONTROL` constants, the `legs.deploy`/`gridfin.set`/`rcs.set` bus commands, core
+`body.controls` force contribution, and `tests/sim/controls.test.mjs`. Contact models can follow
+the deployment actuator (`deploy` may be a function). Tests: `npm test` 741/741 (60 files);
+constants 63/0; boundaries 57/0. Next: S15 snapshots, cheat, fast-forward, scenarios.
 
 ### 2026-12-06 · S14a · ground contact, touchdown/crash detection, scripted drop
 

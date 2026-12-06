@@ -137,7 +137,17 @@ export function legStiffness(legPart) {
  */
 export function createContactModel({ site, siteId = null, surface = 'pad', deploy = 1 } = {}) {
   if (!site || !site.ecef || !site.enuFromEcef) throw new TypeError('createContactModel: site must be a site frame');
-  if (!(typeof deploy === 'number' && Number.isFinite(deploy) && deploy >= 0 && deploy <= 1)) throw new RangeError('createContactModel: deploy must be in [0, 1]');
+  if (typeof deploy !== 'function' && !(typeof deploy === 'number' && Number.isFinite(deploy) && deploy >= 0 && deploy <= 1)) {
+    throw new RangeError('createContactModel: deploy must be a number in [0, 1] or a function returning one');
+  }
+  // A function keeps the contact geometry in step with a deployment actuator (S14b).
+  const deployNow = () => {
+    const value = typeof deploy === 'function' ? deploy() : deploy;
+    if (!(typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1)) {
+      throw new RangeError(`contact model deploy() returned ${String(value)}; expected a number in [0, 1]`);
+    }
+    return value;
+  };
   const state = {
     touching: false,
     contacts: 0,
@@ -187,7 +197,8 @@ export function createContactModel({ site, siteId = null, surface = 'pad', deplo
       scratch.relEci[2] - verticalSpeed * scratch.upEci[2],
     );
 
-    const legs = deploy > 0 ? legContactPoints(body.assembly, deploy) : [];
+    const deployment = deployNow();
+    const legs = deployment > 0 ? legContactPoints(body.assembly, deployment) : [];
     const hull = hullContactPoints(body.assembly);
     const legMassEach = legs.length > 0 ? body.mass / legs.length : body.mass;
     const omegaEci = quat.rotate(scratch.omegaEci, body.q, body.w);

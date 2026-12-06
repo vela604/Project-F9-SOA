@@ -239,6 +239,17 @@ export const CONTACT = deepFreeze({
   settleTimeS: 2,
 });
 
+// ---------------------------------------------------------------- Control hardware (S14b)
+// Legs and grid fins use the S07 actuator model; the numbers below are the deployment/deflection
+// envelopes (assumptions recorded in STATE). The grid-fin normal-force slope is the thin-aerofoil
+// 2*pi per radian applied to the fin's normal reference area, a flat-plate analogue of a lattice
+// fin (no lattice interference or transonic data).
+
+export const CONTROL = deepFreeze({
+  legs: { maxRatePerS: 0.35, maxAccelPerS2: 1 },
+  gridFin: { maxAngleRad: 0.35, maxRateRadPerS: 1.5, maxAccelRadPerS2: 20, normalForceSlopePerRad: 2 * Math.PI },
+});
+
 // ---------------------------------------------------------------- Defaults
 // Provisional engineering defaults. Rates are in Hz and lengths in seconds or counts,
 // never in ticks, so that changing SIM_HZ does not change them.

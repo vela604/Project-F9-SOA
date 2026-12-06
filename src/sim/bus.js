@@ -89,6 +89,33 @@ const DEFINITIONS = Object.freeze({
     requireKeys(payload, ['bodyId', 'partId', 'newBodyId'], 'stage.separate');
     return out;
   },
+  'legs.deploy': (payload) => {
+    const out = { bodyId: requireId(payload, 'bodyId') };
+    if (typeof payload.fraction !== 'number' || !Number.isFinite(payload.fraction) || payload.fraction < 0 || payload.fraction > 1) {
+      fail('bad_payload', 'fraction', 'must be a finite number in [0, 1]');
+    }
+    out.fraction = payload.fraction;
+    requireKeys(payload, ['bodyId', 'fraction'], 'legs.deploy');
+    return out;
+  },
+  'gridfin.set': (payload) => {
+    const out = { bodyId: requireId(payload, 'bodyId'), finId: requireId(payload, 'finId') };
+    if (typeof payload.angleRad !== 'number' || !Number.isFinite(payload.angleRad)) {
+      fail('bad_payload', 'angleRad', 'must be a finite number');
+    }
+    out.angleRad = payload.angleRad;
+    requireKeys(payload, ['bodyId', 'finId', 'angleRad'], 'gridfin.set');
+    return out;
+  },
+  'rcs.set': (payload) => {
+    const out = { bodyId: requireId(payload, 'bodyId'), thrusterId: requireId(payload, 'thrusterId') };
+    if (typeof payload.duty !== 'number' || !Number.isFinite(payload.duty) || payload.duty < 0 || payload.duty > 1) {
+      fail('bad_payload', 'duty', 'must be a finite number in [0, 1]');
+    }
+    out.duty = payload.duty;
+    requireKeys(payload, ['bodyId', 'thrusterId', 'duty'], 'rcs.set');
+    return out;
+  },
   'fairing.split': (payload) => {
     const out = { bodyId: requireId(payload, 'bodyId') };
     if (!Array.isArray(payload.partIds) || payload.partIds.length !== 2) fail('bad_payload', 'partIds', 'must be an array of two part ids');
