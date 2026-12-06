@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S16 — Render core (S15 complete and pushed)
+**Current step:** S17 — Cameras, local & planet view (S16 complete and pushed)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -30,7 +30,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S13    Staging, multi-body, FH separation, fairing      done
   S14    Landing hardware & contact                       done
   S15    Snapshots, cheat, fast-forward                   done
-  S16    Render core                                      todo
+  S16    Render core                                      done
   S17    Cameras, local & planet view                     todo
   S18    Full-control UI framework                        todo
   S19    Telemetry, graphs, body cards                    todo
@@ -162,6 +162,15 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     entry interface, orbit (circular speed from EARTH.GM) and landing approach, with
     `createScenarioWorld()`/`runScenario()` and `--scenario`/`--list-scenarios`. Tests:
     `npm test` 759/759 (64 files); constants 67 files/0; boundaries 61 files/0. S15 is done.
+-   **S16:** Render core is delivered as `src/render/` with Three.js (r187) as the project's only
+    runtime dependency; the core stays clean because check-boundaries lets only `render`/`ui`
+    import packages. `floating-origin.js` (pure focus-relative frame), `mesh-specs.js` (pure part
+    tree -> shape/pose/material specs) and `vehicle-view.js` (THREE meshes, fleet sync, per-body
+    groups on staging, plume stub), `earth.js` (sphere, additive atmosphere shader, texture hook,
+    tangent ocean plane), `sky.js` (dome, Sun/Moon discs from the ephemeris, directional light),
+    `scene.js` (render world, camera, quality, resize, frame loop), `quality.js` (low/medium/high)
+    and `palette.js`. `demo/render.html` + `demo/render.js` is a pad-view harness (not the S18 UI).
+    Tests: 777/777 (67 files); constants 76 files/0; boundaries 70 files/0. S16 is done.
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -472,6 +481,29 @@ the tests pass.
 -   Time controls change how many integer ticks one `advance(realSeconds)` call performs and carry
     the fractional remainder; the physics never sees a variable dt.
 
+### S16 --- render core limits and visual assumptions
+
+-   No GPU/phone measurement was possible here. The demo renders in the cloud browser (45-46 fps at
+    'low', 50 meshes / 12,662 triangles in that browser), but the plan's "60 fps on a mid phone"
+    target is NOT verified; it needs a real device. Frame time is dominated by the browser's GL
+    backend, not by a measured phone profile.
+-   No Earth texture is shipped. The Earth is a flat-colour sphere with `setTexture()` hooks for a
+    day map (and the atmosphere is a rim shader, not scattering). Texture/asset sourcing stays an
+    open question from Plan §15; the scene must keep working without network assets.
+-   Visual approximations in `mesh-specs.js`: engine nozzle length (1.6 x exit radius; data has the
+    exit area only), stowed legs (folded down along the body; physics defines no stowed foot
+    points), RCS block and payload outer shapes (fixed 0.7 m box / 1.2 m x 2.5 m cylinder). Tanks
+    and fairings are lathes from their real radii, dome heights and ring fraction.
+-   The plume is a stub: an additive cone scaled by mass-flow fraction, no expansion, Mach discs,
+    lighting or aero interaction. 'low' disables it.
+-   Legs are posed at their build-time deploy fraction. There is no live leg animation in S16; a
+    deploy command needs a rebuild or a per-leg pivot update (S18 controls). The demo holds the
+    vehicle on the pad with no simulation stepping.
+-   Cameras are S17: the render world has one PerspectiveCamera and the caller places it. There is
+    no chase/orbit rig, no planet-scale LOD, and `describe()` counts are the only built-in stats.
+-   `demo/render.js` loads the vehicle from raw JSON with `buildVehicle`, not through the fleet
+    data/store (S20); it is a render harness, not an app route.
+
 ### S13 --- staging limits and modelling choices
 
 -   Stage timing is propellant-driven, not a flight profile: the next burn's `dropBefore` tags
@@ -696,6 +728,24 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-06 · S16 · render core
+
+Did: added Three.js (`three` ^0.187.0 with a lockfile; the only runtime dependency) and `src/render/`:
+pure `floating-origin.js` (focus-relative render frame with exact round-trip), `mesh-specs.js`
+(part tree -> cylinder/frustum/ogive-lathe/tank-lathe/engine/leg/fin/RCS/payload specs, ring
+fractions, leg deployment) and `palette.js`; THREE layers `vehicle-view.js` (geometry cache, one
+Group per body, staging creates/disposes groups, engine plume stub, quality-driven shadows/FX),
+`earth.js` (sphere, atmosphere shader, texture hook, tangent ocean plane), `sky.js` (dome, Sun/Moon
+discs and directional light from `world/ephemeris`), `scene.js` (render world, camera, quality
+application, resize, injected-clock frame loop) and `quality.js` (low/medium/high preset table).
+Added `demo/render.html` + `demo/render.js` as a pad-view harness. Fixed a quaternion-order bug found
+by bbox inspection (core [w,x,y,z] -> THREE (x,y,z,w)); fairing halves now use the part pose turn
+only, not an extra sector offset. Test change: `tests/runner/run.test.mjs` now allows exactly the
+`three` dependency (it previously asserted none) while still forbidding dev dependencies. Verified:
+`npm test` 777/777 (67 files); constants OK (76 files); boundaries OK (70 files); `git diff --check`
+OK; demo renders F9B5 on the pad in the cloud browser (screenshot checked), but the mid-phone 60 fps
+target is unverified. Next: S17 cameras.
 
 ### 2026-12-06 · S15 · snapshots, fast-forward, cheat, scenarios
 

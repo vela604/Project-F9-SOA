@@ -12,5 +12,8 @@
     "test": "node tests/run.mjs",
     "check": "node tools/check-constants.mjs && node tools/check-boundaries.mjs",
     "bundle": "node ../PnI/tools/bundle.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
   }
 }

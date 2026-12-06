@@ -51,6 +51,8 @@ test('package.json is an ES module with the four scripts', () => {
   const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.type, 'module');
   assert.deepEqual(Object.keys(pkg.scripts).sort(), ['bundle', 'check', 'serve', 'test']);
-  assert.equal(pkg.dependencies, undefined);
+  // The only runtime dependency is Three.js, for the render layer (S16); the core stays
+  // dependency-free and check-boundaries enforces that no core file imports it.
+  assert.deepEqual(Object.keys(pkg.dependencies ?? {}), ['three']);
   assert.equal(pkg.devDependencies, undefined);
 });

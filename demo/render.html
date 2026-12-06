@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>F9 render core — pad view</title>
+  <style>
+    :root { color-scheme: dark; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    html, body { margin: 0; height: 100%; background: #02040a; color: #cfe3ff; overflow: hidden; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    .hud {
+      position: fixed; top: 12px; left: 12px; padding: 10px 12px; border: 1px solid #1d3a57;
+      background: rgba(3, 9, 18, 0.82); font-size: 12px; line-height: 1.55; border-radius: 4px;
+      max-width: 320px; pointer-events: none;
+    }
+    .hud b { color: #8fd3ff; font-weight: 600; }
+    .controls {
+      position: fixed; bottom: 12px; left: 12px; display: flex; gap: 6px; align-items: center;
+      font-size: 12px; padding: 8px 10px; border: 1px solid #1d3a57; border-radius: 4px;
+      background: rgba(3, 9, 18, 0.82);
+    }
+    button {
+      font: inherit; color: #cfe3ff; background: #0c1b2b; border: 1px solid #24486b;
+      border-radius: 3px; padding: 4px 9px; cursor: pointer;
+    }
+    button[aria-pressed="true"] { background: #1a3f63; border-color: #57a5e0; color: #eaf6ff; }
+    .error { position: fixed; inset: 0; display: none; place-items: center; padding: 24px; }
+    .error pre { white-space: pre-wrap; max-width: 760px; color: #ffb3b3; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "/node_modules/three/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div class="hud" id="hud">loading vehicle…</div>
+  <div class="controls" id="controls">
+    <span>quality</span>
+    <button data-quality="low" aria-pressed="true">low</button>
+    <button data-quality="medium" aria-pressed="false">medium</button>
+    <button data-quality="high" aria-pressed="false">high</button>
+  </div>
+  <div class="error" id="error"><pre></pre></div>
+  <script type="module" src="./render.js"></script>
+</body>
+</html>
