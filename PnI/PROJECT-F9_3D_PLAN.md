@@ -324,6 +324,14 @@ Three.js; **floating origin** (render relative to focus body); vehicle meshes **
 from the part tree** (geometry primitives), plume FX, Earth with textures/atmosphere shader, sky with
 sun/moon from ephemeris, ocean.
 
+**S18–S21 delivery (2026-12-06):** `src/ui/pages/sim-full.html` (control room, 14 panels, 5
+workspaces, phone tab bar), `src/ui/pages/fleet.html` (parts editor, stack builder, payloads,
+missions, data export/import) and `src/ui/pages/sim-minimal.html` (dark telemetry, clean cameras,
+quality) are implemented. Base scenery is `src/render/scenery.js`: pads, towers, landing-zone discs,
+droneship decks and base blocks from the sites registry, placed through the floating origin and site
+ENU frame, with togglable show-off vehicles. Scenery is visual (no physics bodies); the droneship
+deck is static. Phone/GPU visual verification and the user's manual F9B5/FH flights are still open.
+
 ---
 
 ## 10. Quality & verification
@@ -393,5 +401,9 @@ bending, propellant thermal behaviour, detailed ocean, contact physics for catch
 - ~~Integrator choice & actuator sub-stepping~~ — resolved in S11 by D-S11-1.
 - Exact US76 extrapolation above its table range (S04).
 - FH separation: simple impulse first vs pusher dynamics (S13 default: impulse + data hooks).
-- Droneship motion model depth (S21).
-- Texture/asset sources for Earth, sky, scenery (S16; must work offline-friendly where possible).
+- ~~Droneship motion model depth~~ — resolved for M1 in S21 as a static deck (no heave/pitch); a
+  moving deck is a Tier-2 question, not an M1 blocker.
+- Texture/asset sources for Earth, sky, scenery (S16/S21; the scene must keep working offline with
+  flat colours, so textures remain optional).
+- S22 M1 exit: the user must manually fly F9B5 and FH end-to-end and sign off. The reference suite,
+  performance numbers and browser checks are delivered, but they do not replace that acceptance.

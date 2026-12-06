@@ -268,6 +268,9 @@ export const DEFAULTS = deepFreeze({
   },
   ui: {
     refreshHz: 20,
+    phoneBreakpointPx: 720,
+    graphPoints: 240,
+    timelineRows: 120,
   },
   trail: {
     maxPoints: 2000,

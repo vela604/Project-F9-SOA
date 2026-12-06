@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>F9 · control room</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; overflow: hidden;
+      background: var(--ui-color-background, #05080f);
+      color: var(--ui-color-text, #d7e6f7);
+      font-family: var(--ui-font-family, ui-monospace, monospace);
+      font-size: var(--ui-font-size, 12px);
+      line-height: var(--ui-font-line-height, 1.45);
+    }
+    canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+    #rails { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+    #floats { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+    .rail { position: absolute; display: flex; flex-direction: column; gap: 6px; overflow: auto; padding: 6px; }
+    .rail.left { left: 0; top: 0; bottom: 56px; width: var(--ui-panel-rail-width, 320px); }
+    .rail.right { right: 0; top: 0; bottom: 56px; width: var(--ui-panel-rail-width, 320px); }
+    .rail.bottom { left: 0; right: 0; bottom: 0; max-height: 42vh; flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
+    .rail.bottom .panel { width: auto; min-width: 220px; max-width: var(--ui-panel-max-width, 380px); }
+    .panel {
+      pointer-events: auto;
+      background: color-mix(in srgb, var(--ui-color-panel, #0a1220) 92%, transparent);
+      border: 1px solid var(--ui-color-border, #1d3550);
+      border-radius: var(--ui-radius, 4px);
+      display: flex; flex-direction: column;
+      min-height: 0;
+    }
+    .panel-head {
+      display: flex; align-items: center; gap: 6px; justify-content: space-between;
+      padding: 2px 6px; min-height: var(--ui-panel-header-height, 30px);
+      border-bottom: 1px solid var(--ui-color-border, #1d3550);
+      cursor: grab; user-select: none;
+    }
+    .panel.floating .panel-head { cursor: grab; }
+    .panel-title { color: var(--ui-color-accent, #46a6ff); font-size: var(--ui-font-heading-size, 13px); }
+    .panel-tools { display: flex; gap: 2px; }
+    .panel-tools button { padding: 0 5px; line-height: 18px; }
+    .panel-body { padding: 6px; overflow: auto; max-height: var(--ui-panel-max-height, 420px); }
+    .panel.collapsed .panel-body { display: none; }
+    .panel.floating { position: absolute; pointer-events: auto; min-width: 260px; min-height: 120px; }
+    .panel-note, .row-label { color: var(--ui-color-muted, #7f97b3); }
+    .row { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+    .row-label { flex: 0 0 96px; }
+    .row input[type="range"] { flex: 1 1 auto; min-width: 70px; }
+    .value { color: var(--ui-color-text, #d7e6f7); min-width: 54px; text-align: right; }
+    button, select, input[type="text"], input[type="number"], textarea {
+      font: inherit; color: var(--ui-color-text, #d7e6f7);
+      background: var(--ui-color-panel-alt, #0e1a2b);
+      border: 1px solid var(--ui-color-border-strong, #2c5378);
+      border-radius: 3px; padding: 3px 6px;
+    }
+    button { cursor: pointer; }
+    button:hover { border-color: var(--ui-color-accent, #46a6ff); }
+    button[aria-pressed="true"] { background: var(--ui-color-accent-dim, #1f4a72); border-color: var(--ui-color-accent, #46a6ff); }
+    button:disabled { opacity: 0.4; cursor: default; }
+    select { max-width: 100%; }
+    textarea { width: 100%; resize: vertical; }
+    .deck-group { border-top: 1px solid var(--ui-color-border, #1d3550); padding-top: 5px; margin-top: 5px; }
+    .deck-group:first-of-type { border-top: 0; }
+    .deck-title { color: var(--ui-color-accent, #46a6ff); margin-bottom: 2px; }
+    .deck-buttons { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+    .deck-inline { display: flex; gap: 4px; align-items: center; }
+    .telemetry { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 10px; }
+    .metric { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dotted var(--ui-color-grid, #142538); }
+    .metric-value { color: var(--ui-color-text, #d7e6f7); }
+    .graph { width: 100%; height: auto; border: 1px solid var(--ui-color-grid, #142538); }
+    .timeline { max-height: 240px; overflow: auto; }
+    .timeline-row { display: flex; gap: 8px; border-bottom: 1px dotted var(--ui-color-grid, #142538); padding: 1px 0; }
+    .timeline-time { flex: 0 0 96px; }
+    .cards { display: flex; flex-direction: column; gap: 6px; }
+    .card { border: 1px solid var(--ui-color-border, #1d3550); border-radius: 3px; padding: 5px; }
+    .card.focused { border-color: var(--ui-color-accent, #46a6ff); }
+    .card-head { display: flex; justify-content: space-between; gap: 6px; }
+    .card-title { color: var(--ui-color-accent, #46a6ff); }
+    .card-line { color: var(--ui-color-muted, #7f97b3); }
+    .card-actions { display: flex; gap: 4px; margin-top: 4px; }
+    .glossary-row, .checkpoint, .layout-row { display: flex; gap: 6px; align-items: baseline; justify-content: space-between; border-bottom: 1px dotted var(--ui-color-grid, #142538); padding: 2px 0; }
+    .glossary-term, .layout-title { color: var(--ui-color-accent, #46a6ff); flex: 0 0 auto; }
+    .glossary-row .panel-note { text-align: right; }
+    #hud {
+      position: fixed; top: 8px; left: 50%; transform: translateX(-50%);
+      pointer-events: none; z-index: 30; padding: 3px 10px;
+      background: rgba(5, 8, 15, 0.7); border: 1px solid var(--ui-color-border, #1d3550);
+      border-radius: 3px; color: var(--ui-color-muted, #7f97b3); white-space: nowrap;
+      max-width: 96vw; overflow: hidden; text-overflow: ellipsis;
+    }
+    #toast {
+      position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
+      z-index: 40; padding: 6px 12px; border-radius: 3px;
+      background: var(--ui-color-panel, #0a1220); border: 1px solid var(--ui-color-accent, #46a6ff);
+      color: var(--ui-color-text, #d7e6f7); opacity: 0; transition: opacity 120ms; pointer-events: none;
+      max-width: 90vw;
+    }
+    #toast.show { opacity: 1; }
+    #error { position: fixed; inset: 0; display: none; place-items: center; padding: 24px; background: rgba(5, 8, 15, 0.94); z-index: 50; }
+    #error pre { white-space: pre-wrap; max-width: 760px; color: var(--ui-color-danger, #ff5d5d); }
+    .phone-shell { position: fixed; inset: 0; pointer-events: none; z-index: 25; }
+    .phone-sheet {
+      position: absolute; left: 0; right: 0; bottom: 46px; max-height: 58vh; overflow: auto;
+      display: flex; flex-direction: column; gap: 6px; padding: 6px; pointer-events: auto;
+    }
+    .tabbar {
+      position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: 2px;
+      padding: 4px; background: var(--ui-color-panel, #0a1220);
+      border-top: 1px solid var(--ui-color-border, #1d3550); pointer-events: auto;
+    }
+    .tabbar button { flex: 1 1 0; padding: 6px 2px; }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "/node_modules/three/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="rails"></div>
+  <div id="floats"></div>
+  <div id="hud">loading…</div>
+  <div id="toast"></div>
+  <div id="error"><pre></pre></div>
+  <script type="module" src="../sim-app.js"></script>
+</body>
+</html>

@@ -1,9 +1,9 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S18 — Full-control UI framework (S17 complete)
+**Current step:** S22 — Validation & M1 exit (S21 complete; S22 deliverables done, user sign-off pending)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
-**Branch:** `project-z`
+**Branch:** `SOAbuff`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
 `Project-Falcon-9` --- requirements and real-world data only; never an
 architecture template. **Planning files:** `PnI/`; generated bundles:
@@ -32,11 +32,11 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S15    Snapshots, cheat, fast-forward                   done
   S16    Render core                                      done
   S17    Cameras, local & planet view                     done
-  S18    Full-control UI framework                        todo
-  S19    Telemetry, graphs, body cards                    todo
-  S20    Fleet pages                                      todo
-  S21    Base scenery & sim-minimal                       todo
-  S22    Validation & M1 exit                             todo
+  S18    Full-control UI framework                        done
+  S19    Telemetry, graphs, body cards                    done
+  S20    Fleet pages                                      done
+  S21    Base scenery & sim-minimal                       done
+  S22    Validation & M1 exit                             in-progress
 
 Status values: `todo` · `in-progress` · `done` · `blocked`.
 
@@ -186,6 +186,57 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     `sync` applying the active rig and updating a visible planet view. `demo/render.html`/`render.js`
     gained camera buttons, local-view drag/wheel and a planet toggle. Tests: `npm test` 793/793
     (71 files); constants 80 files/0 problems; boundaries 74 files/0 problems. S17 is done.
+
+-   **S18:** Full-control UI framework is delivered as pure models plus one thin page. `ui/panel-registry.js`
+    (14 panels with group/dock/order/phone metadata), `ui/layout.js` (dock/float/collapse/hide/
+    reorder, export/import, the five workspace presets, phone tab-bar data and the 720 px breakpoint),
+    `ui/theme.js` (dark tokens rendered as CSS variables), `ui/sim-panels.js` (14 panel descriptors +
+    5 workspaces), `ui/sim-world.js` (the browser twin of `createScenarioWorld`: feed, plant, controls,
+    contact, bus, events, recorder, cheat, quicksave, scenarios), `ui/command-deck.js`
+    (capability-driven engines/stages/legs/fins/RCS/separable/fairing pairs with clamped commands),
+    `ui/fueling-panel.js` (fraction-based master/per-tank), `ui/environment-panel.js`
+    (wind/atmosphere/slosh, restart flag), `ui/time-panel.js` (scales, pause/step, fast-forward),
+    `ui/cheat-panel.js` and `ui/quicksave-panel.js`. `DEFAULTS.ui` gained
+    `phoneBreakpointPx`, `graphPoints` and `timelineRows`. S18 is done.
+
+-   **S19:** Telemetry, graphs, body cards and the full page are delivered. `ui/telemetry.js`
+    (channel registry + formatting), `ui/graphs.js` (spike-preserving decimation and SVG paths),
+    `ui/body-cards.js` (auto-open new bodies, focus/follow/camera), `ui/event-timeline.js` (T+ labels
+    and severity), `ui/glossary.js`, `ui/export.js` (CSV/JSON/layout downloads), `ui/dom.js`,
+    `ui/panel-views.js` (all 14 panel renderers) and `ui/sim-app.js` (world + render + local/planet
+    view + fast-forward + docked/phone layout + phase-aware panels). `ui/pages/sim-full.html` is the
+    entry page. S19 is done.
+
+-   **S20:** Fleet pages are delivered. `ui/fleet/parts-editor.js` (schema -> SI-validated forms),
+    `ui/fleet/stack-document.js` (mass blocks, radial boosters, engine layouts, real-builder preview,
+    export/import) and `ui/fleet/fleet-store.js` (stacks, payloads, missions, part overrides, fly URL,
+    localStorage cache); `ui/pages/fleet.html` + `fleet.js` render Parts, Stack builder, Payloads,
+    Missions ("Fly this") and Data export/import. Custom blocks carry a user-entered mass (honest
+    limitation: no wall-thickness build for them). S20 is done.
+
+-   **S21:** Base scenery and sim-minimal are delivered. `render/scenery.js` builds pad decks, towers,
+    landing-zone discs, droneship decks and base blocks from the sites registry (pure spec builder +
+    THREE view), places them through the floating origin and site ENU frame, and supports togglable
+    show-off vehicles standing on pads. `ui/mission.js` centralises the fleet mission/vehicle merge.
+    `ui/pages/sim-minimal.html` + `sim-minimal.js` is the dark public-style telemetry page (T+,
+    altitude/speed/vertical speed/mass, stage status, launch button, pause/step, nine cameras, planet,
+    quality), using the same world and render core as sim-full. The sim-full camera panel gained base
+    scenery and showoff-vehicle toggles. S21 is done.
+
+-   **S22 (in progress):** Validation deliverables are in place. `tests/reference/ascent.test.mjs`
+    freezes the F9B5/FH mass table, burn thrust/Δv, max-Q timing, peak dynamic pressure and staging
+    timeline; `tests/reference/landing.test.mjs` freezes the booster drop plus leg-only, upright,
+    no-crash/no-bounce and leg-load sanity checks. Values are this model's own run (tolerance 1e-4
+    relative, exact ticks), not an independent measurement. `tools/measure-sim-perf.mjs` reports
+    headless throughput. Measured on this VM (Node 24.22.1, 3 runs, median): F9B5 ascent to 400 s
+    5068 ms (12193 ticks, 2.4k ticks/s), F9B5 staged ascent to 240 s 11839 ms (19200 ticks, 1.6k
+    ticks/s), FH staged ascent to 240 s 29197 ms (19200 ticks, 0.7k ticks/s), booster drop 31 ms
+    (206 ticks); RSS 389 MiB, heap 62 MiB. No calibration residual needed retuning: the reference
+    numbers reproduce the stored calibration/mass table within 1e-4. Browser checks in the cloud
+    VM: sim-full renders the pad view with panels (60 meshes, ~29 fps at 'low', 0.75 px ratio),
+    fleet renders Parts and Stack builder, sim-minimal launches and flies (chase camera, T+16 s,
+    1.6 km, 157 m/s). S22 stays in progress until the user manual-flies F9B5 and FH end-to-end and
+    signs off (the step's own "done when").
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -545,6 +596,28 @@ the tests pass.
     Earth; marker size is a visual fraction of the view distance (1 %, minimum 25 m), not a true
     vehicle size.
 
+### S18–S22 --- UI, scenery and validation limits
+
+-   No GPU/phone visual verification: the cloud VM browser was checked at 'low' quality on a desktop
+    GL backend. The Plan's mid-phone 60 fps target remains unverified; no touch/phone-size pass was
+    done beyond the layout model's 720 px tab-bar logic (headless tests only).
+-   sim-full/sim-minimal render the live simulation, but no manual end-to-end flight (F9B5 and FH,
+    pad to landing/insertion) was flown in the browser. The S22 acceptance (user manual flights and
+    sign-off) is still pending; the pages are wired, not user-accepted.
+-   Base scenery is visual only: procedural boxes/cylinders from the site type, not S06 structures
+    and not attached to the physics. Droneship decks are static (no heave/pitch); the Plan §15
+    droneship-motion question is resolved for M1 as a static deck. Show-off vehicles are scenery and
+    are not simulated bodies.
+-   The custom stack builder's blocks use a user-entered mass instead of a wall-thickness build; the
+    preview height is the sum of block lengths, and only engine layouts with shipped data are offered.
+-   Mission "Fly this" carries a custom stack's vehicle data through the same fleet document in
+    localStorage; clearing browser storage loses unsaved fleet/mission data (export is the backup).
+-   Reference values are a regression baseline produced by this model; they do not prove agreement
+    with flight data. The 1e-4 tolerance catches data/physics edits, not model error, and the
+    landing hardware checks are sanity bounds on the leg model, not certification.
+-   Performance numbers are headless Node only (no render loop); scene frame rate depends on the
+    browser GPU and was only spot-checked in the cloud VM.
+
 ### S13 --- staging limits and modelling choices
 
 -   Stage timing is propellant-driven, not a flight profile: the next burn's `dropBefore` tags
@@ -769,6 +842,25 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-06 · S18–S22 · full-control UI, fleet, scenery, validation
+
+Did: added the UI model layer (`panel-registry`, `layout`, `theme`, `sim-panels`, `sim-world`,
+`command-deck`, `fueling-panel`, `environment-panel`, `time-panel`, `cheat-panel`, `quicksave-panel`),
+the telemetry layer (`telemetry`, `graphs`, `body-cards`, `event-timeline`, `glossary`, `export`),
+the DOM layer (`dom`, `panel-views`, `sim-app`) and `pages/sim-full.html`; the fleet layer
+(`fleet/parts-editor`, `fleet/stack-document`, `fleet/fleet-store`) and `pages/fleet.html` +
+`fleet.js`; `render/scenery.js`, `ui/mission.js` and `pages/sim-minimal.html` + `sim-minimal.js`;
+`tests/reference/ascent.test.mjs`, `tests/reference/landing.test.mjs` and
+`tools/measure-sim-perf.mjs`. `DEFAULTS.ui` gained `phoneBreakpointPx`, `graphPoints`,
+`timelineRows`. Contracts: sim-full uses `createSimWorld` (same wiring as `createScenarioWorld`) and
+the S16/S17 render world; scenery adds no physics; the core stays headless and DOM-free. Fixed an
+S21 initialization-order bug in sim-minimal (`setCamera` ran before the controls element existed),
+found by the cloud-browser check. Tests: `npm test` 839/839 (84 files, including 58 UI and 4
+reference tests); constants 111 files/0; boundaries 101 files/0. Reference numbers are frozen in the
+suite with source notes; no physics or data values changed, so no regression note is needed. Next:
+user manual-flies F9B5 and FH end-to-end and signs off M1; the annotated tag `m1-complete` is on the
+final commit. Not done here: phone/GPU visual verification.
 
 ### 2026-12-06 · S17 · cameras, local view, planet view
 

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>F9 · fleet</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; min-height: 100%;
+      background: var(--ui-color-background, #05080f); color: var(--ui-color-text, #d7e6f7);
+      font-family: var(--ui-font-family, ui-monospace, monospace); font-size: var(--ui-font-size, 12px);
+      line-height: var(--ui-font-line-height, 1.45);
+    }
+    header { position: sticky; top: 0; z-index: 5; background: var(--ui-color-panel, #0a1220); border-bottom: 1px solid var(--ui-color-border, #1d3550); padding: 8px 12px; }
+    h1 { margin: 0 0 6px; font-size: 15px; color: var(--ui-color-accent, #46a6ff); font-weight: 600; }
+    nav { display: flex; gap: 4px; flex-wrap: wrap; }
+    main { padding: 10px 12px 80px; max-width: 980px; margin: 0 auto; }
+    section { border: 1px solid var(--ui-color-border, #1d3550); border-radius: var(--ui-radius, 4px); padding: 10px; margin-bottom: 12px; background: color-mix(in srgb, var(--ui-color-panel, #0a1220) 88%, transparent); }
+    h2 { margin: 0 0 8px; font-size: 13px; color: var(--ui-color-accent, #46a6ff); font-weight: 600; }
+    h3 { margin: 12px 0 4px; font-size: 12px; color: var(--ui-color-text, #d7e6f7); font-weight: 600; }
+    .row { display: flex; align-items: center; gap: 8px; margin: 4px 0; flex-wrap: wrap; }
+    .row-label { flex: 0 0 150px; color: var(--ui-color-muted, #7f97b3); }
+    .note { color: var(--ui-color-muted, #7f97b3); }
+    .bad { color: var(--ui-color-danger, #ff5d5d); }
+    .good { color: var(--ui-color-ok, #52d99a); }
+    button, select, input, textarea {
+      font: inherit; color: var(--ui-color-text, #d7e6f7);
+      background: var(--ui-color-panel-alt, #0e1a2b); border: 1px solid var(--ui-color-border-strong, #2c5378);
+      border-radius: 3px; padding: 3px 6px;
+    }
+    button { cursor: pointer; }
+    button[aria-pressed="true"] { background: var(--ui-color-accent-dim, #1f4a72); border-color: var(--ui-color-accent, #46a6ff); }
+    input[type="number"] { width: 110px; }
+    input[type="text"] { min-width: 150px; }
+    textarea { width: 100%; min-height: 110px; resize: vertical; }
+    .block { border: 1px solid var(--ui-color-border, #1d3550); border-radius: 3px; padding: 6px; margin: 6px 0; }
+    .block-head { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+    .radial { margin: 4px 0 4px 18px; border-left: 2px solid var(--ui-color-border-strong, #2c5378); padding-left: 8px; }
+    .list-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px dotted var(--ui-color-grid, #142538); padding: 3px 0; }
+    .toolbar { display: flex; gap: 4px; flex-wrap: wrap; }
+    #toast { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); padding: 6px 12px; border: 1px solid var(--ui-color-accent, #46a6ff); border-radius: 3px; background: var(--ui-color-panel, #0a1220); opacity: 0; transition: opacity 120ms; pointer-events: none; z-index: 20; }
+    #toast.show { opacity: 1; }
+    #error { position: fixed; inset: 0; display: none; place-items: center; background: rgba(5, 8, 15, 0.94); padding: 24px; z-index: 30; }
+    #error pre { white-space: pre-wrap; max-width: 760px; color: var(--ui-color-danger, #ff5d5d); }
+    a { color: var(--ui-color-accent, #46a6ff); }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "/node_modules/three/build/three.module.js" } }
+  </script>
+</head>
+<body>
+  <header>
+    <h1>F9 · fleet</h1>
+    <nav id="nav"></nav>
+  </header>
+  <main id="slide"></main>
+  <div id="toast"></div>
+  <div id="error"><pre></pre></div>
+  <script type="module" src="./fleet.js"></script>
+</body>
+</html>
