@@ -17,8 +17,8 @@
  * replay.
  *
  * The bus does not know what an engine, a tank or a clamp is. Core.js/applyCommand() interprets
- * the validated command against the simulation. `stage.separate` and `fairing.split` stay
- * reserved for S13: they validate here but core.js refuses to execute them.
+ * the validated command against the simulation. `stage.separate` and `fairing.split` are
+ * executable from S13 onward (session.js detaches the named subtree into a new body).
  */
 
 export const COMMAND_SOURCES = Object.freeze(['manual', 'script', 'cheat', 'guidance']);
@@ -41,7 +41,7 @@ export const COMMAND_TYPES = Object.freeze([
   'rcs.set',
 ]);
 
-/** Types core.js can execute at S12. Everything else is reserved for a later step. */
+/** Types the flight session can execute (S12 commands plus the S13 separations). */
 export const IMPLEMENTED_TYPES = Object.freeze([
   'engine.throttle',
   'engine.gimbal',
@@ -52,6 +52,8 @@ export const IMPLEMENTED_TYPES = Object.freeze([
   'clamp.release',
   'fuel.load',
   'time.scale',
+  'stage.separate',
+  'fairing.split',
 ]);
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/;

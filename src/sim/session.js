@@ -5,7 +5,8 @@
  * One call to createFlightSession(sim, ...) installs the S12 hooks in the fixed tick pipeline:
  *
  *   commands   bus.drain(tick) -> applyCommand()            (throttle, ignite, shutdown, gimbal,
- *                                                           clamp release, fuel load, attitude, time scale)
+ *                                                           clamp release, fuel load, attitude, time scale,
+ *                                                           stage.separate, fairing.split)
  *   actuators  stepEngine() for every engine               (startup / throttle / shutdown transients)
  *              stepActuator() for every gimbal axis        (rate and acceleration limits)
  *   feed       feed.tick(DT, engineStates)                 (draw propellant; publish deliveredFraction;
@@ -29,6 +30,7 @@ import { createActuator, limitToEnvelope } from '../parts/actuators.js';
 import { IMPLEMENTED_TYPES, createCommandBus } from './bus.js';
 import { createEventSystem, measureBody } from './events.js';
 import { addBodyChannels, createRecorder } from './recorder.js';
+import { separateParts, separateStage, stageOf } from './separation.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fail = (code, message) => {
@@ -81,6 +83,7 @@ function pitchBody(body, angle) {
  * @param {boolean} [options.autoChannels=true] register the standard body channels
  * @param {Function} [options.onFuelLoad]  (command, body) => void when feed has no loadTank()
  * @param {{atmosphere?:Function}} [options.environment] ambient-pressure provider (default sim)
+ * @param {object} [options.separation]    S13 separation defaults (impulseNs, pusher, deltaV, toleranceRel)
  */
 export function createFlightSession(sim, options = {}) {
   if (!sim || !sim.state || !sim.state.bodies) fail('bad_sim', 'createFlightSession: pass a simulation from createSimulation()');
@@ -96,6 +99,12 @@ export function createFlightSession(sim, options = {}) {
   const bodyId = options.bodyId ?? [...sim.state.bodies.keys()][0];
   const body = bodyId === undefined ? null : sim.state.bodies.get(bodyId);
   if (!body) fail('unknown_body', `createFlightSession: body "${String(bodyId)}" is not in the simulation`);
+
+  // S13: the active body is the one the scripted attitude/clamp commands target. A lower-stage
+  // separation (the stage region contains the root) moves it to the detached upper stack.
+  let activeBody = body;
+  const separationOptions = { feed, ...(isObject(options.separation) ? options.separation : {}) };
+  const separationChecks = [];
 
   /** engineId -> { engine, part, state, command, gimbal, pitch, yaw, pitchTarget, yawTarget }. */
   const controls = new Map();
@@ -160,8 +169,84 @@ export function createFlightSession(sim, options = {}) {
 
   function controlFor(command) {
     const c = controls.get(command.engineId ?? command.partId);
-    if (!c) fail('unknown_engine', `command "${command.type}" names engine "${command.engineId}", which is not on body "${bodyId}"`);
+    if (!c) fail('unknown_engine', `command "${command.type}" names engine "${command.engineId}", which is not in this session`);
     return c;
+  }
+
+  /** Body named by a command, or the active body when the command omits bodyId. */
+  function targetBodyFor(command) {
+    if (command.bodyId === undefined) return activeBody;
+    const target = sim.state.bodies.get(command.bodyId);
+    if (!target) fail('unknown_body', `command "${command.type}" names body "${command.bodyId}", which is not in the simulation`);
+    return target;
+  }
+
+  /** Record the conservation result of every body created by a separation. */
+  function recordSeparationResult(result, stageId, eventType) {
+    for (const item of result.detached) {
+      const partId = item.child.assembly.root.id;
+      const check = item.check;
+      separationChecks.push({
+        ...check,
+        tick: sim.state.tick,
+        stage: item.stage ?? stageId ?? null,
+        partId,
+        parentBodyId: item.parent.id,
+        childBodyId: item.child.id,
+        massKg: item.child.mass,
+      });
+      events.log.record(eventType, {
+        tick: sim.state.tick,
+        severity: check.ok ? 'info' : 'error',
+        message: `${eventType === 'fairing-split' ? 'fairing split' : 'separation'}: ${partId} (stage ${item.stage ?? stageId ?? '?'})`,
+        data: {
+          stage: item.stage ?? stageId ?? null,
+          partId,
+          parentBodyId: item.parent.id,
+          childBodyId: item.child.id,
+          massKg: item.child.mass,
+          impulseNs: item.impulse.impulseNs,
+          conservation: {
+            mass: check.mass.ok,
+            momentum: check.momentum.ok,
+            angularMomentum: check.angularMomentum.ok,
+          },
+        },
+      });
+      if (!check.ok) {
+        events.log.record('anomaly', {
+          tick: sim.state.tick,
+          severity: 'error',
+          message: `separation conservation check failed for ${partId}`,
+          data: { kind: 'separation_not_conserved', partId, childBodyId: item.child.id, check },
+        });
+      }
+    }
+  }
+
+  function runStageSeparation(target, stageId, extra = {}) {
+    if (!target.assembly) fail('no_assembly', `body "${target.id}" has no assembly to separate`);
+    const result = separateStage(sim, target, stageId, { ...separationOptions, ...extra });
+    recordSeparationResult(result, stageId, 'separation');
+    if (target === activeBody) activeBody = result.activeBody;
+    return result;
+  }
+
+  function runFairingSplit(target, extra = {}) {
+    if (!target.assembly) fail('no_assembly', `body "${target.id}" has no assembly to split`);
+    const result = separateParts(sim, target, (part) => part.kind === 'fairing', { ...separationOptions, ...extra });
+    if (result.detached.length === 0) {
+      events.log.record('anomaly', {
+        tick: sim.state.tick,
+        severity: 'warning',
+        message: 'fairing.split: no fairing part is attached to this body',
+        data: { kind: 'no_fairing', bodyId: target.id },
+      });
+      return result;
+    }
+    recordSeparationResult(result, 'fairing', 'fairing-split');
+    if (target === activeBody) activeBody = result.activeBody;
+    return result;
   }
 
   /** Interpret one validated bus command against the session. */
@@ -208,9 +293,10 @@ export function createFlightSession(sim, options = {}) {
         break;
       }
       case 'clamp.release': {
-        if (body.constraint) {
-          body.constraint = null;
-          events.log.record('clamp-release', { tick: sim.state.tick, message: 'hold-down clamps released', data: { bodyId } });
+        const target = targetBodyFor(command);
+        if (target.constraint) {
+          target.constraint = null;
+          events.log.record('clamp-release', { tick: sim.state.tick, message: 'hold-down clamps released', data: { bodyId: target.id } });
         }
         break;
       }
@@ -228,23 +314,37 @@ export function createFlightSession(sim, options = {}) {
         break;
       }
       case 'attitude.pitch':
-        pitchBody(body, command.pitch);
+        pitchBody(targetBodyFor(command), command.pitch);
         break;
       case 'attitude.set': {
+        const target = targetBodyFor(command);
         // G11: keep the pad-hold relative attitude consistent with the commanded ECI attitude.
         // applyPadHold writes q = qEnu * qRel, so qRel_new = qRel_old * q_old^-1 * q_new.
-        if (body.constraint?.kind === 'padHold') {
-          const invBody = quat.conjugate(new Float64Array(4), body.q);
+        if (target.constraint?.kind === 'padHold') {
+          const invBody = quat.conjugate(new Float64Array(4), target.q);
           const rel = new Float64Array(4);
-          quat.multiply(rel, body.constraint.qRel, invBody);
+          quat.multiply(rel, target.constraint.qRel, invBody);
           quat.multiply(rel, rel, command.q);
-          quat.renormalize(body.constraint.qRel, rel);
+          quat.renormalize(target.constraint.qRel, rel);
         }
-        body.q.set(command.q);
-        quat.renormalize(body.q, body.q);
+        target.q.set(command.q);
+        quat.renormalize(target.q, target.q);
         // Open-loop attitude commands hold the commanded profile: without this the integrator
         // would keep the pre-command body rate and immediately rotate away from the target.
-        body.w.fill(0);
+        target.w.fill(0);
+        break;
+      }
+      case 'stage.separate': {
+        const target = targetBodyFor(command);
+        const stageId = command.stageId ?? stageOf(target.assembly?.root);
+        if (typeof stageId !== 'string' || stageId.length === 0) {
+          fail('bad_stage', `stage.separate: body "${target.id}" has no root stage tag; give command.stageId`);
+        }
+        runStageSeparation(target, stageId);
+        break;
+      }
+      case 'fairing.split': {
+        runFairingSplit(targetBodyFor(command));
         break;
       }
       case 'time.scale':
@@ -263,7 +363,7 @@ export function createFlightSession(sim, options = {}) {
   };
 
   const hookActuators = () => {
-    const ambientPressurePa = ambientFor(sim, body, options.environment);
+    const ambientPressurePa = ambientFor(sim, activeBody, options.environment);
     for (const c of controls.values()) {
       if (c.state.phase === 'off' && c.command.run) {
         // Ignition is a state transition; stepEngine records the event.
@@ -359,8 +459,12 @@ export function createFlightSession(sim, options = {}) {
     events,
     recorder,
     controls,
+    separationChecks,
     timeScale: 1,
     applyCommand,
+    /** The body the script/UI currently commands (changes after a lower-stage separation). */
+    get activeBody() { return activeBody; },
+    get activeBodyId() { return activeBody.id; },
     /** Advance the engine state machine without running the core (useful for scenario setup). */
     stepActuators: hookActuators,
     /** Engine state by part id (a copy, so callers cannot mutate the running state). */
@@ -376,15 +480,22 @@ export function createFlightSession(sim, options = {}) {
     },
     /** Queue a command on the bus (the same path scripts and the UI use). */
     send(command) { return bus.enqueue(command); },
-    /** Release every hold-down clamp now. */
+    /** Release every hold-down clamp on the active body now. */
     releaseClamps() {
-      if (body.constraint) {
-        body.constraint = null;
-        events.log.record('clamp-release', { tick: sim.state.tick, message: 'hold-down clamps released', data: { bodyId } });
+      if (activeBody.constraint) {
+        activeBody.constraint = null;
+        events.log.record('clamp-release', { tick: sim.state.tick, message: 'hold-down clamps released', data: { bodyId: activeBody.id } });
       }
     },
+    /**
+     * Detach `stageId` programmatically (outside the command bus, e.g. a tool or test).
+     * Scripted runs should send `stage.separate` on the bus so the log replays exactly.
+     */
+    separateStage(stageId, extra = {}) { return runStageSeparation(activeBody, stageId, extra); },
+    /** Detach the fairing halves of the active body programmatically (see separateStage). */
+    splitFairing(extra = {}) { return runFairingSplit(activeBody, extra); },
     /** Register the standard body channels if the caller brought its own recorder. */
-    addBodyChannels(prefix = '') { return addBodyChannels(recorder, bodyId, { prefix }); },
+    addBodyChannels(prefix = '') { return addBodyChannels(recorder, activeBody.id, { prefix }); },
   };
   return session;
 }

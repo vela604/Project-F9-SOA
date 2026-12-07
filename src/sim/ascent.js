@@ -35,6 +35,8 @@ import { replayCommandBus } from './bus.js';
 import { createSimulation, setPadHold, stepSimulation } from './core.js';
 import { EVENT_DEFAULTS, measureBody } from './events.js';
 import { createFlightSession } from './session.js';
+import { runSelfChecks, checkState } from './selfchecks.js';
+import { topmostPartsOfStage } from './separation.js';
 import { addBody, createBody, createSimState, hashState } from './state.js';
 
 const PITCH_AXIS = Float64Array.of(0, 1, 0);
@@ -51,6 +53,14 @@ export const ASCENT_DEFAULTS = Object.freeze({
   stagingSpeedMps: EVENT_DEFAULTS.stagingSpeedMps,
   maxTicks: TICKS(240),
   coastTicksAfterMeco: TICKS(0.5),
+  // S13: run through staging, side-booster and fairing separations.
+  separations: false,
+  sideBoosterSeparationTick: TICKS(140),
+  stageSeparationDelayTicks: TICKS(1),
+  upperStageIgnitionDelayTicks: TICKS(1),
+  fairingSplitDelayTicks: TICKS(1),
+  postSeparationCoastTicks: TICKS(10),
+  selfCheck: null, // null: enabled exactly when `separations` is enabled
 });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -153,6 +163,7 @@ function pitchAttitude(body, pitchRad, scratch) {
  */
 export function runScriptedAscent({ built, site, theta0 = 0, options = {}, rig = null } = {}) {
   const o = { ...ASCENT_DEFAULTS, ...(isObject(options) ? options : {}) };
+  if (o.separations) return runSeparatedAscent({ built, site, theta0, options: o, rig });
   const r = rig ?? createAscentRig({ built, site, theta0 });
   const { sim, body, session, s1EngineIds } = r;
   const bodyId = body.id;
@@ -222,6 +233,214 @@ export function runScriptedAscent({ built, site, theta0 = 0, options = {}, rig =
   };
 
   return { sim, body, session, feed: r.feed, summary };
+}
+
+/** engine part ids grouped by their stage tag, from the static build report. */
+function enginesByStage(built) {
+  const map = new Map();
+  for (const part of built.info.parts ?? []) {
+    if (part.kind !== 'engine' || typeof part.stage !== 'string') continue;
+    if (!map.has(part.stage)) map.set(part.stage, []);
+    map.get(part.stage).push(part.id);
+  }
+  for (const list of map.values()) list.sort();
+  return map;
+}
+
+/**
+ * S13 scripted ascent: the S12 profile plus every separation described by the vehicle's `burns`
+ * data.  At the boost-phase staging gate the current burn shuts down, its dropBefore stages are
+ * detached and the next burn lights; fairing halves are split after the active body has moved to
+ * the continuation stack.  Side boosters that are not part of the next burn (Falcon Heavy) drop at
+ * `sideBoosterSeparationTick` while the core keeps burning.
+ */
+export function runSeparatedAscent({ built, site, theta0 = 0, options = {}, rig = null } = {}) {
+  if (!isObject(built) || !built.assembly || !built.info) fail('bad_vehicle', 'runSeparatedAscent: pass a buildVehicle() result');
+  const o = { ...ASCENT_DEFAULTS, ...(isObject(options) ? options : {}) };
+  const r = rig ?? createAscentRig({ built, site, theta0 });
+  const { sim, session } = r;
+  const initialBody = session.activeBody;
+  const initialBodyId = initialBody.id;
+  const selfCheckEnabled = o.selfCheck === null ? Boolean(o.separations) : Boolean(o.selfCheck);
+
+  const burns = Array.isArray(built.info.burns) && built.info.burns.length > 0
+    ? built.info.burns
+    : [{ id: 'stage1', burning: ['s1'], liftoff: true }];
+  const byStage = enginesByStage(built);
+  const liftoffBurn = burns.find((burn) => burn.liftoff) ?? burns[0];
+  let burnIndex = Math.max(0, burns.indexOf(liftoffBurn));
+  let litStages = new Set(liftoffBurn.burning);
+  const initialEngines = [...litStages].flatMap((stage) => byStage.get(stage) ?? []).sort();
+
+  // Stages that are dropped early because the NEXT burn keeps part of the current stack.
+  const nextBurn = burns[burnIndex + 1];
+  let sideStages = [];
+  if (nextBurn) {
+    const nextBurning = new Set(nextBurn.burning);
+    const continuing = [...litStages].filter((stage) => nextBurning.has(stage));
+    if (continuing.length > 0) sideStages = [...litStages].filter((stage) => !nextBurning.has(stage));
+  }
+  let sideSeparated = sideStages.length === 0;
+  let sideSeparationTick = null;
+
+  const scratch = {
+    theta: 0,
+    rEcef: new Float64Array(3),
+    lla: new Float64Array(3),
+    east: new Float64Array(3),
+    north: new Float64Array(3),
+    up: new Float64Array(3),
+    m: mat3.create(),
+    qEnu: new Float64Array(4),
+    qPitch: new Float64Array(4),
+    q: new Float64Array(4),
+  };
+
+  const send = (command) => session.send({ source: 'script', ...command });
+  const sendEngines = (type, stages, tick) => {
+    for (const stage of stages) {
+      for (const engineId of byStage.get(stage) ?? []) send({ type, engineId, tick, bodyId: session.activeBodyId });
+    }
+  };
+
+  let nextPitchTick = o.pitchStartTick;
+  let stagingTick = null;
+  let mecoTick = null;
+  let fairingPending = false;
+  let fairingDueTick = null;
+  let fairingSent = false;
+  let fairingSplitTick = null;
+  const selfCheckErrors = [];
+
+  for (let tick = 0; tick <= o.maxTicks; tick += 1) {
+    const activeId = session.activeBodyId;
+    if (tick === o.ignitionTick) {
+      for (const engineId of initialEngines) send({ type: 'engine.ignite', engineId, throttle: 1, tick, bodyId: activeId });
+    }
+    if (tick === o.releaseTick) send({ type: 'clamp.release', tick, bodyId: activeId });
+
+    if (tick >= o.pitchStartTick && tick <= o.pitchEndTick && tick === nextPitchTick) {
+      const span = Math.max(1, o.pitchEndTick - o.pitchStartTick);
+      const frac = Math.min(1, (tick - o.pitchStartTick) / span);
+      scratch.theta = earthRotationAngle(sim.state.tick, theta0);
+      const q = pitchAttitude(session.activeBody, frac * o.pitchEndRad, scratch);
+      send({ type: 'attitude.set', q, tick, bodyId: activeId });
+      nextPitchTick += o.pitchIntervalTicks;
+    }
+
+    // Falcon Heavy: the boosters drop while the core keeps burning.
+    if (!sideSeparated && tick >= o.sideBoosterSeparationTick) {
+      const sepTick = Math.max(tick, sim.state.tick) + o.stageSeparationDelayTicks;
+      for (const stage of sideStages) {
+        sendEngines('engine.shutdown', [stage], tick);
+        send({ type: 'stage.separate', tick: sepTick, stageId: stage, bodyId: activeId });
+      }
+      sideSeparated = true;
+      sideSeparationTick = tick;
+      burnIndex += 1;
+      litStages = new Set(burns[burnIndex]?.burning ?? litStages);
+    }
+
+    stepSimulation(sim);
+
+    if (selfCheckEnabled) {
+      const report = checkState(sim);
+      if (!report.ok) {
+        selfCheckErrors.push(...report.errors);
+        break;
+      }
+    }
+
+    const now = measureBody(sim, session.activeBody);
+    if (stagingTick === null && now.altitudeM >= o.stagingAltitudeM && now.speedMps >= o.stagingSpeedMps) {
+      stagingTick = sim.state.tick;
+    }
+
+    if (stagingTick !== null && sideSeparated && mecoTick === null && burnIndex < burns.length - 1) {
+      const transition = burns[burnIndex + 1];
+      mecoTick = sim.state.tick;
+      sendEngines('engine.shutdown', litStages, mecoTick);
+
+      for (const stage of transition.dropBefore ?? []) {
+        if (stage === 'fairing') {
+          fairingPending = true;
+          fairingDueTick = mecoTick + o.fairingSplitDelayTicks;
+          continue;
+        }
+        if (litStages.has(stage)) {
+          send({
+            type: 'stage.separate',
+            tick: mecoTick + o.stageSeparationDelayTicks,
+            stageId: stage,
+            bodyId: session.activeBodyId,
+          });
+        }
+      }
+      sendEngines('engine.ignite', transition.burning ?? [], mecoTick + o.upperStageIgnitionDelayTicks);
+      litStages = new Set(transition.burning ?? []);
+      burnIndex += 1;
+    }
+
+    // The fairing lives on the continuation stack, so its command is issued only after the
+    // lower-stage separation has moved the active body.
+    if (fairingPending && !fairingSent && sim.state.tick >= fairingDueTick && session.activeBodyId !== initialBodyId) {
+      send({ type: 'fairing.split', tick: sim.state.tick, bodyId: session.activeBodyId });
+      fairingSent = true;
+      fairingSplitTick = sim.state.tick;
+    }
+
+    if (mecoTick !== null) {
+      const end = fairingPending
+        ? (fairingSent ? fairingSplitTick + o.postSeparationCoastTicks : Infinity)
+        : mecoTick + o.postSeparationCoastTicks;
+      if (sim.state.tick >= end) break;
+    }
+  }
+
+  const finalBody = session.activeBody;
+  const last = measureBody(sim, finalBody);
+  const events = session.events.log.list();
+  const separations = session.separationChecks.map((check) => ({
+    tick: check.tick,
+    stage: check.stage,
+    partId: check.partId,
+    childBodyId: check.childBodyId,
+    massKg: check.massKg,
+    ok: check.ok,
+    mass: check.mass,
+    momentum: check.momentum,
+    angularMomentum: check.angularMomentum,
+  }));
+  const selfCheck = runSelfChecks(sim, { separationChecks: session.separationChecks });
+  const summary = {
+    vehicleId: built.info.id ?? 'f9b5',
+    tick: sim.state.tick,
+    seconds: SECONDS(sim.state.tick),
+    altitudeM: last.altitudeM,
+    speedMps: last.speedMps,
+    verticalSpeedMps: last.verticalSpeedMps,
+    massKg: finalBody.mass,
+    bodyId: finalBody.id,
+    bodyCount: sim.state.bodies.size,
+    bodyIds: [...sim.state.bodies.keys()].sort(),
+    stagingTick,
+    mecoTick,
+    sideBoosterSeparationTick: sideSeparationTick,
+    fairingSplitTick,
+    reachedStaging: stagingTick !== null,
+    separations,
+    separationOk: separations.every((check) => check.ok),
+    selfCheck: {
+      ok: selfCheck.ok && selfCheckErrors.length === 0,
+      errors: [...selfCheckErrors, ...selfCheck.errors],
+      bodyCount: selfCheck.state.bodyCount,
+      massKg: selfCheck.state.massKg,
+      separationCount: separations.length,
+    },
+    eventTypes: events.map((event) => event.type),
+    hash: hashState(sim.state),
+  };
+  return { sim, body: finalBody, session, feed: r.feed, summary };
 }
 
 /**

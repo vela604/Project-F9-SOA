@@ -112,14 +112,16 @@ export function runHeadless(options = {}) {
 }
 
 /**
- * Build the vehicle and run the S12 open-loop scripted ascent (G9). Returns a plain JSON summary;
- * the S11 runHeadless() output is unchanged.
+ * Build the vehicle and run the open-loop scripted ascent (G9, S12). With `separations: true`
+ * the S13 multi-body ascent continues through staging, side-booster and fairing separations.
+ * Returns a plain JSON summary; the S11 runHeadless() output is unchanged.
  */
 export function runAscentHeadless(options = {}) {
   const {
     vehicleId = 'f9b5',
     siteId = 'launch-f9-fl',
     theta0 = 0,
+    separations = false,
     vehicleFile = VEHICLES_FILE,
     structuresFile = STRUCTURES_FILE,
     sitesFile = SITES_FILE,
@@ -130,20 +132,26 @@ export function runAscentHeadless(options = {}) {
   const built = buildVehicle(data, vehicleId, { structureDefinitions });
   const site = loadSitesFile(sitesFile).get(siteId).frame;
 
-  const { summary } = runScriptedAscent({ built, site, theta0 });
+  const { summary } = runScriptedAscent({ built, site, theta0, options: { separations } });
   return {
     vehicleId,
     siteId,
     ascent: true,
+    separations,
     tick: summary.tick,
     seconds: summary.seconds,
     altitudeM: summary.altitudeM,
     speedMps: summary.speedMps,
     verticalSpeedMps: summary.verticalSpeedMps,
     massKg: summary.massKg,
+    bodyCount: summary.bodyCount,
     stagingTick: summary.stagingTick,
     mecoTick: summary.mecoTick,
+    sideBoosterSeparationTick: summary.sideBoosterSeparationTick,
+    fairingSplitTick: summary.fairingSplitTick,
     reachedStaging: summary.reachedStaging,
+    separationOk: summary.separationOk,
+    selfCheckOk: summary.selfCheck?.ok ?? null,
     eventTypes: summary.eventTypes,
     hash: summary.hash,
   };
@@ -160,6 +168,7 @@ function usage() {
     '  --theta0 RAD    Earth rotation angle at tick 0 (default 0)',
     '  --free          free body instead of pad hold',
     '  --ascent        run the S12 open-loop scripted ascent to staging conditions (G9)',
+    '  --separations   with --ascent: continue through staging, side-booster and fairing separations (S13)',
     '  --no-j2         point-mass gravity instead of central + J2',
     '  --no-aero       do not attach the S09 aero adapter',
     '  --help          print this text',
@@ -174,6 +183,7 @@ export function parseArgs(argv) {
     if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--free') options.free = true;
     else if (arg === '--ascent') options.ascent = true;
+    else if (arg === '--separations') options.separations = true;
     else if (arg === '--no-j2') options.j2 = false;
     else if (arg === '--no-aero') options.aero = false;
     else if (arg === '--vehicle') options.vehicleId = argv[(i += 1)];
