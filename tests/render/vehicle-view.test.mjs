@@ -66,14 +66,19 @@ test('fleet: sync follows bodies through a floating origin and adds separated bo
   assert.equal(fleet.size, 1);
   const group = fleet.groups.get('f9b5');
   assert.ok(group);
-  assert.ok(Math.abs(group.position.length()) < 1e-6, 'the focus body sits at the render origin');
+  // Meshes are in root-part coordinates: the group sits at the root (aft) origin, which is one COM
+  // offset below the focused COM, not at the render origin itself.
+  const comOffset = new THREE.Vector3(...pad.body.comRoot)
+    .applyQuaternion(new THREE.Quaternion(pad.body.q[1], pad.body.q[2], pad.body.q[3], pad.body.q[0]));
+  assert.ok(comOffset.length() > 10, `comRoot offset ${comOffset.length()}`);
+  assert.ok(group.position.distanceTo(comOffset.clone().negate()) < 1e-6, 'the group is the root, not the COM');
   assert.ok(Math.abs(group.quaternion.w - pad.body.q[0]) < 1e-12);
   assert.ok(Math.abs(group.quaternion.x - pad.body.q[1]) < 1e-12);
 
   // Move the focus off the body: the group must follow in render space, not in world space.
   origin.setFocus([pad.body.r[0] + 100, pad.body.r[1], pad.body.r[2]]);
   fleet.sync(pad.sim.state.bodies, origin);
-  assert.ok(Math.abs(group.position.x + 100) < 1e-9);
+  assert.ok(Math.abs(group.position.x - (-100 - comOffset.x)) < 1e-9);
 
   // Staging: every separated body gets its own mesh group.
   const staged = runStagedAscent({ vehicleId: 'f9b5', maxTicks: TICKS(170), withInternals: true });

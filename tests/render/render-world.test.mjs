@@ -103,7 +103,11 @@ test('render world: one scene with fleet, planet, sky and ocean, synced to a pad
   assert.equal(world.origin.focus[0], pad.body.r[0]);
   assert.equal(world.fleet.size, 1);
   const group = world.fleet.groups.get('f9b5');
-  assert.ok(group.position.length() < 1e-9, 'the followed body is at the origin');
+  // The COM is the render origin; the mesh group is placed at the root (aft) origin one COM offset
+  // below it, so the vehicle stands on the ground instead of floating above it.
+  const comOffset = new THREE.Vector3(...pad.body.comRoot)
+    .applyQuaternion(new THREE.Quaternion(pad.body.q[1], pad.body.q[2], pad.body.q[3], pad.body.q[0]));
+  assert.ok(group.position.distanceTo(comOffset.clone().negate()) < 1e-6, 'the group is the vehicle root');
 
   const description = world.describe();
   assert.ok(description.meshes > 15, `meshes ${description.meshes}`);

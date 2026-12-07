@@ -250,6 +250,26 @@ export const CONTROL = deepFreeze({
   gridFin: { maxAngleRad: 0.35, maxRateRadPerS: 1.5, maxAccelRadPerS2: 20, normalForceSlopePerRad: 2 * Math.PI },
 });
 
+// ---------------------------------------------------------------- Scenery (S21, visual only)
+// Ground-complex dimensions used by the render layer. These are visual choices (metres), not
+// physical parts or simulation data: a launch pad sits on a ground disc, a concrete apron and a
+// 1.2 m pad plate, with the vehicle standing on an 8 m launch mount.
+
+export const SCENERY = deepFreeze({
+  groundRadiusM: 30000,
+  groundThicknessM: 0.6,
+  apronSizeM: [220, 220, 0.4],
+  padSizeM: [90, 90, 1.2],
+  mountSizeM: [24, 24, 8],
+  trenchSizeM: [34, 10, 0.4],
+  towerSizeM: [8, 8, 72],
+  towerPostSizeM: [1.1, 1.1, 72],
+  towerRingSizeM: [7.6, 0.7, 0.7],
+  towerArmSizeM: [26, 2, 2],
+  mastSizeM: [1.2, 1.2, 82],
+  landingZoneRadiusM: 60,
+});
+
 // ---------------------------------------------------------------- Defaults
 // Provisional engineering defaults. Rates are in Hz and lengths in seconds or counts,
 // never in ticks, so that changing SIM_HZ does not change them.

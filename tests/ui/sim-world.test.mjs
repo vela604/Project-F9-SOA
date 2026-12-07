@@ -34,6 +34,14 @@ test('sim world: pad start wires feed, plant, controls, recorder, cheat and quic
   assert.throws(() => world.bodyFor('nope'), /no body/);
 });
 
+test('sim world: a held vehicle stands on its deck, root above the surface', () => {
+  const world = make({ padHeightM: 8 });
+  const siteAlt = sites.get('launch-f9-fl').frame.alt;
+  const rootAltitude = world.flight().altitudeM - world.body.comRoot[2];
+  assert.ok(Math.abs(rootAltitude - (siteAlt + 8)) < 1, `root altitude ${rootAltitude} m`);
+  assert.ok(world.body.comRoot[2] > 10, 'the COM sits well above the root');
+});
+
 test('sim world: two worlds step bit-identically, and a quicksave restore continues identically', () => {
   const a = make();
   const b = make();

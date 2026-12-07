@@ -37,23 +37,15 @@ function quatFromZ(direction) {
   return [w / n, axis[0] / n, axis[1] / n, axis[2] / n];
 }
 
-/** Tank silhouette as a lathe profile [[radius, z], ...], aft point first. */
-function tankProfile(params) {
+/**
+ * Tank outer skin as a lathe profile [[radius, z], ...], aft point first. The domed ends are
+ * internal structure: the visible vehicle is one smooth cylinder at the tank's outer radius, so
+ * consecutive tanks do not read as separate pill-shaped canisters.
+ */
+function tankSkinProfile(params) {
   const r = params.outerRadius;
-  const barrel = params.barrelLength;
-  const aft = params.aftDomeHeight;
-  const forward = params.forwardDomeHeight;
-  const profile = [];
-  for (let i = 0; i <= DOME_SEGMENTS; i += 1) {
-    const t = (i / DOME_SEGMENTS) * (Math.PI / 2);
-    profile.push([r * Math.sin(t), aft * (1 - Math.cos(t))]);
-  }
-  profile.push([r, aft + barrel]);
-  for (let i = 1; i <= DOME_SEGMENTS; i += 1) {
-    const t = (i / DOME_SEGMENTS) * (Math.PI / 2);
-    profile.push([r * Math.cos(t), aft + barrel + forward * Math.sin(t)]);
-  }
-  return profile;
+  const height = params.aftDomeHeight + params.barrelLength + params.forwardDomeHeight;
+  return [[r, 0], [r, height]];
 }
 
 /** Fairing/ogive silhouette [[radius, z], ...] from the aft plane up. */
@@ -132,6 +124,10 @@ function legSpecs(part, pose, legsDeploy) {
       stowed[1] + (deployed[1] - stowed[1]) * legsDeploy,
       stowed[2] + (deployed[2] - stowed[2]) * legsDeploy,
     ]);
+    // The stowed strut lies along the body and must end at its aft plane (the pad surface), not
+    // 2.5 m below it: drawing the full 10 m length downward would push the feet into the ground.
+    const stowLength = Math.max(0.5, Math.min(length, pose.position[2] / Math.max(0.2, -stowed[2])));
+    const drawnLength = stowLength + (length - stowLength) * legsDeploy;
     const hinge = [
       pose.position[0] + attachRadius * cos,
       pose.position[1] + attachRadius * sin,
@@ -143,7 +139,7 @@ function legSpecs(part, pose, legsDeploy) {
       material: 'leg',
       position: hinge,
       quaternion: quatFromZ(direction),
-      shape: { type: 'leg', length, radius: outerRadius, footRadius: 0.28, direction },
+      shape: { type: 'leg', length: drawnLength, radius: outerRadius, footRadius: 0.28, direction },
     });
   }
   return specs;
@@ -205,7 +201,7 @@ export function buildMeshSpecs(assembly, { legsDeploy = 0 } = {}) {
         ...base,
         role: 'tank',
         material: 'tank',
-        shape: { type: 'lathe', profile: tankProfile(tank.params), segments: 'tank', phiStart: 0, phiLength: CLOSED_TURN },
+        shape: { type: 'lathe', profile: tankSkinProfile(tank.params), segments: 'tank', phiStart: 0, phiLength: CLOSED_TURN },
       });
       continue;
     }

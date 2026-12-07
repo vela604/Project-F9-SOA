@@ -72,7 +72,9 @@ async function main() {
   const c3 = siteToEciVector(new Float64Array(3), site, Float64Array.of(0, 0, 1), theta);
   const q = quat.fromMat3(new Float64Array(4), mat3.fromColumns(new Float64Array(9), c1, c2, c3));
 
-  const body = { id: 'f9b5', assembly: built.assembly, r, v, q, legsDeploy: 0 };
+  // comRoot keeps the mesh group on the root (aft) plane: the renderer places the root at
+  // r - R(q) comRoot, so the vehicle stands on the pad instead of floating one COM above it.
+  const body = { id: 'f9b5', assembly: built.assembly, r, v, q, comRoot: com, legsDeploy: 0 };
   const bodies = new Map([[body.id, body]]);
   const siteEci = siteFrameAtEci(site, theta);
 

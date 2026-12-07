@@ -14,7 +14,10 @@
       line-height: var(--ui-font-line-height, 1.45);
     }
     header { position: sticky; top: 0; z-index: 5; background: var(--ui-color-panel, #0a1220); border-bottom: 1px solid var(--ui-color-border, #1d3550); padding: 8px 12px; }
-    h1 { margin: 0 0 6px; font-size: 15px; color: var(--ui-color-accent, #46a6ff); font-weight: 600; }
+    .headline { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+    .brand { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--ui-color-accent, #46a6ff); border-radius: 3px; color: var(--ui-color-accent, #46a6ff); font-weight: 700; text-decoration: none; }
+    .brand:hover { background: var(--ui-color-accent-dim, #1f4a72); }
+    h1 { margin: 0; font-size: 15px; color: var(--ui-color-accent, #46a6ff); font-weight: 600; }
     nav { display: flex; gap: 4px; flex-wrap: wrap; }
     main { padding: 10px 12px 80px; max-width: 980px; margin: 0 auto; }
     section { border: 1px solid var(--ui-color-border, #1d3550); border-radius: var(--ui-radius, 4px); padding: 10px; margin-bottom: 12px; background: color-mix(in srgb, var(--ui-color-panel, #0a1220) 88%, transparent); }
@@ -52,7 +55,11 @@
 </head>
 <body>
   <header>
-    <h1>F9 · fleet</h1>
+    <div class="headline">
+      <a class="brand" href="/" title="F9 home">F9</a>
+      <h1>Fleet &amp; stack builder</h1>
+      <a class="note" href="sim-full.html?vehicle=f9b5&amp;site=launch-f9-fl&amp;scenario=pad">control room →</a>
+    </div>
     <nav id="nav"></nav>
   </header>
   <main id="slide"></main>

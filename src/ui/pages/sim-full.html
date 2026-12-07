@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>F9 · control room</title>
   <style>
-    :root { color-scheme: dark; }
+    :root { color-scheme: dark; --shell-height: 94px; }
     * { box-sizing: border-box; }
     html, body {
       margin: 0; height: 100%; overflow: hidden;
@@ -16,14 +16,15 @@
       line-height: var(--ui-font-line-height, 1.45);
     }
     canvas#view { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
-    #rails { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
-    #floats { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+    #rails { position: fixed; inset: var(--shell-height) 0 0 0; pointer-events: none; z-index: 5; }
+    #floats { position: fixed; inset: var(--shell-height) 0 0 0; pointer-events: none; z-index: 20; }
     .rail { position: absolute; display: flex; flex-direction: column; gap: 6px; overflow: auto; padding: 6px; }
     .rail.left { left: 0; top: 0; bottom: 56px; width: var(--ui-panel-rail-width, 320px); }
     .rail.right { right: 0; top: 0; bottom: 56px; width: var(--ui-panel-rail-width, 320px); }
     .rail.bottom { left: 0; right: 0; bottom: 0; max-height: 42vh; flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
     .rail.bottom .panel { width: auto; min-width: 220px; max-width: var(--ui-panel-max-width, 380px); }
     .panel {
+      flex: 0 0 auto;
       pointer-events: auto;
       background: color-mix(in srgb, var(--ui-color-panel, #0a1220) 92%, transparent);
       border: 1px solid var(--ui-color-border, #1d3550);
@@ -36,9 +37,10 @@
       padding: 2px 6px; min-height: var(--ui-panel-header-height, 30px);
       border-bottom: 1px solid var(--ui-color-border, #1d3550);
       cursor: grab; user-select: none;
+      background: color-mix(in srgb, var(--ui-color-panel-alt, #0e1a2b) 65%, transparent);
     }
     .panel.floating .panel-head { cursor: grab; }
-    .panel-title { color: var(--ui-color-accent, #46a6ff); font-size: var(--ui-font-heading-size, 13px); }
+    .panel-title { color: var(--ui-color-accent, #46a6ff); font-size: var(--ui-font-heading-size, 13px); letter-spacing: 0.02em; }
     .panel-tools { display: flex; gap: 2px; }
     .panel-tools button { padding: 0 5px; line-height: 18px; }
     .panel-body { padding: 6px; overflow: auto; max-height: var(--ui-panel-max-height, 420px); }
@@ -83,13 +85,52 @@
     .glossary-row, .checkpoint, .layout-row { display: flex; gap: 6px; align-items: baseline; justify-content: space-between; border-bottom: 1px dotted var(--ui-color-grid, #142538); padding: 2px 0; }
     .glossary-term, .layout-title { color: var(--ui-color-accent, #46a6ff); flex: 0 0 auto; }
     .glossary-row .panel-note { text-align: right; }
-    #hud {
-      position: fixed; top: 8px; left: 50%; transform: translateX(-50%);
-      pointer-events: none; z-index: 30; padding: 3px 10px;
-      background: rgba(5, 8, 15, 0.7); border: 1px solid var(--ui-color-border, #1d3550);
-      border-radius: 3px; color: var(--ui-color-muted, #7f97b3); white-space: nowrap;
-      max-width: 96vw; overflow: hidden; text-overflow: ellipsis;
+
+    /* ---- mission shell: identity, workspace tabs, launch and flight strip ---- */
+    #bar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 34;
+      display: flex; flex-direction: column;
+      background: linear-gradient(180deg, #0a1322 0%, #070d17 100%);
+      border-bottom: 1px solid var(--ui-color-border, #1d3550);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
     }
+    .bar-row { display: flex; align-items: center; gap: 10px; padding: 6px 10px; min-height: 46px; }
+    .brand {
+      display: inline-flex; align-items: center; gap: 6px;
+      color: var(--ui-color-accent, #46a6ff); text-decoration: none;
+      font-weight: 700; letter-spacing: 0.16em; font-size: 15px;
+      border: 1px solid var(--ui-color-border-strong, #2c5378); border-radius: 3px;
+      padding: 2px 7px;
+    }
+    .brand:hover { border-color: var(--ui-color-accent, #46a6ff); }
+    .ident { display: flex; flex-direction: column; line-height: 1.2; min-width: 170px; }
+    .ident .name { font-size: 14px; color: var(--ui-color-text, #d7e6f7); }
+    .ident .sub { font-size: 11px; color: var(--ui-color-muted, #7f97b3); }
+    #workspaces { display: flex; gap: 3px; flex: 1 1 auto; flex-wrap: wrap; justify-content: center; }
+    #workspaces button { padding: 4px 9px; background: transparent; border-color: transparent; color: var(--ui-color-muted, #7f97b3); }
+    #workspaces button:hover { color: var(--ui-color-text, #d7e6f7); border-color: var(--ui-color-border-strong, #2c5378); }
+    #workspaces button[aria-pressed="true"] {
+      color: var(--ui-color-accent, #46a6ff);
+      background: color-mix(in srgb, var(--ui-color-accent, #46a6ff) 12%, transparent);
+      border-color: var(--ui-color-accent, #46a6ff);
+    }
+    .bar-right { display: flex; align-items: center; gap: 8px; }
+    .bar-right .clock {
+      font-size: 15px; color: var(--ui-color-text, #d7e6f7);
+      font-variant-numeric: tabular-nums; min-width: 88px; text-align: right;
+    }
+    button.primary { border-color: var(--ui-color-ok, #52d99a); color: var(--ui-color-ok, #52d99a); }
+    button.primary:hover { background: color-mix(in srgb, var(--ui-color-ok, #52d99a) 16%, transparent); }
+    .flight-strip {
+      display: flex; gap: 22px; align-items: center; flex-wrap: wrap;
+      padding: 0 12px 7px; border-top: 1px solid color-mix(in srgb, var(--ui-color-border, #1d3550) 55%, transparent);
+      padding-top: 5px;
+    }
+    .flight-strip .cell { display: flex; align-items: baseline; gap: 6px; }
+    .flight-strip .cell span:first-child { color: var(--ui-color-muted, #7f97b3); font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; }
+    .flight-strip .cell span:last-child { color: var(--ui-color-text, #d7e6f7); font-size: 14px; font-variant-numeric: tabular-nums; }
+    #hud { color: var(--ui-color-muted, #7f97b3); font-size: 10px; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
+
     #toast {
       position: fixed; bottom: 64px; left: 50%; transform: translateX(-50%);
       z-index: 40; padding: 6px 12px; border-radius: 3px;
@@ -111,6 +152,15 @@
       border-top: 1px solid var(--ui-color-border, #1d3550); pointer-events: auto;
     }
     .tabbar button { flex: 1 1 0; padding: 6px 2px; }
+
+    @media (max-width: 720px) {
+      :root { --shell-height: 46px; }
+      .flight-strip { display: none; }
+      .ident { min-width: 0; }
+      .ident .sub, #workspaces { display: none; }
+      .bar-right .clock { min-width: 0; font-size: 13px; }
+      .bar-row { padding: 4px 8px; gap: 6px; }
+    }
   </style>
   <script type="importmap">
     { "imports": { "three": "/node_modules/three/build/three.module.js" } }
@@ -118,9 +168,31 @@
 </head>
 <body>
   <canvas id="view"></canvas>
+  <header id="bar">
+    <div class="bar-row">
+      <a class="brand" href="/" title="F9 home">F9</a>
+      <div class="ident">
+        <span class="name" id="mission-vehicle">—</span>
+        <span class="sub" id="mission-site">—</span>
+      </div>
+      <nav id="workspaces" aria-label="workspaces"></nav>
+      <div class="bar-right">
+        <span class="clock" id="mission-clock">T+0.0 s</span>
+        <button type="button" class="primary" id="launch-button" title="Ignite the first stage and release the clamps">Launch</button>
+        <button type="button" id="restart-button" title="Restart the simulation with the environment settings">Restart</button>
+      </div>
+    </div>
+    <div class="flight-strip">
+      <div class="cell"><span>Phase</span><span id="mission-phase">PRE-LAUNCH</span></div>
+      <div class="cell"><span>Altitude</span><span id="flight-alt">0.00 km</span></div>
+      <div class="cell"><span>Speed</span><span id="flight-speed">0 m/s</span></div>
+      <div class="cell"><span>Vertical</span><span id="flight-vs">0 m/s</span></div>
+      <div class="cell"><span>Mass</span><span id="flight-mass">0.0 t</span></div>
+      <span id="hud">loading…</span>
+    </div>
+  </header>
   <div id="rails"></div>
   <div id="floats"></div>
-  <div id="hud">loading…</div>
   <div id="toast"></div>
   <div id="error"><pre></pre></div>
   <script type="module" src="../sim-app.js"></script>

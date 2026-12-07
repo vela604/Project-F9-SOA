@@ -402,22 +402,17 @@ function camera(app) {
     type: 'button', text: 'Base scenery',
     onclick: () => app.toggleScenery(),
   });
-  const showoff = el('button', {
-    type: 'button', text: 'Showoff vehicles',
-    onclick: () => app.toggleShowVehicles(),
-  });
   const root = el('div', { class: 'camera-panel' }, [
     el('div', { class: 'deck-buttons' }, [
       make('local', 'Local'),
       ...CAMERA_RIG_IDS.map((id) => make(id, CAMERA_RIG_INFO[id].label)),
     ]),
-    el('div', { class: 'deck-buttons' }, [planet, scenery, showoff]),
+    el('div', { class: 'deck-buttons' }, [planet, scenery]),
   ]);
   function update() {
     for (const [id, node] of buttons) node.setAttribute('aria-pressed', String(app.state.cameraMode === id));
     planet.setAttribute('aria-pressed', String(app.render.planet.visible));
     scenery.setAttribute('aria-pressed', String(app.scenery.visible));
-    showoff.setAttribute('aria-pressed', String(app.state.showVehicles === true));
   }
   update();
   return { el: root, update };

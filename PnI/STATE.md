@@ -853,6 +853,38 @@ the tests pass.
 
 ## Change log
 
+### 2026-12-07 · S22 · Falcon 9 visuals, pad ground complex, multipage index, control-room shell
+
+Did: the vehicle no longer reads as a stack of separate tanks. `render/mesh-specs.js` draws every tank
+as its smooth outer skin (the domed ends are internal structure) and stows the landing legs flush with
+the aft plane, and `render/palette.js` now uses the Block 5 look: white painted body and fairing, black
+composite interstage and legs, dark engine bells. `render/vehicle-view.js` places each body group at
+the root (aft) origin, `r - R(q) comRoot`, instead of at the COM; the group had been drawn one COM
+offset too high (the same offset `demo/render.js` already assumed). `sim/scenarios.js` now lifts a held
+body by the loaded COM so the root stands on the deck instead of sinking the vehicle ~22 m into the
+ground, and takes a `padHeightM` (the launch-mount deck) passed through `ui/sim-world.js`. The scenery
+is a ground complex: a 30 km ground disc, concrete apron, pad plate, launch mount, flame trench, a
+lattice service tower (4 posts, 6 rings, 2 arms) and three lightning masts, with matching ground at
+landing zones; `sceneryDeckHeightM()` reports the deck. `ui/sim-app.js` now computes the floating origin
+once per frame before scenery and fleet, removing the one-frame ground/vehicle offset that made the pad
+slide against the rocket, and if `scenery.sync()` omits its origin/theta it reuses the last frame. It
+also keeps the moon/sun sky but raises the ambient/hemisphere fill so the white body reads white in
+shade at the low preset.
+
+Multipage: a new root `index.html` is the project landing page (hero, page cards, vehicle summaries and
+quick-launch table); every sim page links back to it. The control room gained a mission shell: identity
+(vehicle, site), a five-workspace tab bar, one-click **Launch** (ignite the first stage, release the
+clamps, through deck/bus), **Restart**, a live flight strip (phase, altitude, speed, vertical speed,
+mass, clock) and a better first-visit default (the Ascent workspace instead of all 14 panels); docked
+panels no longer shrink and clip inside a rail.
+
+Checks: `npm test` 845/845 (84 files), constants 111/0, boundaries 101/0. Browser (cloud preview,
+desktop 1440x900): F9B5 pad renders with 174 meshes (ground complex + lattice tower), no error overlay;
+one-click launch produced clamps release, ignition, max-Q, startup complete and liftoff at T+8.8 s,
+0 crashes, 260 m at T+19 s. FH pad renders (242 meshes, 63 parts). The index page and the flight strip
+were viewed. Phone-width layout and the full manual F9B5/FH end-to-end flights are still the user's
+acceptance step; changes after the pushed S22 commit are uncommitted.
+
 ### 2026-12-07 · S22 · launch regression tests, FH core gating, browser smoke launch
 
 Did: `tests/ui/sim-world.test.mjs` now pins the two weaknesses the checklist exposed: after a real

@@ -16,11 +16,12 @@ import { createSitesRegistry } from '../world/sites.js';
 import { applyCameraPose, CAMERA_RIG_IDS, siteFrameAtEci } from '../render/camera-rigs.js';
 import { createLocalView } from '../render/local-view.js';
 import { createRenderer, createRenderWorld, startRenderLoop } from '../render/scene.js';
-import { createSceneryView } from '../render/scenery.js';
+import { createSceneryView, sceneryDeckHeightM } from '../render/scenery.js';
+import { focusPointOf } from '../render/floating-origin.js';
 import { createBodyCards } from './body-cards.js';
 import { createCheatPanel } from './cheat-panel.js';
 import { createCommandDeck } from './command-deck.js';
-import { button, el } from './dom.js';
+import { button, el, num } from './dom.js';
 import { createEnvironmentPanel } from './environment-panel.js';
 import { createEventTimeline } from './event-timeline.js';
 import { downloadText, layoutText } from './export.js';
@@ -42,7 +43,9 @@ const DATA_URLS = Object.freeze({
   sites: '/data/sites.json',
 });
 
-const LAYOUT_KEY = 'f9.layout.sim-full';
+// v2: the mission shell changed the panel rails and the default workspace, so a layout saved
+// before it would re-open with every panel stacked into the rails.
+const LAYOUT_KEY = 'f9.layout.sim-full.v2';
 
 async function loadJson(url) {
   const response = await fetch(url);
@@ -93,17 +96,24 @@ async function main() {
   const run = resolveRun(params, { data: vehiclesJson, sites, mission });
   const { vehicleId, siteId, scenarioId, data } = run;
   const quality = params.get('quality') ?? 'low';
+  const deckHeightM = sceneryDeckHeightM(sites, siteId);
+  const vehicleName = data.vehicles.find((entry) => entry.id === vehicleId)?.name ?? vehicleId;
+  const siteName = sites.get(siteId)?.name ?? siteId;
 
   const registry = createSimPanelRegistry();
   const layout = createLayout({ registry, presets: SIM_WORKSPACES });
   const savedLayout = storedJson(LAYOUT_KEY);
+  let restored = false;
   if (savedLayout) {
     try {
       layout.load(savedLayout);
+      restored = true;
     } catch {
       layout.reset();
     }
   }
+  // A first visit opens on the Ascent workspace instead of all fourteen panels at once.
+  if (!restored) layout.applyPreset('Ascent');
 
   const canvas = document.getElementById('view');
   const { renderer, pixelRatio } = createRenderer({ canvas, quality, devicePixelRatio: window.devicePixelRatio });
@@ -136,6 +146,7 @@ async function main() {
     get world() { return world; },
     get models() { return models; },
     commandDeck,
+    launchSequence,
     toast,
     setFocus,
     followBody,
@@ -173,6 +184,7 @@ async function main() {
       vehicleId,
       siteId,
       scenarioId,
+      padHeightM: deckHeightM,
       wind: env.wind && env.wind.mode !== 'none' ? env.wind : null,
       deltaT: env.deltaT,
     });
@@ -326,7 +338,26 @@ async function main() {
   function applyWorkspace(id) {
     layout.applyPreset(id);
     state.workspace = id;
+    renderMissionBar();
     layoutChanged();
+  }
+
+  /**
+   * One-click launch through the deck and the bus: ignite the first engine stage and release the
+   * clamps when the body is still held. Nothing here bypasses a command.
+   */
+  function launchSequence() {
+    try {
+      const deck = commandDeck();
+      const stage = deck.describe().stages[0]?.stage;
+      if (!stage) throw new Error('this body has no engine stage to ignite');
+      deck.igniteStage(stage, 1);
+      if (world.bodyFor(state.focusBodyId)?.constraint) deck.releaseClamps();
+      toast(`Stage ${stage} ignition · clamps released`);
+      refreshHud();
+    } catch (error) {
+      toast(error.message);
+    }
   }
 
   function layoutChanged() {
@@ -366,6 +397,54 @@ async function main() {
     const result = layout.importJSON(text);
     layoutChanged();
     return result;
+  }
+
+  // ---------------------------------------------------------------- mission bar
+
+  function phaseLabel() {
+    const latest = world.events.list().at(-1);
+    if (!latest) return 'PRE-LAUNCH';
+    if (['touchdown', 'landed'].includes(latest.type)) return 'LANDED';
+    if (latest.type === 'separation') return 'STAGING';
+    if (latest.type === 'liftoff' || latest.type === 'max_q') return 'ASCENT';
+    return 'PRE-LAUNCH';
+  }
+
+  function renderMissionBar() {
+    const vehicle = document.getElementById('mission-vehicle');
+    const site = document.getElementById('mission-site');
+    const phase = document.getElementById('mission-phase');
+    if (vehicle) vehicle.textContent = vehicleName;
+    if (site) site.textContent = siteName;
+    if (phase) phase.textContent = `${phaseLabel()} · ${state.workspace}`;
+    const nav = document.getElementById('workspaces');
+    if (nav) {
+      nav.replaceChildren(...layout.listPresets().map((preset) => el('button', {
+        type: 'button',
+        text: preset.title,
+        title: preset.description,
+        'aria-pressed': String(preset.id === state.workspace),
+        onclick: () => applyWorkspace(preset.id),
+      })));
+    }
+  }
+
+  function refreshHud() {
+    const flight = world.flight(state.focusBodyId);
+    const status = models.time.status();
+    const set = (id, text) => {
+      const node = document.getElementById(id);
+      if (node) node.textContent = text;
+    };
+    set('flight-alt', `${num((flight.altitudeM ?? 0) / 1000, 2)} km`);
+    set('flight-speed', `${num(flight.speedMps ?? 0, 0)} m/s`);
+    set('flight-vs', `${num(flight.verticalSpeedMps ?? 0, 0)} m/s`);
+    set('flight-mass', `${num((world.bodyFor(state.focusBodyId)?.mass ?? 0) / 1000, 1)} t`);
+    set('mission-clock', `T+${status.seconds.toFixed(1)} s`);
+    const phase = document.getElementById('mission-phase');
+    if (phase) phase.textContent = `${phaseLabel()} · ${state.workspace}`;
+    const launch = document.getElementById('launch-button');
+    if (launch) launch.disabled = !world.bodyFor(state.focusBodyId)?.constraint;
   }
 
   function setQuality(id) {
@@ -515,6 +594,9 @@ async function main() {
 
   createWorld();
 
+  document.getElementById('launch-button')?.addEventListener('click', launchSequence);
+  document.getElementById('restart-button')?.addEventListener('click', restartWorld);
+
   function flightMap() {
     const map = new Map();
     for (const body of world.bodies().values()) {
@@ -546,9 +628,12 @@ async function main() {
         console.error(`panel ${id} update failed`, error);
       }
     }
+    refreshHud();
   }
 
   renderShell();
+  renderMissionBar();
+  refreshHud();
   renderWorld.setCameraRig(null);
   renderWorld.sync({ bodies: world.bodies(), focusBodyId: state.focusBodyId, tick: 0, camera: renderWorld.camera });
 
@@ -566,6 +651,10 @@ async function main() {
       const theta = earthRotationAngle(tick, world.sim.state.theta0);
       const siteEci = siteFrameAtEci(world.site, theta);
       renderWorld.setCameraContext({ site: siteEci, timeS: SECONDS(tick) });
+      // One focus update per frame, before both the ground and the vehicles: letting the scenery use
+      // last frame's origin while the fleet used this frame's made the pad slide against the rocket.
+      const focusId = world.bodies().has(state.focusBodyId) ? state.focusBodyId : world.bodies().keys().next().value;
+      renderWorld.origin.setFocus(focusPointOf(world.bodies(), focusId));
       scenery.sync({ origin: renderWorld.origin, theta });
       renderWorld.sync({ bodies: world.bodies(), focusBodyId: state.focusBodyId, tick, camera: renderWorld.camera });
       if (state.cameraMode === 'local') applyCameraPose(renderWorld.camera, local.pose({ focus: renderWorld.origin.focus }));

@@ -38,6 +38,12 @@
     button:disabled { opacity: 0.4; cursor: default; }
     .sep { width: 1px; height: 18px; background: #22374c; margin: 0 4px; }
     #status { font-size: 12px; color: #8ea6bd; text-align: center; margin-top: 8px; }
+    #home {
+      position: fixed; left: 14px; bottom: 14px; z-index: 6;
+      color: #8ea6bd; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; text-decoration: none;
+      padding: 4px 8px; border: 1px solid #22374c; border-radius: 5px; background: rgba(5, 10, 17, 0.6);
+    }
+    #home:hover { color: #e9f2fb; border-color: #63b3f0; }
     #error { position: fixed; inset: 0; display: none; place-items: center; background: rgba(5, 8, 15, 0.95); padding: 24px; z-index: 30; }
     #error pre { white-space: pre-wrap; max-width: 760px; color: #ff9b9b; }
   </style>
@@ -72,6 +78,7 @@
       </div>
     </div>
   </div>
+  <a id="home" href="/">F9 home</a>
   <div id="error"><pre></pre></div>
   <script type="module" src="./sim-minimal.js"></script>
 </body>

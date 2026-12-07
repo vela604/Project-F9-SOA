@@ -167,6 +167,8 @@ export function disposeVehicleMesh(group) {
 }
 
 const tmpRender = new Float64Array(3);
+const tmpRoot = new Float64Array(3);
+const NO_COM = Float64Array.of(0, 0, 0);
 
 /**
  * Fleet of vehicle groups synced to a body map and a floating origin.
@@ -202,7 +204,14 @@ export function createFleetView(parent, { quality = 'low' } = {}) {
       for (const body of bodies.values()) {
         const group = groups.get(body.id) ?? createFor(body);
         if (!group) continue;
-        origin.toRender(tmpRender, body.r);
+        // Meshes are built in root-part coordinates; body.r is the centre of mass. Place the group
+        // at the root (aft) origin, r - R(q) comRoot, or the whole vehicle is drawn one COM offset
+        // too high (floating above the pad and shifted in flight).
+        rotateByQuat(tmpRoot, body.q, body.comRoot ?? NO_COM);
+        tmpRoot[0] = body.r[0] - tmpRoot[0];
+        tmpRoot[1] = body.r[1] - tmpRoot[1];
+        tmpRoot[2] = body.r[2] - tmpRoot[2];
+        origin.toRender(tmpRender, tmpRoot);
         group.position.set(tmpRender[0], tmpRender[1], tmpRender[2]);
         const q = body.q;
         group.quaternion.set(q[1], q[2], q[3], q[0]);

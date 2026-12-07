@@ -10,29 +10,89 @@
 // without changing the registry or the site data.
 
 import * as THREE from 'three';
+import { SCENERY } from '../config/constants.js';
 import { siteToEci, siteToEciVector } from '../frames/frames.js';
 import { buildVehicleMesh, disposeVehicleMesh } from './vehicle-view.js';
 import { resolveQuality } from './quality.js';
 
-export const SCENERY_KINDS = Object.freeze(['pad', 'tower', 'landingZone', 'droneship', 'base']);
+export const SCENERY_KINDS = Object.freeze([
+  'ground', 'apron', 'pad', 'mount', 'trench', 'towerPost', 'towerRing', 'towerRingY', 'towerArm', 'mast',
+  'landingZone', 'droneship', 'base',
+]);
 
-/** site.type -> asset kinds, in draw order. */
-const ASSETS_BY_SITE_TYPE = Object.freeze({
-  launchPad: Object.freeze(['pad', 'tower']),
-  landingZone: Object.freeze(['landingZone']),
-  droneship: Object.freeze(['droneship']),
-  base: Object.freeze(['base']),
-  tower: Object.freeze([]),
-});
+const box = (sx, sy, sz) => Object.freeze({ type: 'box', size: Object.freeze([sx, sy, sz]) });
 
 /** Asset dimensions and colours (visual choices; no physical meaning). */
 const ASSET_LOOK = Object.freeze({
-  pad: Object.freeze({ shape: Object.freeze({ type: 'box', size: Object.freeze([90, 90, 1.2]) }), enu: Object.freeze([0, 0, 0.6]), color: 0x2a333d }),
-  tower: Object.freeze({ shape: Object.freeze({ type: 'box', size: Object.freeze([8, 8, 72]) }), enu: Object.freeze([-47, 0, 36]), color: 0x3a444f }),
-  landingZone: Object.freeze({ shape: Object.freeze({ type: 'cylinder', radius: 60, height: 0.8 }), enu: Object.freeze([0, 0, 0.4]), color: 0x26343d }),
-  droneship: Object.freeze({ shape: Object.freeze({ type: 'box', size: Object.freeze([91, 52, 6]) }), enu: Object.freeze([0, 0, 3]), color: 0x2d3742 }),
-  base: Object.freeze({ shape: Object.freeze({ type: 'box', size: Object.freeze([120, 84, 12]) }), enu: Object.freeze([0, 0, 6]), color: 0x303943 }),
+  ground: Object.freeze({ shape: Object.freeze({ type: 'cylinder', radius: SCENERY.groundRadiusM, height: SCENERY.groundThicknessM }), color: 0x2d3328 }),
+  apron: Object.freeze({ shape: box(...SCENERY.apronSizeM), color: 0x3f444a }),
+  pad: Object.freeze({ shape: box(...SCENERY.padSizeM), color: 0x2a333d }),
+  mount: Object.freeze({ shape: box(...SCENERY.mountSizeM), color: 0x2f363e }),
+  trench: Object.freeze({ shape: box(...SCENERY.trenchSizeM), color: 0x141a20 }),
+  towerPost: Object.freeze({ shape: box(...SCENERY.towerPostSizeM), color: 0x4b5560 }),
+  towerRing: Object.freeze({ shape: box(...SCENERY.towerRingSizeM), color: 0x3c454e }),
+  towerRingY: Object.freeze({ shape: box(SCENERY.towerRingSizeM[1], SCENERY.towerRingSizeM[0], SCENERY.towerRingSizeM[2]), color: 0x3c454e }),
+  towerArm: Object.freeze({ shape: box(...SCENERY.towerArmSizeM), color: 0x47525d }),
+  mast: Object.freeze({ shape: box(...SCENERY.mastSizeM), color: 0x4b545e }),
+  landingZone: Object.freeze({ shape: Object.freeze({ type: 'cylinder', radius: SCENERY.landingZoneRadiusM, height: 0.8 }), color: 0x26343d }),
+  droneship: Object.freeze({ shape: box(91, 52, 6), color: 0x2d3742 }),
+  base: Object.freeze({ shape: box(120, 84, 12), color: 0x303943 }),
 });
+
+/**
+ * site.type -> ground-complex assets in draw order, each with its ENU placement (metres). The
+ * launch pad is a real little complex (ground disc, concrete apron, pad plate, launch mount, flame
+ * trench, tower with two arms and three lightning masts) instead of a single floating slab.
+ */
+const SITE_ASSET_PLANS = Object.freeze({
+  launchPad: Object.freeze([
+    Object.freeze({ kind: 'ground', enu: Object.freeze([0, 0, -SCENERY.groundThicknessM / 2]) }),
+    Object.freeze({ kind: 'apron', enu: Object.freeze([0, 0, SCENERY.apronSizeM[2] / 2]) }),
+    Object.freeze({ kind: 'pad', enu: Object.freeze([0, 0, SCENERY.apronSizeM[2] + SCENERY.padSizeM[2] / 2]) }),
+    Object.freeze({ kind: 'mount', enu: Object.freeze([0, 0, SCENERY.apronSizeM[2] + SCENERY.padSizeM[2] + SCENERY.mountSizeM[2] / 2]) }),
+    Object.freeze({ kind: 'trench', enu: Object.freeze([0, -34, SCENERY.apronSizeM[2] + SCENERY.trenchSizeM[2] / 2]) }),
+    // Lattice service tower: four corner posts and six ring levels, so it reads as a tower rather
+    // than a solid black slab next to the rocket.
+    Object.freeze({ kind: 'towerPost', enu: Object.freeze([-50.2, -3.2, SCENERY.towerPostSizeM[2] / 2]) }),
+    Object.freeze({ kind: 'towerPost', enu: Object.freeze([-50.2, 3.2, SCENERY.towerPostSizeM[2] / 2]) }),
+    Object.freeze({ kind: 'towerPost', enu: Object.freeze([-43.8, -3.2, SCENERY.towerPostSizeM[2] / 2]) }),
+    Object.freeze({ kind: 'towerPost', enu: Object.freeze([-43.8, 3.2, SCENERY.towerPostSizeM[2] / 2]) }),
+    ...[8, 20, 32, 44, 56, 68].flatMap((height) => [
+      Object.freeze({ kind: 'towerRing', enu: Object.freeze([-47, -3.2, height]) }),
+      Object.freeze({ kind: 'towerRing', enu: Object.freeze([-47, 3.2, height]) }),
+      Object.freeze({ kind: 'towerRingY', enu: Object.freeze([-50.2, 0, height]) }),
+      Object.freeze({ kind: 'towerRingY', enu: Object.freeze([-43.8, 0, height]) }),
+    ]),
+    Object.freeze({ kind: 'towerArm', enu: Object.freeze([-34, 0, 56]) }),
+    Object.freeze({ kind: 'towerArm', enu: Object.freeze([-34, 0, 44]) }),
+    Object.freeze({ kind: 'mast', enu: Object.freeze([-60, -42, SCENERY.mastSizeM[2] / 2]) }),
+    Object.freeze({ kind: 'mast', enu: Object.freeze([60, -42, SCENERY.mastSizeM[2] / 2]) }),
+    Object.freeze({ kind: 'mast', enu: Object.freeze([0, 68, SCENERY.mastSizeM[2] / 2]) }),
+  ]),
+  landingZone: Object.freeze([
+    Object.freeze({ kind: 'ground', enu: Object.freeze([0, 0, -SCENERY.groundThicknessM / 2]) }),
+    Object.freeze({ kind: 'apron', enu: Object.freeze([0, 0, SCENERY.apronSizeM[2] / 2]) }),
+    Object.freeze({ kind: 'landingZone', enu: Object.freeze([0, 0, 0.4]) }),
+  ]),
+  droneship: Object.freeze([
+    Object.freeze({ kind: 'droneship', enu: Object.freeze([0, 0, 3]) }),
+  ]),
+  base: Object.freeze([
+    Object.freeze({ kind: 'base', enu: Object.freeze([0, 0, 6]) }),
+  ]),
+  tower: Object.freeze([]),
+});
+
+/** Height of the deck a vehicle stands on at a site (launch mount, droneship or ground) [m]. */
+export function sceneryDeckHeightM(sites, siteId) {
+  const site = typeof sites?.has === 'function' && sites.has(siteId) ? sites.get(siteId) : null;
+  if (!site) return 0;
+  const plan = SITE_ASSET_PLANS[site.type] ?? [];
+  const deck = plan.find((asset) => asset.kind === 'mount' || asset.kind === 'droneship');
+  if (!deck) return 0;
+  const shape = ASSET_LOOK[deck.kind].shape;
+  return deck.enu[2] + shape.size[2] / 2;
+}
 
 function siteList(sites) {
   if (Array.isArray(sites)) return sites;
@@ -49,18 +109,20 @@ export function buildScenerySpecs({ sites, kinds = null } = {}) {
     throw new RangeError(`scenery: kinds must be a subset of ${SCENERY_KINDS.join(', ')}`);
   }
   const specs = [];
+  const seen = new Map();
   for (const site of siteList(sites)) {
-    const assets = ASSETS_BY_SITE_TYPE[site.type] ?? [];
-    for (const kind of assets) {
-      if (kinds !== null && !kinds.includes(kind)) continue;
-      const look = ASSET_LOOK[kind];
+    for (const asset of SITE_ASSET_PLANS[site.type] ?? []) {
+      if (kinds !== null && !kinds.includes(asset.kind)) continue;
+      const look = ASSET_LOOK[asset.kind];
+      const count = (seen.get(`${site.id}-${asset.kind}`) ?? 0) + 1;
+      seen.set(`${site.id}-${asset.kind}`, count);
       specs.push(Object.freeze({
-        id: `${site.id}-${kind}`,
+        id: `${site.id}-${asset.kind}${count > 1 ? `-${count}` : ''}`,
         siteId: site.id,
         siteType: site.type,
-        kind,
+        kind: asset.kind,
         shape: look.shape,
-        enu: look.enu,
+        enu: asset.enu,
         color: look.color,
       }));
     }
@@ -106,19 +168,25 @@ export function createSceneryView({ scene, sites, quality = 'low', kinds = null 
       const [x, y, z] = spec.shape.size;
       geometry = new THREE.BoxGeometry(x, y, z);
     } else {
-      geometry = new THREE.CylinderGeometry(spec.shape.radius, spec.shape.radius, spec.shape.height, Math.max(12, preset.earthSegments));
+      const radial = spec.kind === 'ground' ? Math.max(96, preset.earthSegments) : Math.max(12, preset.earthSegments);
+      geometry = new THREE.CylinderGeometry(spec.shape.radius, spec.shape.radius, spec.shape.height, radial);
       geometry.rotateX(Math.PI / 2);
     }
     const mesh = new THREE.Mesh(geometry, materialFor(spec.kind, spec.color));
     mesh.name = `scenery:${spec.id}`;
     mesh.receiveShadow = preset.shadows;
-    mesh.castShadow = preset.shadows;
+    // A 2.5 km ground disc has no business in the sun's shadow pass.
+    mesh.castShadow = preset.shadows && spec.kind !== 'ground';
     group.add(mesh);
     entries.push({ spec, mesh, frame: frameOf(site) });
   }
 
   const showVehicles = new Map();
   let vehiclesVisible = true;
+  // The page may sync the ground before the vehicle so both use the same floating origin and Earth
+  // rotation in one frame; `origin`/`theta` are remembered when omitted.
+  let activeOrigin = null;
+  let activeTheta = 0;
 
   function place(mesh, frame, enu, origin, theta) {
     siteToEci(tmpEci, frame, enu, theta);
@@ -141,12 +209,23 @@ export function createSceneryView({ scene, sites, quality = 'low', kinds = null 
     get vehiclesVisible() { return vehiclesVisible; },
     specs: () => Object.freeze(entries.map((entry) => entry.spec)),
 
-    /** Re-place every asset relative to the current floating origin and Earth rotation. */
-    sync({ origin, theta = 0 } = {}) {
-      if (!origin || typeof origin.toRender !== 'function') throw new TypeError('scenery.sync: needs a floating origin');
-      for (const entry of entries) place(entry.mesh, entry.frame, entry.spec.enu, origin, theta);
+    /**
+     * Re-place every asset relative to a floating origin and Earth rotation. Omitted values reuse
+     * the last ones, so a caller can sync the ground first and the vehicles second in one frame.
+     */
+    sync({ origin = null, theta = null } = {}) {
+      if (origin !== null) {
+        if (typeof origin.toRender !== 'function') throw new TypeError('scenery.sync: needs a floating origin');
+        activeOrigin = origin;
+      }
+      if (theta !== null) {
+        if (typeof theta !== 'number' || !Number.isFinite(theta)) throw new TypeError('scenery.sync: theta must be a finite angle');
+        activeTheta = theta;
+      }
+      if (activeOrigin === null) throw new TypeError('scenery.sync: the first sync needs a floating origin');
+      for (const entry of entries) place(entry.mesh, entry.frame, entry.spec.enu, activeOrigin, activeTheta);
       for (const entry of showVehicles.values()) {
-        place(entry.mesh, entry.frame, entry.enu, origin, theta);
+        place(entry.mesh, entry.frame, entry.enu, activeOrigin, activeTheta);
       }
       return view;
     },

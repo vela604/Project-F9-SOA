@@ -55,6 +55,8 @@ test('mesh specs: dimensions come from the part data, not hard-coded shapes', ()
   assert.ok(Math.abs(maxRadius - tankPart.capabilities.propellantTank.tank.params.outerRadius) < 1e-12);
   const p = tankPart.capabilities.propellantTank.tank.params;
   assert.ok(Math.abs(maxZ - (p.aftDomeHeight + p.barrelLength + p.forwardDomeHeight)) < 1e-9);
+  assert.equal(tankSpec.shape.profile.length, 2, 'a tank is drawn as its smooth outer skin, not as a domed canister');
+  assert.deepEqual(tankSpec.shape.profile[1], [p.outerRadius, p.aftDomeHeight + p.barrelLength + p.forwardDomeHeight]);
 
   const enginePart = assembly.get('skirt-eng-centre-01');
   const engine = byId('skirt-eng-centre-01');

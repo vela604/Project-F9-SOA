@@ -103,6 +103,7 @@ const scratch = {
  * @param {object} [options.feed]        S08b feed; loads every tank to the scenario fuel fraction
  * @param {number} [options.fuelFraction] override the preset
  * @param {number} [options.legs]        0..1 override the preset leg deployment (needs body.controls)
+ * @param {number} [options.padHeightM]  deck the vehicle stands on for a held scenario [m]
  * @returns {object} frozen descriptor of what was applied
  */
 export function applyScenario(sim, scenarioId, options = {}) {
@@ -121,6 +122,10 @@ export function applyScenario(sim, scenarioId, options = {}) {
   if (typeof legs !== 'number' || !Number.isFinite(legs) || legs < 0 || legs > 1) {
     throw new RangeError(`applyScenario: legs must be in [0, 1], got ${String(legs)}`);
   }
+  const padHeightM = options.padHeightM ?? 0;
+  if (typeof padHeightM !== 'number' || !Number.isFinite(padHeightM) || padHeightM < 0) {
+    throw new RangeError(`applyScenario: padHeightM must be a finite number >= 0, got ${String(padHeightM)}`);
+  }
 
   // Propellant first: the mass refresh below then uses the scenario load.
   if (options.feed && fuelFraction < 1) {
@@ -133,6 +138,9 @@ export function applyScenario(sim, scenarioId, options = {}) {
     body.legsDeploy = body.controls.legsDeploy;
   }
 
+  // Mass properties first: the pad hold below needs the COM offset from the loaded assembly.
+  if (body.assembly) refreshMassProperties(body);
+
   const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
   const altitude = preset.altitudeM;
   scratch.enu[0] = 0;
@@ -143,6 +151,10 @@ export function applyScenario(sim, scenarioId, options = {}) {
   const pitch = preset.pitchDeg * DEG;
 
   if (preset.hold) {
+    // body.r is the COM, and the root (aft/engine) plane sits `comRoot[2]` below it along body +Z,
+    // which the identity hold puts along site up. Lift the COM so the root stands on the deck
+    // instead of sinking half the vehicle into the ground.
+    scratch.enu[2] = altitude + padHeightM + (body.comRoot?.[2] ?? 0);
     // Nose tilted by `pitch` toward east when held, so a pitched-over scenario still looks right.
     scratch.qPitch[0] = Math.cos(pitch / 2);
     scratch.qPitch[1] = 0;
@@ -175,7 +187,6 @@ export function applyScenario(sim, scenarioId, options = {}) {
     body.w.fill(0);
   }
 
-  if (body.assembly) refreshMassProperties(body);
   validateBody(body);
 
   return Object.freeze({

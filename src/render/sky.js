@@ -88,9 +88,11 @@ export function createSkyView({ quality = 'low' } = {}) {
   group.add(sunLight);
   group.add(sunLight.target);
 
-  const ambient = new THREE.AmbientLight(0x223044, 0.55);
+  // Enough neutral fill that the white painted body still reads as white when the sun is behind it
+  // (the low-quality preset has no shadow map to shape the vehicle with).
+  const ambient = new THREE.AmbientLight(0x6c7f96, 1.05);
   group.add(ambient);
-  const fill = new THREE.HemisphereLight(0x3d5f86, 0x0a0d12, 0.35);
+  const fill = new THREE.HemisphereLight(0x9fb6cf, 0x1a1d22, 0.6);
   group.add(fill);
 
   const sunDir = new Float64Array(3);

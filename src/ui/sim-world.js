@@ -41,6 +41,7 @@ const isRegistry = (value) => value && typeof value.get === 'function' && Array.
  * @param {number|null} [options.legs]
  * @param {object|null} [options.wind]     createWind() config
  * @param {number} [options.deltaT=0]
+ * @param {number} [options.padHeightM=0]  deck height a held vehicle stands on [m]
  * @param {boolean} [options.j2=true]
  * @param {number|null} [options.recorderRateHz]
  */
@@ -56,6 +57,7 @@ export function createSimWorld({
   legs = null,
   wind = null,
   deltaT = 0,
+  padHeightM = 0,
   j2 = true,
   recorderRateHz = null,
 } = {}) {
@@ -109,7 +111,7 @@ export function createSimWorld({
       recorder: recorder.sample,
     },
   });
-  const scenario = applyScenario(sim, scenarioId, { bodyId: vehicleId, site, feed: wiring.feed, fuelFraction, legs });
+  const scenario = applyScenario(sim, scenarioId, { bodyId: vehicleId, site, feed: wiring.feed, fuelFraction, legs, padHeightM });
 
   const cheat = createCheat(sim, { plant, feed: wiring.feed, events, bus });
   const quicksave = createQuicksave(sim, {
