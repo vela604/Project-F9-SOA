@@ -20,6 +20,7 @@ import { coreCommandHandlers, createSimulation, flightState, stepSimulation } fr
 import { createEventLog } from '../sim/events.js';
 import { createPropulsion } from '../sim/propulsion.js';
 import { createRecorder, flightChannels } from '../sim/recorder.js';
+import { createSeparationController } from '../sim/separation.js';
 import { applyScenario } from '../sim/scenarios.js';
 import { createCheat } from '../sim/cheat.js';
 import { busContributor, controlsContributor, createQuicksave, eventsContributor, feedContributor, propulsionContributor } from '../sim/snapshot.js';
@@ -78,10 +79,16 @@ export function createSimWorld({
 
   const wiring = wirePropellantFeed(built.assembly);
   const plant = createPropulsion({ feed: wiring.feed });
+  const separation = createSeparationController({ feed: wiring.feed, plant });
   const controls = attachControls(body, { legsInitial: 0 });
-  const contact = attachContact(body, { site, siteId, surface: siteEntry.type, deploy: () => body.legsDeploy });
+  // A launch pad holds the vehicle on its mount, not on the contact surface: attaching the flat
+  // ground patch there would put the engine exits below the deck and emit a spurious crash the
+  // moment the clamps release. Return/landing sites keep the contact model.
+  const contact = siteEntry.type === 'launchPad'
+    ? null
+    : attachContact(body, { site, siteId, surface: siteEntry.type, deploy: () => body.legsDeploy });
   const events = createEventLog();
-  const bus = createCommandBus({ handlers: { ...coreCommandHandlers(), ...plant.handlers, ...controls.handlers } });
+  const bus = createCommandBus({ handlers: { ...coreCommandHandlers(), ...plant.handlers, ...controls.handlers, ...separation.handlers } });
   const recorder = createRecorder({
     channels: flightChannels(),
     ...(recorderRateHz ? { rateHz: recorderRateHz } : {}),
@@ -98,6 +105,7 @@ export function createSimWorld({
     hooks: {
       commands: bus.dispatch,
       actuators: [(each) => plant.actuators(each), controlsHook],
+      feed: plant.feedTick,
       recorder: recorder.sample,
     },
   });
@@ -134,6 +142,7 @@ export function createSimWorld({
     siteId,
     feed: wiring.feed,
     plant,
+    separation,
     controls,
     contact,
     bus,

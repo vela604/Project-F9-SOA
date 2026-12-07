@@ -235,8 +235,18 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     numbers reproduce the stored calibration/mass table within 1e-4. Browser checks in the cloud
     VM: sim-full renders the pad view with panels (60 meshes, ~29 fps at 'low', 0.75 px ratio),
     fleet renders Parts and Stack builder, sim-minimal launches and flies (chase camera, T+16 s,
-    1.6 km, 157 m/s). S22 stays in progress until the user manual-flies F9B5 and FH end-to-end and
-    signs off (the step's own "done when").
+    1.6 km, 157 m/s). Preparing the manual-flight checklist exposed four UI-world wiring gaps, now
+    fixed: `createSimWorld` never registered the S08b feed hook (engines ignited but drew no
+    propellant), never registered the S13 separation/fairing handlers, and attached the ground
+    contact patch at launch pads (a spurious `crash` fired the moment the clamps released); the
+    deck's per-part "Separate" list also pointed at the wrong subtrees (an FH side booster was not
+    selectable). The world now ticks `plant.feedTick`, wires `separation.handlers`, keeps contact
+    for landing zones/droneships only, and the deck plans stage drops from the vehicle burn plan
+    (`s1` for F9B5; `sl-b + sr-b`, then `core` for FH) through `planSeparation`. Headless deck
+    flights reach liftoff at T+4.01 s, starvation at T+153.88 s, separate the upper stack
+    (`<vehicle>-upper`), relight `s2` and split the fairing for both vehicles. S22 stays in
+    progress until the user manual-flies F9B5 and FH end-to-end and signs off (the step's own
+    "done when").
 
 ### Previous S08 repository checkpoint (historical)
 
@@ -842,6 +852,35 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-07 · S22 · launch regression tests, FH core gating, browser smoke launch
+
+Did: `tests/ui/sim-world.test.mjs` now pins the two weaknesses the checklist exposed: after a real
+`Ignite` + `Release clamps` through the deck, propellant mass must fall (549687.8 -> 549236.3 kg in 80
+ticks) and the pad launch must log `liftoff` with zero `crash` events (the pad keeps `contact = null`);
+a second case flies FH with the live bus and asserts the deck offers only `sl-b + sr-b` until both
+side boosters have actually left, then only `core` (root-leaves to `fh-upper`), then nothing.
+`ui/command-deck.js` `separationPlans()` now skips drop groups whose parts are already gone and
+stops at the first pending group, so a staged core drop cannot be fired before its boosters. Tests:
+`npm test` 843/843 (84 files); constants 111/0; boundaries 101/0. Browser smoke (cloud preview,
+F9B5 pad, real deck buttons + 2 x T+10 s): timeline shows ignition, clamps released, max Q, startup
+complete, liftoff, 0 crashes, altitude 858 m, no error overlay. The user's manual end-to-end flights
+and sign-off are still pending; changes are uncommitted.
+
+### 2026-12-07 · S22 · manual-flight wiring fixes found while writing the sign-off checklist
+
+Did: `ui/sim-world.js` now passes `plant.feedTick` as the core's feed hook and registers
+`separation.handlers` on the bus, so the browser world consumes propellant and can stage; a launch
+pad no longer gets the ground contact patch (its engine exits sit below the deck, which produced a
+false `crash` at clamp release), while landing zones and droneships keep it. `ui/command-deck.js`
+gained `separationGroups` plus `stageSeparations()`/`separateStages()`: drop plans come from
+`planSeparation` over the vehicle's `burns[].dropBefore` tags (supplied by `ui/sim-app.js`), so F9B5
+drops `s2-skirt` to `<vehicle>-upper` and FH drops both whole side boosters before the core, instead
+of the old per-part `separable` list (which would have detached only an FH nosecone). `ui/panel-views.js`
+uses a stage select with a "Separate stage" button. Tests: added stage-plan and live-world
+separation cases; `npm test` 841/841 (84 files); constants 111/0; boundaries 101/0. Verified
+headlessly for F9B5 and FH: liftoff T+4.01 s, max-Q, starvation T+153.88 s, stage drops, `s2`
+relight and fairing split. Browser flight not repeated here. Next: user manual flights and sign-off.
 
 ### 2026-12-06 · S18–S22 · full-control UI, fleet, scenery, validation
 

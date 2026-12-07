@@ -11,6 +11,7 @@
 
 import { CONTROL } from '../config/constants.js';
 import { COMMAND_SOURCES } from '../sim/bus.js';
+import { planSeparation } from '../sim/separation.js';
 
 export class CommandDeckError extends Error {
   constructor(code, path, message) {
@@ -45,6 +46,8 @@ const angle = (value, path) => {
  * @param {Function} options.send     bus.send(type, payload, { source })
  * @param {string} [options.source]   command source tag (default 'manual')
  * @param {(partId:string)=>string} [options.newBodyIdFor] id for a separated body
+ * @param {string[][]} [options.separationGroups] stage tags to drop together, in order
+ *     (e.g. `[['sl-b', 'sr-b'], ['core']]` for Falcon Heavy, `[['s1']]` for F9B5)
  */
 export function createCommandDeck({
   assembly,
@@ -52,6 +55,7 @@ export function createCommandDeck({
   send,
   source = 'manual',
   newBodyIdFor = null,
+  separationGroups = [],
 } = {}) {
   if (!assembly || typeof assembly.nodes?.values !== 'function') throw new TypeError('createCommandDeck: needs an assembly');
   if (typeof bodyId !== 'string' || bodyId.length === 0) throw new TypeError('createCommandDeck: bodyId must be a non-empty string');
@@ -60,6 +64,11 @@ export function createCommandDeck({
     throw new RangeError(`createCommandDeck: source must be one of ${COMMAND_SOURCES.join(', ')}, got ${String(source)}`);
   }
   if (newBodyIdFor !== null && typeof newBodyIdFor !== 'function') throw new TypeError('createCommandDeck: newBodyIdFor must be a function');
+  if (!Array.isArray(separationGroups)
+    || separationGroups.some((tags) => !Array.isArray(tags) || tags.length === 0
+      || tags.some((tag) => typeof tag !== 'string' || tag.length === 0))) {
+    throw new TypeError('createCommandDeck: separationGroups must be an array of non-empty string arrays');
+  }
 
   const sanitize = (value) => String(value).replace(/[^A-Za-z0-9_.-]+/g, '-');
   const bodyIdFor = (partId) => (newBodyIdFor ? newBodyIdFor(partId) : `${bodyId}-${sanitize(partId)}`);
@@ -106,6 +115,42 @@ export function createCommandDeck({
     return Object.freeze(pairs);
   }
 
+  /**
+   * Stage-drop plans for the current assembly, from the caller's stage-tag groups. The parts that
+   * leave are chosen by `planSeparation`, so the deck drops whole stages (an FH side booster, the
+   * continuing stack below the interstage) rather than whichever part happens to carry a
+   * `separable` flag. Only the next pending drop is offered: groups are staged in order, so FH's
+   * `core` appears once both side boosters have actually left the assembly.
+   */
+  function separationPlans() {
+    const plans = [];
+    let earlierPending = false;
+    for (const tags of separationGroups) {
+      if (tags.every((tag) => tag === 'fairing')) continue;
+      let plan;
+      try {
+        plan = planSeparation(assembly, tags);
+      } catch {
+        continue;
+      }
+      if (plan.partIds.length === 0 || plan.partIds.includes(assembly.root.id)) continue;
+      // Already detached: the assembly no longer holds any of these parts.
+      if (plan.partIds.every((partId) => !assembly.nodes.has(partId))) continue;
+      if (earlierPending) break;
+      earlierPending = true;
+      const newBodyIds = plan.partIds.map((partId) => (plan.mode === 'root-leaves' ? `${bodyId}-upper` : `${bodyId}-${sanitize(partId)}`));
+      plans.push(Object.freeze({
+        index: plans.length,
+        tags: Object.freeze([...tags]),
+        mode: plan.mode,
+        partIds: Object.freeze([...plan.partIds]),
+        newBodyIds: Object.freeze(newBodyIds),
+        label: tags.join(' + '),
+      }));
+    }
+    return plans;
+  }
+
   function describe() {
     const engineList = engines();
     const byStage = new Map();
@@ -137,6 +182,7 @@ export function createCommandDeck({
       rcs: Object.freeze(rcs),
       separable: Object.freeze(separable()),
       fairingPairs: fairingPairs(),
+      stageSeparations: Object.freeze(separationPlans()),
     });
   }
 
@@ -147,6 +193,7 @@ export function createCommandDeck({
     stages: () => describe().stages,
     separable,
     fairingPairs,
+    stageSeparations: separationPlans,
 
     /** Engine throttle in [0, 1] (the S07 state machine still rate-limits the move). */
     throttle(engineId, value) {
@@ -214,6 +261,20 @@ export function createCommandDeck({
       const target = newBodyId ?? found.newBodyId;
       if (typeof target !== 'string' || target.length === 0) fail('bad_value', 'newBodyId', 'must be a non-empty string');
       return emit('stage.separate', { bodyId, partId, newBodyId: target });
+    },
+
+    /**
+     * Drop the stage group at `index` of `stageSeparations()`; one command per detached subtree.
+     * The continuing body keeps its id and the new body is `<body>-upper` for a root-leaves
+     * separation (F9/FH first stage), matching the staged runner.
+     */
+    separateStages(index) {
+      const plans = separationPlans();
+      if (!Number.isSafeInteger(index) || index < 0 || index >= plans.length) {
+        fail('no_separation', 'index', `no stage separation ${String(index)} (have ${plans.length})`);
+      }
+      const plan = plans[index];
+      return plan.partIds.map((partId, k) => emit('stage.separate', { bodyId, partId, newBodyId: plan.newBodyIds[k] }));
     },
 
     /** Split the first (or `index`-th) fairing pair. */

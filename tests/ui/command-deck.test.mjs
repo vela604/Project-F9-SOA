@@ -67,6 +67,39 @@ test('command deck: commands carry the body id, the requested value and the righ
   assert.equal(sent.at(-1).payload.throttle, 0.8);
 });
 
+test('command deck: stage separation drops whole stages from the stage tags', () => {
+  const data = loadVehicleData();
+  const sent = [];
+  const deck = createCommandDeck({
+    assembly: buildOne(data, 'f9b5').assembly,
+    bodyId: 'f9b5',
+    separationGroups: [['s1'], ['fairing']],
+    send: (type, payload) => sent.push({ type, payload }),
+  });
+  const plans = deck.stageSeparations();
+  assert.equal(deck.describe().stageSeparations.length, 1, 'describe exposes the same plans');
+  assert.equal(plans.length, 1, 'the fairing has its own Split fairing action');
+  assert.deepEqual(plans[0].partIds, ['s2-skirt'], 'the upper stack leaves, the interstage stays');
+  assert.equal(plans[0].mode, 'root-leaves');
+  assert.deepEqual(plans[0].newBodyIds, ['f9b5-upper']);
+  deck.separateStages(0);
+  assert.deepEqual(sent.at(-1), { type: 'stage.separate', payload: { bodyId: 'f9b5', partId: 's2-skirt', newBodyId: 'f9b5-upper' } });
+
+  const heavy = createCommandDeck({
+    assembly: buildOne(data, 'fh').assembly,
+    bodyId: 'fh',
+    separationGroups: [['sl-b', 'sr-b'], ['core']],
+    send: () => {},
+  });
+  const side = heavy.stageSeparations()[0];
+  assert.equal(heavy.stageSeparations().length, 1, 'the core drop waits until both side boosters are gone');
+  assert.equal(side.mode, 'children-leave');
+  assert.deepEqual(side.partIds, ['sl-skirt', 'sr-skirt'], 'both whole side boosters leave');
+  assert.deepEqual(side.newBodyIds, ['fh-sl-skirt', 'fh-sr-skirt']);
+
+  assert.throws(() => deck.separateStages(9), /no stage separation/);
+});
+
 test('command deck: separation and fairing split use derived body ids and refuse bad input', () => {
   const sent = [];
   const deck = createCommandDeck({ assembly: built.assembly, bodyId: 'f9b5', send: (type, payload) => sent.push({ type, payload }) });

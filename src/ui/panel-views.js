@@ -247,10 +247,13 @@ function commandDeck(app) {
     el('div', { class: 'deck-title', text: 'Flight events' }),
     el('div', { class: 'deck-buttons' }, [
       el('button', { type: 'button', text: 'Release clamps', onclick: guarded(() => deck.releaseClamps()) }),
-      ...(info.separable.length === 0 ? [] : [(() => {
-        const partSelect = select({ options: info.separable.map((part) => ({ value: part.partId, label: `${part.kind ?? 'part'} · ${part.partId}` })), value: info.separable[0].partId });
-        return el('span', { class: 'deck-inline' }, [partSelect, el('button', {
-          type: 'button', text: 'Separate', onclick: guarded(() => deck.separate(partSelect.value)),
+      ...(info.stageSeparations.length === 0 ? [] : [(() => {
+        const stageSelect = select({
+          options: info.stageSeparations.map((plan) => ({ value: String(plan.index), label: plan.label })),
+          value: String(info.stageSeparations[0].index),
+        });
+        return el('span', { class: 'deck-inline' }, [stageSelect, el('button', {
+          type: 'button', text: 'Separate stage', onclick: guarded(() => deck.separateStages(Number(stageSelect.value))),
         })]);
       })()]),
       el('button', {

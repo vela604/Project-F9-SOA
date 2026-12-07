@@ -70,9 +70,61 @@ test('sim world: the command deck releases the pad hold through the real bus', (
   assert.equal(world.bus.log.at(-1).payload.run, true);
 });
 
-function createSimWorldDeck(world, bodyId) {
+test('sim world: ignition burns propellant and a pad launch logs no crash', () => {
+  const world = make();
+  const deck = createSimWorldDeck(world, 'f9b5');
+  assert.equal(world.contact, null, 'the pad holds the mount, not the ground contact patch');
+  const massBefore = world.body.mass;
+
+  deck.releaseClamps();
+  deck.igniteStage('s1', 1);
+  world.step(80);
+  assert.ok(world.body.mass < massBefore, `mass must fall while the engines run (${massBefore} -> ${world.body.mass})`);
+
+  world.step(720);
+  const types = world.events.list().map((event) => event.type);
+  assert.ok(types.includes('liftoff'), 'the released, ignited vehicle lifts off');
+  assert.equal(types.filter((type) => type === 'crash').length, 0, 'a pad launch must not emit a crash');
+  assert.ok(world.flight().altitudeM > 0, 'the vehicle is above the pad');
+});
+
+test('sim world: the FH core drop is offered only after both side boosters have left', () => {
+  const world = make({ vehicleId: 'fh', siteId: 'launch-fh-fl' });
+  const deck = createSimWorldDeck(world, 'fh', [['sl-b', 'sr-b'], ['core']]);
+  assert.deepEqual(deck.stageSeparations().map((plan) => plan.tags), [['sl-b', 'sr-b']]);
+
+  deck.separateStages(0);
+  world.step(1);
+  const plans = deck.stageSeparations();
+  assert.equal(plans.length, 1, 'the core drop replaces the completed side-booster drop');
+  assert.deepEqual(plans[0].tags, ['core']);
+  assert.equal(plans[0].mode, 'root-leaves');
+
+  deck.separateStages(0);
+  world.step(1);
+  assert.ok(world.bodyFor('fh-upper').assembly.nodes.size > 0);
+  assert.equal(deck.stageSeparations().length, 0, 'nothing is left to drop');
+});
+
+test('sim world: stage separation is wired through the bus and creates the upper body', () => {
+  const world = make();
+  const deck = createDeck({
+    assembly: world.body.assembly,
+    bodyId: 'f9b5',
+    separationGroups: [['s1']],
+    send: (type, payload, options) => world.bus.send(type, payload, options),
+  });
+  assert.deepEqual(deck.stageSeparations()[0].partIds, ['s2-skirt']);
+  deck.separateStages(0);
+  world.step(1);
+  assert.deepEqual([...world.bodies().keys()], ['f9b5', 'f9b5-upper']);
+  assert.ok(world.bodyFor('f9b5-upper').assembly.nodes.size > 0);
+  assert.equal(world.events.list().filter((event) => event.type === 'separation').length, 1);
+});
+
+function createSimWorldDeck(world, bodyId, separationGroups = []) {
   // The deck is a UI model over a live world; importing it here keeps the test on the real path.
-  return createDeck({ assembly: world.bodyFor(bodyId).assembly, bodyId, send: (type, payload, options) => world.bus.send(type, payload, options) });
+  return createDeck({ assembly: world.bodyFor(bodyId).assembly, bodyId, separationGroups, send: (type, payload, options) => world.bus.send(type, payload, options) });
 }
 
 import { createCommandDeck } from '../../src/ui/command-deck.js';

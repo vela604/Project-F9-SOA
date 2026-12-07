@@ -58,6 +58,19 @@ function storedJson(key) {
   }
 }
 
+/** Stage-drop groups in burn order, e.g. FH `[['sl-b', 'sr-b'], ['core']]`; fairings split separately. */
+function separationGroupsFor(data, vehicleId) {
+  const vehicle = data.vehicles.find((entry) => entry.id === vehicleId);
+  const groups = [];
+  for (const burn of vehicle?.burns ?? []) {
+    const tags = (burn.dropBefore ?? []).filter((tag) => tag !== 'fairing');
+    if (tags.length === 0) continue;
+    if (groups.some((group) => group.length === tags.length && group.every((tag, index) => tag === tags[index]))) continue;
+    groups.push([...tags]);
+  }
+  return groups;
+}
+
 function fail(error) {
   const box = document.getElementById('error');
   if (!box) return;
@@ -187,6 +200,7 @@ async function main() {
       deck = createCommandDeck({
         assembly: body.assembly,
         bodyId: body.id,
+        separationGroups: separationGroupsFor(data, vehicleId),
         send: (type, payload, options) => world.bus.send(type, payload, options),
       });
       deckCache.set(state.focusBodyId, deck);
