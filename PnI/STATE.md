@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S11 — Rigid-body core & force assembly (implemented; full suite green)
+**Current step:** S13 — Staging, multi-body, FH separation, fairing (implemented; full suite green)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -26,8 +26,8 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S09    Aero surfaces, heating                           done
   S10    Vehicle data & stack builder                     done
   S11    Rigid-body core                                  done
-  S12    Bus, events, recorder, scripted ascent           todo
-  S13    Staging, multi-body, FH separation, fairing      todo
+  S12    Bus, events, recorder, scripted ascent           done
+  S13    Staging, multi-body, FH separation, fairing      done
   S14    Landing hardware & contact                       todo
   S15    Snapshots, cheat, fast-forward                   todo
   S16    Render core                                      todo
