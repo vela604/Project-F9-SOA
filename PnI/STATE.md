@@ -853,6 +853,25 @@ the tests pass.
 
 ## Change log
 
+### 2026-12-07 · S22 · staging visual fix: rebuild a body mesh when its assembly changes
+
+Did: checking the FH pad and staging preview exposed one more render bug. `render/vehicle-view.js`
+cached one mesh group per body and never rebuilt it when that body's assembly changed, so after a
+separation the core kept drawing the detached side boosters while the new booster bodies drew them a
+second time. `createFleetView` now stamps `assembly.revision` on each group and rebuilds (removes and
+disposes, then recreates) the group when the revision changes; a test detaches a fairing half from a
+live pad assembly and asserts the group is replaced, the cached group is gone from the scene and the
+detached half is no longer drawn.
+
+Visual check: FH pad (1440x900, side-on local view) renders three distinct columns - two side
+boosters with their own ogive nose cones and 21 meshes each, plus the core with 21 core-prefixed
+meshes (73 total). After `Launch` and `separateStages(0)` the preview has three bodies
+`fh`, `fh-sl-skirt`, `fh-sr-skirt`; the core group now has 27 parts / 30 specs with no booster tank
+ids, each booster 18 parts / 21 specs with no core tank ids, and the deck offers only `core` next,
+0 crashes. The boosters leave the follow-cam frame within seconds (261 m from the core after ~3 s of
+continued core thrust); focus them through the Bodies panel. Tests: `npm test` 846/846, constants
+111/0, boundaries 101/0.
+
 ### 2026-12-07 · S22 · Falcon 9 visuals, pad ground complex, multipage index, control-room shell
 
 Did: the vehicle no longer reads as a stack of separate tanks. `render/mesh-specs.js` draws every tank

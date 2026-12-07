@@ -97,6 +97,28 @@ test('fleet: sync follows bodies through a floating origin and adds separated bo
   assert.equal(scene.children.filter((child) => child.name.startsWith('body:')).length, 0);
 });
 
+test('fleet: a staging cut rebuilds the parent body and removes the detached parts', () => {
+  const pad = createScenarioWorld({ scenarioId: 'pad' });
+  const scene = new THREE.Scene();
+  const fleet = createFleetView(scene, { quality: 'low' });
+  const origin = createFloatingOrigin(pad.body.r);
+  fleet.sync(pad.sim.state.bodies, origin);
+  const before = fleet.groups.get('f9b5');
+  assert.ok(before.userData.partIds.includes('fairing-a'));
+  const specsBefore = before.userData.specs.length;
+
+  // Mutating the assembly (as a separation does) bumps its revision; the next sync must rebuild.
+  pad.body.assembly.detach('fairing-a');
+  fleet.sync(pad.sim.state.bodies, origin);
+  const after = fleet.groups.get('f9b5');
+  assert.notEqual(after, before, 'the cached group is replaced');
+  assert.equal(after.userData.assemblyRevision, pad.body.assembly.revision);
+  assert.ok(after.userData.specs.length < specsBefore, 'the detached half is no longer drawn');
+  assert.ok(!after.userData.partIds.includes('fairing-a'));
+  assert.equal(scene.children.filter((child) => child.name === 'body:f9b5').length, 1, 'the old group is removed');
+  fleet.dispose();
+});
+
 test('fleet: plume flows reach every body engine group, missing flows clear', () => {
   const world = createScenarioWorld({ scenarioId: 'pad' });
   const fleet = createFleetView(new THREE.Scene(), { quality: 'medium' });

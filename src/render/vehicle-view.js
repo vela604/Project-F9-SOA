@@ -184,6 +184,9 @@ export function createFleetView(parent, { quality = 'low' } = {}) {
     if (!body.assembly) return null;
     const group = buildVehicleMesh(body.assembly, { legsDeploy: body.legsDeploy ?? 0, quality: preset });
     group.name = `body:${body.id}`;
+    // The assembly revision is stamped on the group so a staging cut (which mutates this body's
+    // part tree) rebuilds its meshes instead of leaving the detached parts drawn on both bodies.
+    group.userData.assemblyRevision = body.assembly.revision;
     parent.add(group);
     groups.set(body.id, group);
     return group;
@@ -202,8 +205,15 @@ export function createFleetView(parent, { quality = 'low' } = {}) {
         }
       }
       for (const body of bodies.values()) {
+        const existing = groups.get(body.id);
+        if (existing && existing.userData.assemblyRevision !== (body.assembly?.revision ?? null)) {
+          parent.remove(existing);
+          disposeVehicleMesh(existing);
+          groups.delete(body.id);
+        }
         const group = groups.get(body.id) ?? createFor(body);
         if (!group) continue;
+        group.userData.assemblyRevision = body.assembly.revision;
         // Meshes are built in root-part coordinates; body.r is the centre of mass. Place the group
         // at the root (aft) origin, r - R(q) comRoot, or the whole vehicle is drawn one COM offset
         // too high (floating above the pad and shifted in flight).
