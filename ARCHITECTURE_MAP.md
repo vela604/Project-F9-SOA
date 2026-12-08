@@ -1,8 +1,8 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `6205d4e` ("Recover S12 + G1-G8 working tree from Gemini bridge mirror"), plus the G9–G11/S12-exit working tree.
+**Snapshot:** branch `project-z`, commit `e654431` ("Docs: mark S12 and S13 done in the step state"), plus the S13 post-review (G12–G14) working tree.
 **Mirror:** regenerated with `npm run bridge:sync` (see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
-**Verification at this snapshot:** `npm test` 711/711 tests, 51 files; `npm run check` constants 58 files / 0 problems, boundaries 52 files / 0 problems.
+**Verification at this snapshot:** `npm test` 725/725 tests, 52 files; `npm run check` constants 60 files / 0 problems, boundaries 54 files / 0 problems.
 
 This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
 
@@ -202,7 +202,7 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 | `assembly.js` | Assembly tree: parts, transforms, attachment/detachment, stable ids, revision counter. |
 | `massprops.js` | Local/aggregate mass properties, parallel-axis transforms, inertia validation, cached aggregation. |
 | `feed.js` | Per-tank bipropellant feed: demand/allocation, starvation, crossfeed, loading, mass-cache invalidation. |
-| `stack-builder.js` | Data-driven vehicle construction: stacks, attachments, templates, engine layouts, tanks, RCS, aero surfaces. |
+| `stack-builder.js` | Data-driven vehicle construction: stacks, attachments, templates, engine layouts, tanks, RCS, aero surfaces. Parts the data marks `aero: false` keep their geometry as `capabilities.shroudedAeroSurface` (latent) instead of an active surface (G12). |
 | `aero.js` | Aggregate vehicle force/moment from every aero surface; drag/lift, optional coefficients, centre of pressure. |
 | `vehicle-report.js` | Vehicle summary: mass, height, thrust, burn, stage breakdown. |
 
@@ -216,10 +216,10 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 | `bus.js` | Typed, tick-stamped, source-tagged command queue; validation on enqueue; stable `(tick, seq)` drain; append-only replay log; no truth imports. Quaternion commands are normalised idempotently so a replayed log is bit-identical (G9). |
 | `events.js` | Append-only event log plus per-tick physics detector (max-Q, apogee, entry interface, touchdown, staging conditions, `liftoff`) and `measureBody`. `verticalSpeedMps` is the geodetic Up projection (G10). |
 | `recorder.js` | Telemetry channel registry on the 80 Hz grid, carried-forward slow channels, CSV/JSON export, standard body channels. |
-| `session.js` | S12 flight session: command drain/apply, engine state machines, gimbal actuators with envelope/rate/accel limits, feed tick + delivery/starvation latch, `startup_complete`/`start_aborted` and `meco` events, `attitude.set`/`pitchBody` `qRel` sync for `padHold`, events and recorder hooks. S13 adds `stage.separate`/`fairing.split`, an `activeBody` that follows a lower-stage separation, and per-separation conservation records. |
-| `separation.js` | S13 rigid-body separation: subtree detach into a new body, parent/child COM recomputation and inherited velocity field, equal-and-opposite impulse (pusher data hooks), stage/fairing predicates, total-mass/momentum conservation checks with magnitude-scaled tolerances. |
+| `session.js` | S12 flight session: command drain/apply, engine state machines, gimbal actuators with envelope/rate/accel limits, feed tick + delivery/starvation latch, `startup_complete`/`start_aborted` and `meco` events, `attitude.set`/`pitchBody` `qRel` sync for `padHold`, events and recorder hooks. S13 adds `stage.separate`/`fairing.split`, an `activeBody` that follows a lower-stage separation, and per-separation conservation records. G13: every engine steps with the ambient pressure of the body that currently owns its part (one lookup per body per tick) and a re-lit stage records a new `meco` (`cutoffs` counter) instead of staying latched. |
+| `separation.js` | S13 rigid-body separation: subtree detach into a new body, parent/child COM recomputation and inherited velocity field, equal-and-opposite impulse (pusher data hooks), stage/fairing predicates, total-mass/momentum conservation checks with magnitude-scaled tolerances. G12: `unshroudAeroSurface()` promotes a latent surface when its shroud leaves (detached piece root; fairing host and its children). |
 | `selfchecks.js` | S13 run-time health checks: finite body state, unit quaternion, positive mass, non-negative tanks, plus promotion of separation conservation failures into one report (`assertSelfChecks` throws). |
-| `ascent.js` | G9 open-loop scripted ascent: pitch programme, staged throttle commands, MECO detection, and deterministic replay of the recorded command log (`runScriptedAscent`/`replayScriptedAscent`). S13 `runSeparatedAscent` continues through staging, Falcon Heavy side-booster drop, core separation and fairing split from the vehicle's `burns` data. Pure sim; data loading stays in `runner-node.js`. |
+| `ascent.js` | G9 open-loop scripted ascent: pitch programme, staged throttle commands, MECO detection, and deterministic replay of the recorded command log (`runScriptedAscent`/`replayScriptedAscent`). S13 `runSeparatedAscent` continues through staging, Falcon Heavy side-booster drop, core separation and fairing split from the vehicle's `burns` data. G14: `burns[].consumeFraction` drives the boost-phase throttle (FH core down to 0.55, back to 1 after the drop), a booster separates on its propellant reserve (the scripted tick is the latest the script waits), and a burn lit at liftoff ends on its own propellant budget instead of the boost-phase gate. Pure sim; data loading stays in `runner-node.js`. |
 | `runner-node.js` | Loads data, builds a vehicle, creates the sim, runs ticks, prints stable JSON with hash. `--ascent` selects the G9 scripted ascent; `--ascent --separations` selects the S13 multi-body continuation. |
 
 ### `tools`
@@ -231,7 +231,7 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 
 ### `tests`
 
-52 files, 721 assertions. Layout mirrors `src/` (`tests/math`, `tests/parts`, `tests/vehicle`,
+52 files, 725 tests. Layout mirrors `src/` (`tests/math`, `tests/parts`, `tests/vehicle`,
 `tests/sim`, `tests/world`, `tests/frames`, `tests/config`, `tests/tools`) with shared
 `tests/harness.mjs`, `tests/helpers.mjs`, `tests/math/approx.mjs`, `tests/runner/run.test.mjs`.
 S11 tests are `tests/sim/state.test.mjs`, `core.test.mjs`, `forces.test.mjs`,
@@ -239,7 +239,9 @@ S11 tests are `tests/sim/state.test.mjs`, `core.test.mjs`, `forces.test.mjs`,
 the G9 ascent/replay, G10 geodetic vertical speed + liftoff, and G11 leg-symmetry acceptance tests.
 S13 is `tests/sim/s13.test.mjs`: rigid-body split/conservation, equal-and-opposite impulse,
 stage/fairing predicates, run-time self-checks, and the F9/FH multi-body ascents (FH includes
-side-booster drop and core separation; F9 replays bit-identically through fairing split).
+side-booster drop and core separation; F9 replays bit-identically through fairing split). The S13
+post-review adds the G12 unshroud test, the G13 per-body pressure + MECO re-latch tests and the G14
+FH throttle/cutoff test to the same file.
 
 ---
 
@@ -391,6 +393,7 @@ Done and verified:
 | S12 | Command bus, events, recorder and the flight-session wiring (engine state machines, gimbal actuators, feed delivery/starvation, clamp release). |
 | S12 exit (G9–G11) | Open-loop scripted ascent to the 60 km / 2 km/s staging gate with deterministic command-log replay (`--ascent`); geodetic vertical speed, `liftoff`/`startup_complete`/`start_aborted`/`meco` events; 4-fold symmetric leg aerodynamics and `padHold` `qRel` sync. |
 | S13 | Multi-body separation: `stage.separate` (subtree detach into a new body, active-body hand-off) and `fairing.split` (each half its own body); inherited rigid-body velocity field and COM recomputation; equal-and-opposite impulse at one point (pusher data hooks) so mass, linear and angular momentum are conserved; FH side-booster and core drop; per-separation conservation records and live self-checks (finite state, unit quaternion, positive mass, non-negative tanks). |
+| S13 post-review (G12–G14) | Shrouded surfaces stay latent until their shroud leaves (payload adapter and payload inside the fairing, stage-2 skirt inside the interstage); each engine steps with the ambient pressure of the body that currently owns it and a re-lit stage records a new `meco`; the FH boost-phase throttle comes from `burns[].consumeFraction` (0.55, clamped by the engine to its published `throttle.min`), side boosters drop on their propellant reserve, and a burn lit at liftoff ends on its own propellant budget instead of the boost-phase staging gate. |
 
 Next:
 
@@ -457,6 +460,14 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
 - Rotation is RK4 on `(q,w)` with torque frozen per tick; translation is KDK. No actuator
   sub-stepping at 80 Hz was needed. Re-measure if `SIM_HZ` changes or stiffer contact/actuator
   models are added.
+- G12–G14 at this snapshot: a promoted `shroudedAeroSurface` is the same primitive geometry that was
+  built while the part was enclosed (no claim is made about how the real skirt/adapter is loaded at
+  angle of attack); engine throttle is commanded from `burns[].consumeFraction` but the engine model
+  clamps it to the published `throttle.min` (Merlin 1D 0.6008, Merlin Vacuum 0.638), so the FH core
+  runs at 0.6008 rather than 0.55; the cutoff reserve (`burnReserveFraction` 0.02) is a simulation
+  reserve, not a published number; and separations still use a zero pusher impulse, so dropped
+  boosters and fairing halves leave with the velocity field they already had — lateral clearance and
+  booster re-contact are not modelled.
 
 ---
 
@@ -487,3 +498,8 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
 11. **Plan/state conformance** (`PnI/PROJECT-F9_3D_PLAN.md`, `PnI/STATE.md`,
     `PnI/IMPLEMENTATION_STEPS.md`): whether the code, this map and the ticket agree with the locked
     decisions, step scope, open issues and verification claims in the original planning documents.
+12. **Post-review physics** (`sim/separation.js`, `vehicle/stack-builder.js`, `sim/session.js`,
+    `sim/ascent.js`): whether promoting `shroudedAeroSurface` on a detached root and on the fairing
+    host plus its children is the right set of parts, whether the per-body pressure lookup can miss a
+    part (an engine in no assembly falls back to the active body), and whether a propellant-reserve
+    cutoff is the right physical statement for a burn that was lit at liftoff.

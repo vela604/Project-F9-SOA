@@ -168,11 +168,14 @@ const GRIDFIN_RADIAL_HINGE_QUAT = Object.freeze([Math.SQRT1_2, 0, 0, -Math.SQRT1
 
 /**
  * Derive the aerodynamic surface(s) of a structure part from its built geometry.
- * `item.aero === false` opts an internal/shrouded part out (no external skin).
  * Returns a surface, an array of surfaces, or undefined.
+ *
+ * G12: the geometry is ALWAYS derived. Whether the surface is active or latent is the caller's
+ * decision: `item.aero === false` means "shrouded for now" (the part sits inside an interstage or a
+ * fairing), so the surface is stored as `capabilities.shroudedAeroSurface` and only becomes an
+ * active `capabilities.aeroSurface` when the shroud leaves (src/sim/separation.js).
  */
-function structureAeroSurface(item, built) {
-  if (item.aero === false) return undefined;
+function structureAeroSurface(built) {
   const p = built.params;
   const type = built.geometry?.type;
   if (type === 'cylinder') {
@@ -227,8 +230,12 @@ function structurePart(item, spec, ctx) {
   const p = built.params;
   const extent = Number.isFinite(p.length) ? p.length : Number.isFinite(p.cylinderLength) && Number.isFinite(p.ogiveLength) ? p.cylinderLength + p.ogiveLength : null;
   const capabilities = { ...built.capabilities, structureReport: built.report };
-  const aeroSurface = structureAeroSurface(item, built);
-  if (aeroSurface !== undefined) capabilities.aeroSurface = aeroSurface;
+  const aeroSurface = structureAeroSurface(built);
+  if (aeroSurface !== undefined) {
+    // G12: a shrouded structure keeps its geometry, latent, until the shroud separates.
+    if (item.aero === false) capabilities.shroudedAeroSurface = aeroSurface;
+    else capabilities.aeroSurface = aeroSurface;
+  }
   return {
     kind: built.kind,
     massProperties: structureMassProperties(built),
@@ -278,9 +285,11 @@ function tankPart(item, spec, ctx) {
   const holder = { tank, masses: normaliseTankMasses({ [`${spec.component}Mass`]: massKg }, `item "${item.id}"`), state: null };
   holder.state = createTankStateFromMasses(tank, holder.masses);
   const capabilities = { propellantTank: holder };
-  if (item.aero !== false) {
-    capabilities.aeroSurface = cylinderSurface({ id: 'wall', radius: tank.params.outerRadius, length: tank.geometry.overallLength });
-  }
+  // G12: same rule as structures — the tank wall geometry always exists; `aero: false` only makes
+  // it latent while the tank is shrouded.
+  const wallSurface = cylinderSurface({ id: 'wall', radius: tank.params.outerRadius, length: tank.geometry.overallLength });
+  if (item.aero === false) capabilities.shroudedAeroSurface = wallSurface;
+  else capabilities.aeroSurface = wallSurface;
   return {
     kind: 'tank',
     massProperties: () => tankMassProperties(tank, holder.state),
@@ -297,9 +306,17 @@ function bodyPart(item, spec) {
     if (!definition) fail('unknown_rcs', `item "${item.id}": no RCS layout "${spec.rcsLayout}"`);
     capabilities.rcsLayout = buildRcsLayout(definition);
   }
-  if (spec.gridFin !== undefined && item.aero !== false) {
+  if (spec.gridFin !== undefined) {
     const defaultFrame = { position: [0, 0, 0], orientation: GRIDFIN_RADIAL_HINGE_QUAT };
-    capabilities.aeroSurface = gridFinSurface({ id: 'surface', frame: defaultFrame, ...spec.gridFin });
+    const finSurface = gridFinSurface({ id: 'surface', frame: defaultFrame, ...spec.gridFin });
+    if (item.aero === false) capabilities.shroudedAeroSurface = finSurface;
+    else capabilities.aeroSurface = finSurface;
+  } else if (spec.shape === 'cylinder') {
+    // G12: a cylindrical body (e.g. the reference payload) has a hull surface even while it is
+    // enclosed by a fairing; `aero: false` keeps it latent until the fairing halves leave.
+    const wallSurface = cylinderSurface({ id: 'wall', radius: spec.radiusM, length: spec.lengthM });
+    if (item.aero === false) capabilities.shroudedAeroSurface = wallSurface;
+    else capabilities.aeroSurface = wallSurface;
   }
   return { kind: spec.kind, massProperties: bodyProperties(spec), capabilities, extent: spec.lengthM, shapesHeight: false };
 }

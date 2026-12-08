@@ -232,6 +232,28 @@ export function resolveImpulse(options, { parentMass, childMass, qParent }) {
 
 // --------------------------------------------------------------------------------------------- detach
 
+/**
+ * G12: promote a part's latent (shrouded) aerodynamic surface to an active one.
+ *
+ * A part whose vehicle data says `aero: false` is enclosed at build time (payload adapter and
+ * payload inside the fairing, stage-2 engine skirt inside the interstage). stack-builder.js keeps
+ * that geometry as `capabilities.shroudedAeroSurface` instead of `capabilities.aeroSurface`, so it
+ * contributes no load while the shroud is attached. As soon as the part is exposed — its own body
+ * was detached, or the fairing around it left — the latent surface must become active.
+ *
+ * Part capabilities are frozen (assembly.js), so the part receives a new frozen capabilities object.
+ * No-op when the part has no latent surface or already exposes one.
+ *
+ * @param {object} part  part node of an Assembly
+ * @returns {boolean} true when a surface was promoted
+ */
+export function unshroudAeroSurface(part) {
+  const caps = part?.capabilities;
+  if (!caps || caps.shroudedAeroSurface === undefined || caps.aeroSurface !== undefined) return false;
+  part.capabilities = Object.freeze({ ...caps, aeroSurface: caps.shroudedAeroSurface });
+  return true;
+}
+
 function applyLinearAndAngularImpulse(body, impulseEci, applicationPointEci, sign) {
   const arm = Float64Array.of(
     applicationPointEci[0] - body.r[0],
@@ -322,6 +344,11 @@ export function separateSubtree(sim, parentBody, partId, options = {}) {
 
   const id = options.childId ?? childBodyId(body.id, partId);
   const child = createBody({ id, assembly: childAssembly, r: rChild, v: vChild, q: qChild, w: wChild });
+
+  // G12: the detached piece flies in the freestream, so a latent surface on its root (the stage-2
+  // engine skirt once it leaves the interstage, a payload adapter once the fairing is gone) becomes
+  // active. Shrouded structures deeper inside the piece stay latent.
+  unshroudAeroSurface(childAssembly.root);
 
   // Equal-and-opposite impulse at one point -> total linear and angular momentum unchanged.
   const { impulseNs, direction } = resolveImpulse(options, {
@@ -424,6 +451,18 @@ export function separateParts(sim, parentBody, predicate, options = {}) {
   const body = getBody(sim.state, parentBody?.id);
   if (!body.assembly) fail('no_assembly', `body "${body.id}" has no assembly`);
   const parts = topmostParts(body.assembly, predicate);
+  // G12: remember what the detached parts were shielding BEFORE they leave. A detached part loses
+  // its `parent` pointer and the host's child list shrinks, so the hosts are captured here.
+  const hosts = [];
+  for (const part of parts) {
+    if (part.kind === 'fairing' && part.parent && !hosts.includes(part.parent)) hosts.push(part.parent);
+  }
   const detached = parts.map((part) => separateSubtree(sim, body, part.id, options));
+  // G12: the fairing halves are gone, so the adapter that carried them and the payload it carries
+  // are exposed to the freestream.
+  for (const host of hosts) {
+    unshroudAeroSurface(host);
+    for (const child of host.children.values()) unshroudAeroSurface(child);
+  }
   return { parent: body, detached, activeBody: body };
 }

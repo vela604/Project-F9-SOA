@@ -60,6 +60,10 @@ export const ASCENT_DEFAULTS = Object.freeze({
   upperStageIgnitionDelayTicks: TICKS(1),
   fairingSplitDelayTicks: TICKS(1),
   postSeparationCoastTicks: TICKS(10),
+  // G14: a burn whose stages were already lit at liftoff (the FH core after the boosters drop) ends
+  // on its own propellant budget, not on the boost-phase staging gate. The reserve keeps the feed
+  // from starving the engines on the cutoff tick; it is a simulation reserve, not a published value.
+  burnReserveFraction: 0.02,
   selfCheck: null, // null: enabled exactly when `separations` is enabled
 });
 
@@ -235,6 +239,33 @@ export function runScriptedAscent({ built, site, theta0 = 0, options = {}, rig =
   return { sim, body, session, feed: r.feed, summary };
 }
 
+/**
+ * Propellant still in the tanks of `stageId` on `body` [kg] (G14).
+ *
+ * Every tank part carries its live state in `capabilities.propellantTank.state`, and the feed
+ * writes that state on every tick, so this reads the running simulation, not the build report.
+ * Returns 0 when the stage has no tank; a stage that is unknown on this body therefore reads as
+ * "empty", which is the conservative choice for a cutoff.
+ */
+function stagePropellantKg(body, stageId) {
+  const assembly = body?.assembly;
+  if (!assembly) return 0;
+  let mass = 0;
+  for (const part of assembly.nodes.values()) {
+    if (part.capabilities?.stage !== stageId) continue;
+    const state = part.capabilities?.propellantTank?.state;
+    if (!state) continue;
+    mass += (state.fuelMass ?? 0) + (state.oxidizerMass ?? 0);
+  }
+  return mass;
+}
+
+/** Remaining propellant of a stage as a fraction of its load at `initialKg` (1 when unknown). */
+function stagePropellantFraction(body, stageId, initialKg) {
+  if (!(initialKg > 0)) return 1;
+  return stagePropellantKg(body, stageId) / initialKg;
+}
+
 /** engine part ids grouped by their stage tag, from the static build report. */
 function enginesByStage(built) {
   const map = new Map();
@@ -253,6 +284,11 @@ function enginesByStage(built) {
  * detached and the next burn lights; fairing halves are split after the active body has moved to
  * the continuation stack.  Side boosters that are not part of the next burn (Falcon Heavy) drop at
  * `sideBoosterSeparationTick` while the core keeps burning.
+ *
+ * G14 makes three of those rules data-driven: `burns[].consumeFraction` sets a stage's throttle for
+ * the boost phase (FH core throttles down, then returns to full throttle after the booster drop),
+ * side boosters also drop as soon as their propellant reserve is reached, and a burn whose stages
+ * were already lit at liftoff ends on its own propellant budget instead of the boost-phase gate.
  */
 export function runSeparatedAscent({ built, site, theta0 = 0, options = {}, rig = null } = {}) {
   if (!isObject(built) || !built.assembly || !built.info) fail('bad_vehicle', 'runSeparatedAscent: pass a buildVehicle() result');
@@ -271,6 +307,12 @@ export function runSeparatedAscent({ built, site, theta0 = 0, options = {}, rig 
   let burnIndex = Math.max(0, burns.indexOf(liftoffBurn));
   let litStages = new Set(liftoffBurn.burning);
   const initialEngines = [...litStages].flatMap((stage) => byStage.get(stage) ?? []).sort();
+  // G14: the propellant ledger is taken once, at liftoff, so every later reading is a fraction of
+  // the load the stage actually started with.
+  const liftoffStages = new Set(litStages);
+  const liftoffPropKg = new Map([...liftoffStages].map((stage) => [stage, stagePropellantKg(initialBody, stage)]));
+  // G14: partial throttle during the boost phase is DATA (`burns[].consumeFraction`), not a constant.
+  const liftoffThrottle = isObject(liftoffBurn.consumeFraction) ? liftoffBurn.consumeFraction : {};
 
   // Stages that are dropped early because the NEXT burn keeps part of the current stack.
   const nextBurn = burns[burnIndex + 1];
@@ -282,6 +324,9 @@ export function runSeparatedAscent({ built, site, theta0 = 0, options = {}, rig 
   }
   let sideSeparated = sideStages.length === 0;
   let sideSeparationTick = null;
+  // G14: booster drop is driven by the booster propellant reserve (data physics), not only by a
+  // scripted tick; `sideBoosterSeparationTick` stays as the latest tick the script will wait.
+  const sideInitialKg = new Map(sideStages.map((stage) => [stage, stagePropellantKg(initialBody, stage)]));
 
   const scratch = {
     theta: 0,
@@ -297,9 +342,11 @@ export function runSeparatedAscent({ built, site, theta0 = 0, options = {}, rig 
   };
 
   const send = (command) => session.send({ source: 'script', ...command });
-  const sendEngines = (type, stages, tick) => {
+  const sendEngines = (type, stages, tick, extra = null) => {
     for (const stage of stages) {
-      for (const engineId of byStage.get(stage) ?? []) send({ type, engineId, tick, bodyId: session.activeBodyId });
+      for (const engineId of byStage.get(stage) ?? []) {
+        send({ type, engineId, tick, bodyId: session.activeBodyId, ...(extra ?? {}) });
+      }
     }
   };
 
@@ -319,6 +366,19 @@ export function runSeparatedAscent({ built, site, theta0 = 0, options = {}, rig 
     }
     if (tick === o.releaseTick) send({ type: 'clamp.release', tick, bodyId: activeId });
 
+    // G14: honor the data-driven partial throttle of the boost phase (FH: `burns[0].consumeFraction
+    // .core = 0.55`). The command is a level command, so the engine keeps it until it is changed.
+    // The engine model clamps to the published `throttle.min`; a datum below that minimum therefore
+    // runs at the minimum flow the engine actually supports instead of being silently ignored.
+    if (tick === o.pitchStartTick) {
+      for (const stage of Object.keys(liftoffThrottle)) {
+        const fraction = liftoffThrottle[stage];
+        if (!(typeof fraction === 'number' && Number.isFinite(fraction) && fraction > 0)) continue;
+        if (!litStages.has(stage)) continue;
+        sendEngines('engine.throttle', [stage], tick, { fraction });
+      }
+    }
+
     if (tick >= o.pitchStartTick && tick <= o.pitchEndTick && tick === nextPitchTick) {
       const span = Math.max(1, o.pitchEndTick - o.pitchStartTick);
       const frac = Math.min(1, (tick - o.pitchStartTick) / span);
@@ -328,8 +388,12 @@ export function runSeparatedAscent({ built, site, theta0 = 0, options = {}, rig 
       nextPitchTick += o.pitchIntervalTicks;
     }
 
-    // Falcon Heavy: the boosters drop while the core keeps burning.
-    if (!sideSeparated && tick >= o.sideBoosterSeparationTick) {
+    // Falcon Heavy: the boosters drop while the core keeps burning. G14: the drop is driven by the
+    // booster propellant reserve (so a booster that runs dry earlier separates earlier), with
+    // `sideBoosterSeparationTick` as the latest tick the script will wait for it.
+    const sideReserveReached = sideStages.length > 0 && sideStages.every((stage) =>
+      stagePropellantFraction(session.activeBody, stage, sideInitialKg.get(stage)) <= o.burnReserveFraction);
+    if (!sideSeparated && (sideReserveReached || tick >= o.sideBoosterSeparationTick)) {
       const sepTick = Math.max(tick, sim.state.tick) + o.stageSeparationDelayTicks;
       for (const stage of sideStages) {
         sendEngines('engine.shutdown', [stage], tick);
@@ -338,7 +402,12 @@ export function runSeparatedAscent({ built, site, theta0 = 0, options = {}, rig 
       sideSeparated = true;
       sideSeparationTick = tick;
       burnIndex += 1;
-      litStages = new Set(burns[burnIndex]?.burning ?? litStages);
+      const nextBurning = new Set(burns[burnIndex]?.burning ?? litStages);
+      // G14: a stage that carried over into the next burn goes back to full throttle once the
+      // boosters are gone — the throttle-down belonged to the boost phase only.
+      const carried = [...litStages].filter((stage) => nextBurning.has(stage));
+      if (carried.length > 0) sendEngines('engine.throttle', carried, tick, { fraction: 1 });
+      litStages = nextBurning;
     }
 
     stepSimulation(sim);
@@ -356,7 +425,19 @@ export function runSeparatedAscent({ built, site, theta0 = 0, options = {}, rig 
       stagingTick = sim.state.tick;
     }
 
-    if (stagingTick !== null && sideSeparated && mecoTick === null && burnIndex < burns.length - 1) {
+    // G14: a burn whose stages were already burning at liftoff (the FH core after the boosters drop)
+    // does not end on the boost-phase staging gate — that gate is met while all three cores are still
+    // lit. It ends when its own propellant reserve is reached, so the stage performs a real solo burn.
+    // Every other burn keeps the S12 staging gate.
+    const currentBurn = burns[burnIndex];
+    const carriedBurn = burnIndex > 0
+      && (currentBurn?.burning ?? []).length > 0
+      && currentBurn.burning.every((stage) => liftoffStages.has(stage));
+    const burnFinished = carriedBurn
+      ? currentBurn.burning.every((stage) => stagePropellantFraction(session.activeBody, stage, liftoffPropKg.get(stage)) <= o.burnReserveFraction)
+      : stagingTick !== null;
+
+    if (burnFinished && sideSeparated && mecoTick === null && burnIndex < burns.length - 1) {
       const transition = burns[burnIndex + 1];
       mecoTick = sim.state.tick;
       sendEngines('engine.shutdown', litStages, mecoTick);

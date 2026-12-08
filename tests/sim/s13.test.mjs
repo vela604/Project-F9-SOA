@@ -21,7 +21,9 @@ import {
   topmostPartsOfStage,
 } from '../../src/sim/separation.js';
 import { checkState, runSelfChecks, SelfCheckError, assertSelfChecks } from '../../src/sim/selfchecks.js';
-import { runScriptedAscent, replayScriptedAscent } from '../../src/sim/ascent.js';
+import { runScriptedAscent, replayScriptedAscent, createAscentRig } from '../../src/sim/ascent.js';
+import { collectAeroSurfaces } from '../../src/vehicle/aero.js';
+import { TICKS } from '../../src/config/constants.js';
 import { buildOne, loadVehicleData } from '../vehicle/vehicle-data.mjs';
 import { norm } from './helpers.mjs';
 
@@ -333,8 +335,18 @@ test('S13 F9 scripted ascent survives staging + fairing separations and replays 
   );
 });
 
+// The Falcon Heavy ascent is the most expensive scenario in the suite (multi-body, 27 engines and
+// a ~200 s flight). Run it once and share the result between the tests that assert on it.
+let fhAscent = null;
+function fhAscentRun() {
+  if (fhAscent === null) {
+    fhAscent = runScriptedAscent({ built: buildOne(DATA, 'fh'), site: SITE, options: { separations: true } });
+  }
+  return fhAscent;
+}
+
 test('S13 Falcon Heavy drops both side boosters and the core, then splits the fairing', () => {
-  const { summary: s } = runScriptedAscent({ built: buildOne(DATA, 'fh'), site: SITE, options: { separations: true } });
+  const { summary: s } = fhAscentRun();
   assert.equal(s.reachedStaging, true);
   assert.equal(s.bodyCount, 6, `body ids: ${s.bodyIds}`);
   assert.deepEqual(s.bodyIds, [
@@ -354,3 +366,119 @@ test('S13 Falcon Heavy drops both side boosters and the core, then splits the fa
   assert.equal(s.selfCheck.bodyCount, 6);
   assert.equal(s.eventTypes.filter((t) => t === 'fairing-split').length, 2);
 });
+
+// ------------------------------------------------------------------- G12: unshrouded aerodynamics
+
+test('G12: a shrouded surface stays latent and becomes active when its shroud separates', () => {
+  const built = buildOne(DATA, 'f9b5');
+  const partIds = () => collectAeroSurfaces(built.assembly).map((s) => s.part.id);
+  // Data says `aero: false`: these parts are enclosed at build time, so they contribute no skin.
+  for (const id of ['s2-skirt', 'adapter', 'payload']) {
+    assert.equal(partIds().includes(id), false, `${id} must not carry active skin while enclosed`);
+    const part = built.assembly.get(id);
+    assert.equal(part.capabilities.aeroSurface, undefined, `${id} has no active surface`);
+    assert.ok(part.capabilities.shroudedAeroSurface !== undefined, `${id} keeps its latent surface`);
+  }
+
+  const { state, body } = flyingBody({ id: 'shroud', assembly: built.assembly });
+  const stage = separateStage({ state }, body, 's2');
+  assert.equal(stage.detached.length, 1);
+  const upper = stage.detached[0].child;
+  const exposed = () => collectAeroSurfaces(upper.assembly).map((s) => s.part.id);
+  assert.ok(exposed().includes('s2-skirt'), 'the stage-2 skirt is exposed once it leaves the interstage');
+  assert.equal(exposed().includes('adapter'), false, 'the adapter is still inside the fairing');
+
+  const split = separateParts({ state }, upper, (p) => p.kind === 'fairing');
+  assert.equal(split.detached.length, 2);
+  assert.ok(exposed().includes('adapter'), 'the adapter carries skin once the fairing halves leave');
+  assert.ok(exposed().includes('payload'), 'the payload hull is exposed with the fairing gone');
+  for (const half of split.detached) {
+    assert.ok(collectAeroSurfaces(half.child.assembly).length > 0, 'each fairing half keeps its own skin');
+  }
+});
+
+// ------------------------------------------------------------- G13: per-body pressure and MECO
+
+test('G13: every engine uses the ambient pressure of the body that currently owns it', () => {
+  const rig = createAscentRig({ built: buildOne(DATA, 'f9b5'), site: SITE });
+  const { session } = rig;
+  session.releaseClamps();
+  // The s2 region does not contain the assembly root, so the parent stays active and the upper
+  // stack leaves as a detached child body.
+  const split = session.separateStage('s2');
+  assert.equal(split.detached.length, 1);
+  const upper = split.detached[0].child;
+  const lower = split.parent;
+
+  const engineOn = (stage) => {
+    for (const [partId, control] of session.controls) if (control.stage === stage) return partId;
+    return null;
+  };
+  const lowerEngine = engineOn('s1');
+  const upperEngine = engineOn('s2');
+  assert.ok(lowerEngine && upperEngine, 'the session controls every stage engine after the split');
+  assert.equal(lower.assembly.nodes.has(upperEngine), false, 'the upper engine left the lower body');
+
+  assert.ok(session.ambientPressureFor(lowerEngine) > 90e3, 'the lower stage still reads pad pressure');
+
+  // Park the upper stack 80 km above the pad along the local vertical and re-read both.
+  const radius = Math.hypot(lower.r[0], lower.r[1], lower.r[2]);
+  const scale = 1 + 80e3 / radius;
+  for (let i = 0; i < 3; i += 1) upper.r[i] = lower.r[i] * scale;
+
+  const high = session.ambientPressureFor(upperEngine);
+  assert.ok(high < 2, `80 km pressure ${high} Pa`);
+  assert.ok(session.ambientPressureFor(lowerEngine) > 90e3, 'the pad pressure is not applied to the upper stage');
+});
+
+test('G13: a stage that re-ignites records a second MECO instead of staying latched', () => {
+  const { session } = createAscentRig({ built: buildOne(DATA, 'f9b5'), site: SITE });
+  const engineId = [...session.controls].find(([, control]) => control.stage === 's1')[0];
+  const cutoffs = () => session.events.log.list().filter((e) => e.type === 'meco' && e.data.stage === 's1');
+  const run = (ticks) => {
+    for (let i = 0; i < ticks; i += 1) session.stepActuators();
+  };
+
+  session.applyCommand({ type: 'engine.ignite', engineId, throttle: 1 });
+  run(400);
+  assert.equal(session.engineState(engineId).phase, 'running');
+  session.applyCommand({ type: 'engine.shutdown', engineId });
+  run(400);
+  assert.equal(cutoffs().length, 1, 'the first burn records one cutoff');
+  assert.equal(cutoffs()[0].data.cutoffs, 1);
+
+  session.applyCommand({ type: 'engine.ignite', engineId, throttle: 1 });
+  run(400);
+  assert.equal(session.engineState(engineId).phase, 'running', 'the stage really re-lit');
+  session.applyCommand({ type: 'engine.shutdown', engineId });
+  run(400);
+  assert.deepEqual(cutoffs().map((e) => e.data.cutoffs), [1, 2], 'the second burn records its own cutoff');
+});
+
+// ------------------------------------------------------ G14: data-driven FH throttle and cutoff
+
+test('G14: the FH core throttles down for the boost phase, up after booster drop, and cuts off on its budget', () => {
+  const built = buildOne(DATA, 'fh');
+  const { summary: s, session } = fhAscentRun();
+  const consume = built.info.burns.find((burn) => burn.liftoff).consumeFraction;
+  assert.equal(consume.core, 0.55, 'the vehicle data still carries the boost-phase throttle');
+
+  const coreEngine = built.info.parts.find((part) => part.kind === 'engine' && part.stage === 'core').id;
+  const log = session.bus.exportLog();
+  const down = log.find((c) => c.type === 'engine.throttle' && c.engineId === coreEngine && c.fraction === consume.core);
+  assert.ok(down, 'the core receives the data-driven throttle-down command');
+  const up = log.find((c) => c.type === 'engine.throttle' && c.engineId === coreEngine && c.fraction === 1 && c.tick > down.tick);
+  assert.ok(up, 'the core returns to full throttle after the booster drop');
+  assert.ok(up.tick >= s.sideBoosterSeparationTick, 'the throttle-up belongs to the post-drop burn');
+
+  assert.ok(s.sideBoosterSeparationTick > 0);
+  assert.ok(s.mecoTick > s.sideBoosterSeparationTick, 'the core keeps burning after the boosters drop');
+  const soloBurnTicks = s.mecoTick - s.sideBoosterSeparationTick;
+  assert.ok(soloBurnTicks > TICKS(20), `the core solo burn must exceed 20 s, got ${soloBurnTicks / 80} s`);
+
+  assert.equal(s.separationOk, true, JSON.stringify(s.separations.filter((c) => !c.ok)));
+  assert.equal(s.selfCheck.ok, true, JSON.stringify(s.selfCheck.errors));
+  const mecoStages = session.events.log.list().filter((e) => e.type === 'meco').map((e) => e.data.stage).sort();
+  assert.deepEqual(mecoStages, ['core', 'sl-b', 'sr-b'], 'each dropped booster and the core log their cutoff');
+});
+

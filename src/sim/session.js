@@ -21,6 +21,11 @@
  * sim.engineDelivery. core.js multiplies the engine state's massFlowFraction by that fraction, so a
  * curtailed tick produces only the impulse the propellant actually supports, and a stopping engine
  * over an empty tank produces zero thrust immediately.
+ *
+ * Multi-body (G13): after a stage separation the controls map still holds every stage's engines, and
+ * the bodies fly at different altitudes. Each engine therefore steps with the ambient pressure of
+ * the body that currently owns its part (cached once per body per tick), and a stage that re-ignites
+ * records a new MECO for the new burn instead of being silenced by the first latch.
  */
 
 import { DT } from '../config/constants.js';
@@ -149,6 +154,8 @@ export function createFlightSession(sim, options = {}) {
   }
   /** Stages whose main engines have already been logged as cut off (G10). */
   const mecoLogged = new Set();
+  /** stage -> number of recorded cutoffs, so a re-lit stage logs MECO #2, #3, ... (G13). */
+  const mecoCounts = new Map();
 
   // Core reads the engine state flow and the gimbal positions through these two injections.
   sim.config.engineInput = (id, partId) => controls.get(partId)?.state.massFlowFraction ?? 0;
@@ -179,6 +186,26 @@ export function createFlightSession(sim, options = {}) {
     const target = sim.state.bodies.get(command.bodyId);
     if (!target) fail('unknown_body', `command "${command.type}" names body "${command.bodyId}", which is not in the simulation`);
     return target;
+  }
+
+  /**
+   * G13: ambient pressure [Pa] at the body that CURRENTLY owns `partId`.
+   *
+   * Before S13 there was only one body, so a single pressure served every engine. After a separation
+   * the controls map still holds the engines of every stage while the bodies fly at very different
+   * altitudes (the upper stage in near-vacuum, a dropped booster in the dense lower atmosphere), and
+   * ambient pressure sets both thrust and the nozzle's pressure term. `cache` (bodyId -> Pa) is
+   * rebuilt once per tick by the actuators hook so each body is evaluated at most once per tick.
+   */
+  function pressureForPart(partId, cache) {
+    const byBody = cache ?? new Map();
+    for (const candidate of sim.state.bodies.values()) {
+      if (!candidate.assembly?.nodes.has(partId)) continue;
+      if (!byBody.has(candidate.id)) byBody.set(candidate.id, ambientFor(sim, candidate, options.environment));
+      return byBody.get(candidate.id);
+    }
+    // An engine part that is not in any body assembly keeps the historical behaviour.
+    return ambientFor(sim, activeBody, options.environment);
   }
 
   /** Record the conservation result of every body created by a separation. */
@@ -363,8 +390,10 @@ export function createFlightSession(sim, options = {}) {
   };
 
   const hookActuators = () => {
-    const ambientPressurePa = ambientFor(sim, activeBody, options.environment);
+    // G13: one ambient pressure per BODY per tick, resolved from the body that owns the engine part.
+    const pressureByBody = new Map();
     for (const c of controls.values()) {
+      const ambientPressurePa = pressureForPart(c.part.id, pressureByBody);
       if (c.state.phase === 'off' && c.command.run) {
         // Ignition is a state transition; stepEngine records the event.
         const result = stepEngine(c.engine, c.state, c.command, DT, ambientPressurePa);
@@ -390,17 +419,25 @@ export function createFlightSession(sim, options = {}) {
 
     // G10: MECO is a stage fact, not an engine fact. Once every engine on a stage that has lit
     // is commanded off and none is still starting/running, the stage's main engines are cut off.
+    // G13: the latch is released when a stage re-ignites (boostback / entry / landing burns, or a
+    // second upper-stage burn), so every burn of a multi-burn stage records its own cutoff.
     for (const [stage, list] of stageGroups) {
-      if (mecoLogged.has(stage)) continue;
+      const burning = list.some((c) => c.state.phase === 'starting' || c.state.phase === 'running');
+      const commandedOn = list.some((c) => c.command.run === true);
+      if (mecoLogged.has(stage)) {
+        if (burning || commandedOn) mecoLogged.delete(stage);
+        continue;
+      }
       if (!list.some((c) => c.state.ignitionsUsed > 0)) continue;
-      const stillBurning = list.some((c) => c.state.phase === 'starting' || c.state.phase === 'running');
       const commandedOff = list.every((c) => c.command.run === false);
-      if (!stillBurning && commandedOff) {
+      if (!burning && commandedOff) {
         mecoLogged.add(stage);
+        const cutoffs = (mecoCounts.get(stage) ?? 0) + 1;
+        mecoCounts.set(stage, cutoffs);
         events.log.record('meco', {
           tick: sim.state.tick,
-          message: `main engine cutoff (${stage})`,
-          data: { stage, engines: list.map((c) => c.part.id) },
+          message: cutoffs > 1 ? `main engine cutoff #${cutoffs} (${stage})` : `main engine cutoff (${stage})`,
+          data: { stage, cutoffs, engines: list.map((c) => c.part.id) },
         });
       }
     }
@@ -471,6 +508,13 @@ export function createFlightSession(sim, options = {}) {
     engineState(partId) {
       const c = controls.get(partId);
       return c ? { ...c.state } : null;
+    },
+    /**
+     * Ambient pressure [Pa] at the body that currently owns `partId` (G13). Public counterpart of
+     * the value the actuators hook feeds to stepEngine, for telemetry, UI and tests.
+     */
+    ambientPressureFor(partId) {
+      return pressureForPart(partId, new Map());
     },
     /** Gimbal positions by part id, or null when the engine is fixed. */
     gimbal(partId) {

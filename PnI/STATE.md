@@ -94,6 +94,18 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     angular-momentum drift, radial free fall, analytic terminal velocity
     in an atmospheric drop, pad hold, force/torque assembly, aero
     binding equivalence and determinism hashes. S11 is done.
+-   **S13 post-review (G12–G14):** Shrouded aero surfaces are kept as
+    `capabilities.shroudedAeroSurface` and promoted to an active surface
+    when the shroud leaves (the detached piece root, and the fairing host
+    plus its children after a fairing split). Each engine now steps with
+    the ambient pressure of the body that currently owns its part, and a
+    stage that re-ignites records a new `meco` instead of staying latched.
+    The separated ascent is data-driven where S13 hard-coded it:
+    `burns[].consumeFraction` sets the boost-phase throttle, side boosters
+    also drop on their propellant reserve, and a burn lit at liftoff ends
+    on its own propellant budget rather than the boost-phase staging gate.
+    The FH separated ascent now performs a ~63 s core solo burn.
+
 
 ### Previous S08 repository checkpoint (historical)
 
