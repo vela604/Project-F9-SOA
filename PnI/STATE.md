@@ -853,6 +853,22 @@ the tests pass.
 
 ## Change log
 
+### 2026-12-07 · S22 · phone-width control-room layout fix
+
+Did: at phone width the Command deck panel (452 px) filled the whole phone sheet and pushed the Bodies
+panel below the fold, with a nested scroll trap between the panel body and the sheet. The phone media
+query now caps `.panel-body` to 260 px (overriding the 420 px theme token that is injected after the
+static sheet rules), keeps the sheet at 78 vh, and the top-bar vehicle name no longer wraps. Both the
+Command deck and Bodies panels now fit in the sheet without scrolling for the Vehicle tab. Verified at
+320 x 568 and 375 x 812: no horizontal overflow, top bar 47 px.
+
+FH full staging run (launch → fairing split) verified in the browser: side boosters separate at
+T+~13 s ("New body: fh-s1-skirt, fh-sr-skirt"), core stage at T+~14 s ("New body: fh-upper"), fairing
+split at T+~17 s ("New body: fh-upper-fairing-b, fh-upper-fairing-a"). Final state: 6 bodies
+(fh, fh-sl-skirt, fh-sr-skirt, fh-upper, fh-upper-fairing-a/b), 6 render groups (boosters 21 specs,
+upper 7, fairing halves 1 each, core 21), 0 crashes; meshes rebuilt per body after every cut.
+Screenshots: fh-stage1-boosters.png, fh-stage2-core.png, fh-stage3-fairing.png.
+
 ### 2026-12-07 · S22 · staging visual fix: rebuild a body mesh when its assembly changes
 
 Did: checking the FH pad and staging preview exposed one more render bug. `render/vehicle-view.js`
