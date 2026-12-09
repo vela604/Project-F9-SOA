@@ -230,6 +230,8 @@ function structurePart(item, spec, ctx) {
   const p = built.params;
   const extent = Number.isFinite(p.length) ? p.length : Number.isFinite(p.cylinderLength) && Number.isFinite(p.ogiveLength) ? p.cylinderLength + p.ogiveLength : null;
   const capabilities = { ...built.capabilities, structureReport: built.report };
+  // Store original geometry params for legSet structures so S14 hardware can access them
+  if (built.geometry?.type === 'legSet') capabilities.legParams = built.params;
   const aeroSurface = structureAeroSurface(built);
   if (aeroSurface !== undefined) {
     // G12: a shrouded structure keeps its geometry, latent, until the shroud separates.

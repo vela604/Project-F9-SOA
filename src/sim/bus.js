@@ -37,8 +37,8 @@ export const COMMAND_TYPES = Object.freeze([
   'stage.separate',
   'fairing.split',
   'legs.deploy',
-  'gridfin.set',
-  'rcs.set',
+  'fin.deflect',
+  'rcs.fire',
 ]);
 
 /** Types the flight session can execute (S12 commands plus the S13 separations). */
@@ -54,6 +54,9 @@ export const IMPLEMENTED_TYPES = Object.freeze([
   'time.scale',
   'stage.separate',
   'fairing.split',
+  'legs.deploy',
+  'fin.deflect',
+  'rcs.fire',
 ]);
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/;
@@ -111,9 +114,9 @@ const PAYLOAD = Object.freeze({
   'time.scale': ['scale'],
   'stage.separate': ['bodyId', 'stageId'],
   'fairing.split': ['bodyId'],
-  'legs.deploy': ['bodyId', 'deployed'],
-  'gridfin.set': ['bodyId', 'finId', 'deflection'],
-  'rcs.set': ['bodyId', 'thrusterId', 'on', 'throttle'],
+  'legs.deploy': ['bodyId', 'deploy'],
+  'fin.deflect': ['bodyId', 'finId', 'angle', 'deflections'],
+  'rcs.fire': ['bodyId', 'duties'],
 });
 
 function rejectUnknownFields(input, allowed) {
@@ -226,22 +229,33 @@ export function validateCommand(input, { tick = 0, seq = 0 } = {}) {
     }
     case 'legs.deploy': {
       out.bodyId = requireId(input.bodyId, 'bodyId');
-      if (typeof input.deployed !== 'boolean') fail('bad_field', 'deployed', 'must be a boolean');
-      out.deployed = input.deployed;
+      if (typeof input.deploy !== 'boolean') fail('bad_field', 'deploy', 'must be a boolean');
+      out.deploy = input.deploy;
       break;
     }
-    case 'gridfin.set': {
+    case 'fin.deflect': {
       out.bodyId = requireId(input.bodyId, 'bodyId');
       if (input.finId !== undefined) out.finId = requireId(input.finId, 'finId');
-      out.deflection = requireAngle(input.deflection, 'deflection');
+      if (input.angle !== undefined) out.angle = requireAngle(input.angle, 'angle');
+      if (input.deflections !== undefined) {
+        if (!isObject(input.deflections)) fail('bad_field', 'deflections', 'must be an object { finId: angle }');
+        for (const [key, value] of Object.entries(input.deflections)) {
+          if (!isFiniteNumber(value)) fail('bad_field', `deflections.${key}`, 'must be a finite number [rad]');
+        }
+        out.deflections = Object.freeze({ ...input.deflections });
+      }
+      if (input.angle === undefined && input.deflections === undefined) {
+        fail('bad_field', 'angle', 'either angle (with finId) or deflections must be provided');
+      }
       break;
     }
-    case 'rcs.set': {
+    case 'rcs.fire': {
       out.bodyId = requireId(input.bodyId, 'bodyId');
-      if (input.thrusterId !== undefined) out.thrusterId = requireId(input.thrusterId, 'thrusterId');
-      if (typeof input.on !== 'boolean') fail('bad_field', 'on', 'must be a boolean');
-      out.on = input.on;
-      if (input.throttle !== undefined) out.throttle = requireUnitInterval(input.throttle, 'throttle');
+      if (!isObject(input.duties)) fail('bad_field', 'duties', 'must be an object { thrusterId: fraction }');
+      for (const [key, value] of Object.entries(input.duties)) {
+        if (!isFiniteNumber(value) || value < 0 || value > 1) fail('bad_field', `duties.${key}`, 'must be a finite number in [0, 1]');
+      }
+      out.duties = Object.freeze({ ...input.duties });
       break;
     }
     default:

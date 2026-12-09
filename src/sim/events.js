@@ -28,6 +28,13 @@ export const EVENT_TYPES = Object.freeze([
   'separation',
   'fairing-split',
   'clamp-release',
+  'legs-deploy',
+  'fin-deflect',
+  'rcs-fire',
+  'landed',
+  'crash',
+  'tip-over',
+  'splashdown',
   'anomaly',
 ]);
 
@@ -195,6 +202,8 @@ export function measureBody(sim, body, scratch = null) {
  *   entry-interface    descending through the configured altitude
  *   touchdown          descending through the ground altitude
  *   staging-conditions altitude and inertial speed both reach the configured staging gates
+ *   S14 adds the contact outcome events (touchdown / landed / crash / tip-over / splashdown),
+ *   recorded by the session's contact tracker rather than the altitude gates above.
  */
 export class EventSystem {
   #log;

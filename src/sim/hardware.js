@@ -1,0 +1,154 @@
+/**
+ * S14 Landing hardware controller (legs, grid fins, RCS).
+ * Headless, deterministic, no external dependencies.
+ *
+ * This module manages per-body hardware state:
+ *  - Landing leg actuators (one per leg part with deployable capability)
+ *  - Grid-fin actuators (one per grid-fin aero surface)
+ *  - RCS layout attachment and wrench computation
+ *
+ * Frame conventions:
+ *  - Vehicle body frame = assembly root frame (+Z = nose, +X = east in local ENU at zero yaw)
+ *  - RCS frame (from rcs.js): +x = nose, phi measured about +x from +y toward +z
+ *    Permutation: vehicle root (X, Y, Z) = (rcs.y, rcs.z, rcs.x)
+ *    Inverse: rcs (x, y, z) = (Z - stationZ, X, Y)
+ */
+
+import { DT, DEFAULTS } from '../config/constants.js';
+import * as quat from '../math/quat.js';
+import * as mat3 from '../math/mat3.js';
+import { createActuator, defineActuatorSpec, ACTUATOR_DOMAINS } from '../parts/actuators.js';
+import { getRcsLayout, rcsWrench } from '../parts/rcs.js';
+import { getEngine, resolveEngine, EngineDataError } from '../parts/engines.js';
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const deg2rad = (d) => (d * Math.PI) / (DEFAULTS.angles.fullTurnDeg / 2);
+
+/** Leg actuator spec matching the blueprint: fraction domain, ~4.25 s deploy time. */
+const LEG_ACTUATOR_SPEC = Object.freeze(defineActuatorSpec({
+  kind: 'leg',
+  domain: 'fraction',
+  min: 0,
+  max: 1,
+  maxRate: 0.25,
+  maxAccel: 1.0,
+  initial: 0,
+}));
+
+/** Grid-fin actuator spec: angle domain, ±20 deg, rate 40 deg/s, accel 200 deg/s^2. */
+const GRIDFIN_ACTUATOR_SPEC = Object.freeze(defineActuatorSpec({
+  kind: 'gridFin',
+  domain: 'angle',
+  min: -deg2rad(20),
+  max: deg2rad(20),
+  maxRate: deg2rad(40),
+  maxAccel: deg2rad(200),
+  initial: 0,
+}));
+
+function extractLegParams(part) {
+  const s = part.capabilities?.legParams;
+  if (!s) return null;
+  return { legCount: s.legCount ?? 4, legLength: s.legLength ?? 7.5, attachRadius: s.attachRadius ?? 1.83, stowedTilt: s.stowedTilt ?? 0.05, deployedTilt: s.deployedTilt ?? 0.9 };
+}
+
+function findLegParts(assembly) {
+  const legs = [];
+  for (const part of assembly.nodes.values()) {
+    // Blueprint: detect any part with deployable=true and kind='legs' (or structureReport with geometry.type='legSet')
+    if ((part.kind === 'legs' || part.capabilities?.deployable === true) && part.capabilities?.structureReport) {
+      const params = extractLegParams(part);
+      if (params) legs.push({ part, params });
+    }
+  }
+  return legs;
+}
+
+function findGridFinSurfaces(assembly) {
+  const fins = [];
+  for (const part of assembly.nodes.values()) {
+    const cap = part.capabilities?.aeroSurface;
+    if (!cap) continue;
+    const list = Array.isArray(cap) ? cap : [cap];
+    for (const surface of list) if (surface.kind === 'grid-fin' || surface.kind === 'gridFin') fins.push({ part, surface });
+  }
+  return fins;
+}
+
+export function createHardwareController(body, options = {}) {
+  const legActuators = new Map();
+  if (body.assembly) for (const { part, params } of findLegParts(body.assembly)) legActuators.set(part.id, { spec: LEG_ACTUATOR_SPEC, actuator: createActuator(LEG_ACTUATOR_SPEC), params });
+
+  const finActuators = new Map();
+  if (body.assembly) for (const { part, surface } of findGridFinSurfaces(body.assembly)) { const actuator = createActuator(GRIDFIN_ACTUATOR_SPEC); finActuators.set(`${part.id}/${surface.id}`, { spec: GRIDFIN_ACTUATOR_SPEC, actuator, partId: part.id, surfaceId: surface.id }); }
+
+  let rcsLayout = null, rcsStationZ = 0, rcsOverrides = {};
+
+  function attachRcs(layoutId, stationZ, overrides = {}) {
+    const layout = getRcsLayout(layoutId);
+    if (!layout) throw new Error(`RCS layout "${layoutId}" not found`);
+    rcsLayout = layout; rcsStationZ = stationZ; rcsOverrides = Object.freeze({ ...overrides });
+  }
+
+  function step(body) {
+    for (const [, { actuator }] of legActuators) actuator.step(DT);
+    for (const [, { actuator }] of finActuators) actuator.step(DT);
+  }
+
+  function legDeployFraction(body) {
+    if (!legActuators.size) return 0;
+    let sum = 0; for (const [, { actuator }] of legActuators) sum += actuator.state.position;
+    return sum / legActuators.size;
+  }
+
+  function legsLocked(body) {
+    for (const [, { actuator }] of legActuators) if (actuator.state.position < 0.99) return false;
+    return legActuators.size > 0;
+  }
+
+  function finDeflections(assembly) {
+    const out = {}; for (const [, { actuator, partId, surfaceId }] of finActuators) out[`${partId}/${surfaceId}`] = actuator.state.position; return out;
+  }
+
+  function computeRcsWrench(body, duties, ambientPressurePa) {
+    if (!rcsLayout) return { forceBody: new Float64Array(3), torqueBody: new Float64Array(3) };
+    const comRcs = { x: body.comRoot[2] - rcsStationZ, y: body.comRoot[0], z: body.comRoot[1] };
+    // CRITICAL DATA TRAP (blueprint §1.4): cold-gas thrusters such as `cold-gas-n2-reference` have
+    // no established exit area (Ae = null). rcsWrench() needs Ae whenever ambientPressurePa > 0,
+    // so it throws EngineDataError(not_established). Evaluate cold-gas thrusters at Pa = 0
+    // (vacuum thrust approximation) — the pressure-loss term is then exactly zero regardless of Ae.
+    let pressurePa = ambientPressurePa;
+    try {
+      const { force, torque } = rcsWrench(rcsLayout, duties, { ambientPressurePa: pressurePa, comM: comRcs, overrides: rcsOverrides });
+      return { forceBody: new Float64Array([force.y, force.z, force.x]), torqueBody: new Float64Array([torque.y, torque.z, torque.x]) };
+    } catch (err) {
+      if (err instanceof EngineDataError && err.code === 'not_established' && pressurePa > 0) {
+        const { force, torque } = rcsWrench(rcsLayout, duties, { ambientPressurePa: 0, comM: comRcs, overrides: rcsOverrides });
+        return { forceBody: new Float64Array([force.y, force.z, force.x]), torqueBody: new Float64Array([torque.y, torque.z, torque.x]) };
+      }
+      throw err;
+    }
+  }
+
+  function applyLegDeploy(deploy) { for (const [, { actuator }] of legActuators) actuator.command(deploy ? 1 : 0); }
+
+  function applyFinDeflect(finId, angle) { for (const [key, { actuator, partId, surfaceId }] of finActuators) if (partId === finId || surfaceId === finId || key === finId) { actuator.command(angle); return; } }
+
+  function applyFinDeflectBatch(deflections) { for (const [key, angle] of Object.entries(deflections)) { const parts = key.split('/'); if (parts.length === 2) applyFinDeflect(`${parts[0]}/${parts[1]}`, angle); else applyFinDeflect(parts[0], angle); } }
+
+  let rcsPendingDuties = {};
+  function applyRcsFire(duties) { rcsPendingDuties = Object.freeze({ ...duties }); }
+
+  return { legActuators, finActuators, rcsLayout: () => rcsLayout, rcsStationZ: () => rcsStationZ, rcsOverrides: () => rcsOverrides, step, legDeployFraction, legsLocked, finDeflections, computeRcsWrench, applyLegDeploy, applyFinDeflect, applyFinDeflectBatch, applyRcsFire, getRcsPendingDuties: () => rcsPendingDuties, clearRcsPendingDuties: () => { rcsPendingDuties = {}; }, attachRcs };
+}
+
+export class HardwareRegistry {
+  constructor() { this.controllers = new Map(); }
+  getOrCreate(body, options = {}) { let ctrl = this.controllers.get(body.id); if (!ctrl) { ctrl = createHardwareController(body, options); this.controllers.set(body.id, ctrl); } return ctrl; }
+  remove(bodyId) { this.controllers.delete(bodyId); }
+  get(bodyId) { return this.controllers.get(bodyId); }
+  stepAll(sim) { for (const body of sim.state.bodies.values()) { const ctrl = this.controllers.get(body.id); if (ctrl) ctrl.step(body); } }
+  clearRcsPendingDutiesAll() { for (const ctrl of this.controllers.values()) ctrl.clearRcsPendingDuties(); }
+}
+
+export function createHardwareRegistry() { return new HardwareRegistry(); }

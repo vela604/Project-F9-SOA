@@ -90,6 +90,8 @@ const finite3 = (v) => (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length =
  * @param {Function} [config.engineInput] (bodyId, partId, tick) -> throttle fraction [0, 1]  (temporary, see header)
  * @param {Function} [config.gimbalInput] (bodyId, partId, tick) -> { pitch, yaw } [rad] (S12, see header)
  * @param {Function} [config.aero]        aerodynamic model (see header)
+ * @param {Function} [config.rcs]         S14 RCS model: (context) -> { forceBody, torqueBody } [N, N m, body axes]
+ * @param {Function} [config.contact]     S14 contact model: (context) -> { forceBody, torqueBody }
  * @param {object} [config.hooks]         { commands, actuators, feed, events, recorder }
  */
 export function createSimulation(config = {}) {
@@ -102,6 +104,8 @@ export function createSimulation(config = {}) {
       engineInput: config.engineInput ?? (() => 0),
       gimbalInput: config.gimbalInput ?? (() => null),
       aero: config.aero ?? null,
+      rcs: config.rcs ?? null,
+      contact: config.contact ?? null,
       hooks: { ...(config.hooks ?? {}) },
     },
     // S12 feed hook publishes delivered fractions here; absent means "fully delivered".
@@ -119,7 +123,7 @@ function createScratch() {
   const v3 = () => new Float64Array(3);
   return {
     env: { t: 0, theta: 0, rEcef: v3(), lla: v3(), alt: 0, atm: createAtmosphereState(), windEnu: v3(), windEcef: v3(), vAir: v3(), vRelEci: v3(), vRelBody: v3() },
-    forces: { gravity: v3(), thrustBody: v3(), aeroBody: v3(), thrustTorque: v3(), aeroMoment: v3(), accelNonGravEci: v3(), torqueBody: v3() },
+    forces: { gravity: v3(), thrustBody: v3(), aeroBody: v3(), rcsBody: v3(), contactBody: v3(), thrustTorque: v3(), aeroMoment: v3(), rcsTorque: v3(), contactTorque: v3(), accelNonGravEci: v3(), torqueBody: v3() },
     tmp: { a: v3(), b: v3(), c: v3(), vh: v3(), g1: v3(), tauBody: v3(), wd: v3(), wL: v3(), qd: new Float64Array(QUAT_LEN), y: new Float64Array(STATE_LEN) },
     pad: { e1: Float64Array.of(1, 0, 0), e2: Float64Array.of(0, 1, 0), e3: Float64Array.of(0, 0, 1), c1: v3(), c2: v3(), c3: v3(), m: mat3.create(), zero: v3(), omega: v3(), root: v3() },
   };
@@ -251,10 +255,50 @@ export function assembleForces(sim, body) {
     f.aeroMoment.set(result.momentBody);
   }
 
+  // S14: optional RCS and contact wrenches. Both are no-ops when the callbacks are absent, so the
+  // S11-S13 force assembly is bit-identical when S14 features are not wired in.
+  f.rcsBody.fill(0);
+  f.rcsTorque.fill(0);
+  if (sim.config.rcs) {
+    const result = sim.config.rcs({
+      body,
+      tick: sim.state.tick,
+      theta: env.theta,
+      time: env.t,
+      comRoot: body.comRoot,
+      assembly: body.assembly,
+      ambientPressurePa: env.atm.p,
+    });
+    if (result) {
+      if (!finite3(result.forceBody) || !finite3(result.torqueBody)) fail('bad_rcs', `rcs model for body "${body.id}" must return finite { forceBody, torqueBody }`);
+      f.rcsBody.set(result.forceBody);
+      f.rcsTorque.set(result.torqueBody);
+    }
+  }
+
+  f.contactBody.fill(0);
+  f.contactTorque.fill(0);
+  if (sim.config.contact) {
+    const result = sim.config.contact({
+      body,
+      tick: sim.state.tick,
+      theta: env.theta,
+      time: env.t,
+      comRoot: body.comRoot,
+      assembly: body.assembly,
+      ambientPressurePa: env.atm.p,
+    });
+    if (result) {
+      if (!finite3(result.forceBody) || !finite3(result.torqueBody)) fail('bad_contact', `contact model for body "${body.id}" must return finite { forceBody, torqueBody }`);
+      f.contactBody.set(result.forceBody);
+      f.contactTorque.set(result.torqueBody);
+    }
+  }
+
   // Non-gravitational acceleration in ECI (frozen over the tick) and total torque about the COM in body axes.
   for (let i = 0; i < 3; i += 1) {
-    a[i] = (f.thrustBody[i] + f.aeroBody[i]) / body.mass;
-    f.torqueBody[i] = f.thrustTorque[i] + f.aeroMoment[i];
+    a[i] = (f.thrustBody[i] + f.aeroBody[i] + f.rcsBody[i] + f.contactBody[i]) / body.mass;
+    f.torqueBody[i] = f.thrustTorque[i] + f.aeroMoment[i] + f.rcsTorque[i] + f.contactTorque[i];
   }
   quat.rotate(f.accelNonGravEci, body.q, a);
   return f;

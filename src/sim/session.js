@@ -6,12 +6,15 @@
  *
  *   commands   bus.drain(tick) -> applyCommand()            (throttle, ignite, shutdown, gimbal,
  *                                                           clamp release, fuel load, attitude, time scale,
- *                                                           stage.separate, fairing.split)
+ *                                                           stage.separate, fairing.split,
+ *                                                           legs.deploy, fin.deflect, rcs.fire)
  *   actuators  stepEngine() for every engine               (startup / throttle / shutdown transients)
  *              stepActuator() for every gimbal axis        (rate and acceleration limits)
+ *              S14 hardware actuators                      (legs, grid fins)
  *   feed       feed.tick(DT, engineStates)                 (draw propellant; publish deliveredFraction;
  *                                                           latch run=false on starvation)
  *   events     EventSystem.update()                        (max-Q, apogee, entry, touchdown, staging)
+ *              S14 contact tracker                         (touchdown, landed, crash, tip-over, splashdown)
  *   recorder   Recorder.sample()                           (registered channels)
  *
  * The session is deliberately deterministic: no clocks, no randomness, and the bus log is enough to
@@ -26,6 +29,13 @@
  * the bodies fly at different altitudes. Each engine therefore steps with the ambient pressure of
  * the body that currently owns its part (cached once per body per tick), and a stage that re-ignites
  * records a new MECO for the new burn instead of being silenced by the first latch.
+ *
+ * S14: the session also owns the landing-hardware controller (leg / grid-fin / RCS actuators) and
+ * the contact tracker. `legs.deploy`, `fin.deflect` and `rcs.fire` are ordinary bus commands, the
+ * actuators step in the actuators hook, the wrenches flow into core.js through config.rcs /
+ * config.contact, and the contact outcomes (touchdown / landed / crash / tip-over / splashdown) are
+ * edge-triggered in the events hook. Pass `hardware: false` (or omit `sites`) to keep S12/S13 runs
+ * bit-identical.
  */
 
 import { DT } from '../config/constants.js';
@@ -36,6 +46,8 @@ import { IMPLEMENTED_TYPES, createCommandBus } from './bus.js';
 import { createEventSystem, measureBody } from './events.js';
 import { addBodyChannels, createRecorder } from './recorder.js';
 import { separateParts, separateStage, stageOf } from './separation.js';
+import { createHardwareRegistry } from './hardware.js';
+import { createContactTracker, contactWrench } from './contact.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fail = (code, message) => {
@@ -89,6 +101,9 @@ function pitchBody(body, angle) {
  * @param {Function} [options.onFuelLoad]  (command, body) => void when feed has no loadTank()
  * @param {{atmosphere?:Function}} [options.environment] ambient-pressure provider (default sim)
  * @param {object} [options.separation]    S13 separation defaults (impulseNs, pusher, deltaV, toleranceRel)
+ * @param {object} [options.sites]         S14 sites registry (contact surfaces; omit for no contact)
+ * @param {object} [options.contact]       S14 contact options (CONTACT_DEFAULTS overrides)
+ * @param {boolean} [options.hardware=true] install the S14 hardware controller (legs, fins, RCS)
  */
 export function createFlightSession(sim, options = {}) {
   if (!sim || !sim.state || !sim.state.bodies) fail('bad_sim', 'createFlightSession: pass a simulation from createSimulation()');
@@ -110,6 +125,17 @@ export function createFlightSession(sim, options = {}) {
   let activeBody = body;
   const separationOptions = { feed, ...(isObject(options.separation) ? options.separation : {}) };
   const separationChecks = [];
+
+  // S14: hardware controller (legs, grid fins, RCS) and the contact tracker. `hardware: false`
+  // keeps the S12/S13 behaviour exactly (no S14 hooks are installed at all).
+  const hardwareEnabled = options.hardware !== false;
+  const hardware = hardwareEnabled ? createHardwareRegistry() : null;
+  const contactTracker = hardwareEnabled ? createContactTracker(options.contact) : null;
+  const sitesRegistry = options.sites ?? null;
+  if (hardware && body.assembly) hardware.getOrCreate(body);
+
+  // Per-body last-tick contact summaries (for telemetry and the settle check).
+  const lastContact = new Map();
 
   /** engineId -> { engine, part, state, command, gimbal, pitch, yaw, pitchTarget, yawTarget }. */
   const controls = new Map();
@@ -374,6 +400,45 @@ export function createFlightSession(sim, options = {}) {
         runFairingSplit(targetBodyFor(command));
         break;
       }
+      case 'legs.deploy': {
+        const target = targetBodyFor(command);
+        if (!hardware) break;
+        const ctrl = hardware.getOrCreate(target);
+        ctrl.applyLegDeploy(command.deploy);
+        events.log.record('legs-deploy', {
+          tick: sim.state.tick,
+          message: command.deploy ? 'landing legs deploy commanded' : 'landing legs retract commanded',
+          data: { bodyId: target.id, deploy: command.deploy },
+        });
+        break;
+      }
+      case 'fin.deflect': {
+        const target = targetBodyFor(command);
+        if (!hardware) break;
+        const ctrl = hardware.getOrCreate(target);
+        if (command.deflections !== undefined) ctrl.applyFinDeflectBatch(command.deflections);
+        else if (command.finId !== undefined && command.angle !== undefined) ctrl.applyFinDeflect(command.finId, command.angle);
+        events.log.record('fin-deflect', {
+          tick: sim.state.tick,
+          severity: 'debug',
+          message: 'grid-fin deflection commanded',
+          data: { bodyId: target.id, finId: command.finId ?? null, angle: command.angle ?? null, deflections: command.deflections ?? null },
+        });
+        break;
+      }
+      case 'rcs.fire': {
+        const target = targetBodyFor(command);
+        if (!hardware) break;
+        const ctrl = hardware.getOrCreate(target);
+        ctrl.applyRcsFire(command.duties);
+        events.log.record('rcs-fire', {
+          tick: sim.state.tick,
+          severity: 'debug',
+          message: 'RCS duties commanded',
+          data: { bodyId: target.id, duties: command.duties },
+        });
+        break;
+      }
       case 'time.scale':
         // The fixed-tick core has no wall clock; the scale is recorded for UI/playback consumers.
         session.timeScale = command.scale;
@@ -452,6 +517,9 @@ export function createFlightSession(sim, options = {}) {
       c.pitch.step(DT);
       c.yaw.step(DT);
     }
+
+    // S14: step the hardware actuators (legs, grid fins) every tick.
+    if (hardware) hardware.stepAll(sim);
   };
 
   const hookFeed = () => {
@@ -476,7 +544,27 @@ export function createFlightSession(sim, options = {}) {
     }
   };
 
-  const hookEvents = () => events.update(sim);
+  const hookEvents = () => {
+    events.update(sim);
+    if (!hardware || !contactTracker) return;
+    // S14: edge-triggered contact outcomes from the last tick's contact wrenches.
+    for (const body of sim.state.bodies.values()) {
+      const summary = lastContact.get(body.id);
+      if (!summary) continue;
+      const legDeployFraction = hardware.get(body.id)?.legDeployFraction(body) ?? 0;
+      // Contact status uses the COM speed and the body-rate magnitude at this tick.
+      const speed = Math.hypot(body.v[0], body.v[1], body.v[2]);
+      const rate = Math.hypot(body.w[0], body.w[1], body.w[2]);
+      for (const event of contactTracker.update({ ...body, tick: sim.state.tick }, { ...summary, legDeployFraction }, { speedMps: speed, rateRadS: rate })) {
+        events.log.record(event.type, {
+          tick: sim.state.tick,
+          severity: event.type === 'crash' ? 'error' : 'info',
+          message: event.type === 'crash' ? `crash: ${event.reason}` : event.type,
+          data: { bodyId: body.id, ...(event.data ?? {}) },
+        });
+      }
+    }
+  };
   const hookRecorder = () => recorder.sample(sim);
 
   appendHook(sim, 'commands', hookCommands);
@@ -485,6 +573,29 @@ export function createFlightSession(sim, options = {}) {
   appendHook(sim, 'events', hookEvents);
   appendHook(sim, 'recorder', hookRecorder);
 
+  // S14: wire the RCS and contact models into the core's force assembly. When no sites registry is
+  // supplied the contact callback is still installed but resolves generic ground far below, so
+  // bodies in flight feel nothing.
+  if (hardware) {
+    sim.config.rcs = (context) => {
+      const ctrl = hardware.get(context.body.id);
+      if (!ctrl) return null;
+      const duties = ctrl.getRcsPendingDuties();
+      if (!duties || Object.keys(duties).length === 0) return { forceBody: new Float64Array(3), torqueBody: new Float64Array(3) };
+      return ctrl.computeRcsWrench(context.body, duties, context.ambientPressurePa);
+    };
+    sim.config.contact = (context) => {
+      const body = context.body;
+      const ctrl = hardware.get(body.id);
+      const legDeployFraction = ctrl ? ctrl.legDeployFraction(body) : 0;
+      const summary = contactWrench(sim, body, sitesRegistry, {
+        ...(isObject(options.contact) ? options.contact : {}),
+        legDeployFraction,
+      });
+      lastContact.set(body.id, summary);
+      return { forceBody: summary.forceBody, torqueBody: summary.torqueBody };
+    };
+  }
   if (autoChannels && typeof addBodyChannels === 'function') addBodyChannels(recorder, bodyId);
 
   const session = {
@@ -538,6 +649,18 @@ export function createFlightSession(sim, options = {}) {
     separateStage(stageId, extra = {}) { return runStageSeparation(activeBody, stageId, extra); },
     /** Detach the fairing halves of the active body programmatically (see separateStage). */
     splitFairing(extra = {}) { return runFairingSplit(activeBody, extra); },
+    /** S14 hardware controller registry (null when hardware is disabled). */
+    hardware,
+    /** S14 per-body contact summary from the last tick (contactWrench result), or undefined. */
+    contactSummary(bodyId) { return lastContact.get(bodyId); },
+    /** S14 contact tracker status for one body. */
+    contactStatus(bodyId) { return contactTracker ? contactTracker.status(bodyId) : null; },
+    /** Attach an RCS layout to a body (S14). */
+    attachRcs(bodyId, layoutId, stationZ, overrides = {}) {
+      const target = hardware?.get(bodyId);
+      if (!target) fail('unknown_body', `attachRcs: no hardware controller for body "${String(bodyId)}"`);
+      target.attachRcs(layoutId, stationZ, overrides);
+    },
     /** Register the standard body channels if the caller brought its own recorder. */
     addBodyChannels(prefix = '') { return addBodyChannels(recorder, activeBody.id, { prefix }); },
   };

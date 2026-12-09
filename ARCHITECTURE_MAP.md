@@ -1,8 +1,8 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `e654431` ("Docs: mark S12 and S13 done in the step state"), plus the S13 post-review (G12–G14) working tree.
+**Snapshot:** branch `project-z`, commit `bdc2df9` ("G12–G14: unshroud post-split aero, per-body ambient pressure, data-driven FH burns") plus S14 landing hardware (contact.js, hardware.js, s14.test.mjs; wiring in bus.js/core.js/events.js/session.js).
 **Mirror:** regenerated with `npm run bridge:sync` (see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
-**Verification at this snapshot:** `npm test` 725/725 tests, 52 files; `npm run check` constants 60 files / 0 problems, boundaries 54 files / 0 problems.
+**Verification at this snapshot:** `npm test` 732/732 tests, 53 files; `npm run check` constants 62 files / 0 problems, boundaries 56 files / 0 problems.
 
 This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
 
@@ -69,7 +69,8 @@ Project-F9-SOA/
 │   ├── vehicle/                   assembly tree, mass properties, feed system, stack builder,
 │   │                              vehicle aero, report
 │   └── sim/                      state, fixed-tick core, aero binding, bus, events, recorder,
-                                    S12 flight session, headless runner
+│                                     S12 flight session, headless runner, S14 landing hardware
+│                                     (contact.js, hardware.js)
 ├── data/
 │   ├── sites.json                 launch/landing sites
 │   ├── parts/f9b5-structures.json structure definitions
@@ -216,9 +217,11 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 | `bus.js` | Typed, tick-stamped, source-tagged command queue; validation on enqueue; stable `(tick, seq)` drain; append-only replay log; no truth imports. Quaternion commands are normalised idempotently so a replayed log is bit-identical (G9). |
 | `events.js` | Append-only event log plus per-tick physics detector (max-Q, apogee, entry interface, touchdown, staging conditions, `liftoff`) and `measureBody`. `verticalSpeedMps` is the geodetic Up projection (G10). |
 | `recorder.js` | Telemetry channel registry on the 80 Hz grid, carried-forward slow channels, CSV/JSON export, standard body channels. |
-| `session.js` | S12 flight session: command drain/apply, engine state machines, gimbal actuators with envelope/rate/accel limits, feed tick + delivery/starvation latch, `startup_complete`/`start_aborted` and `meco` events, `attitude.set`/`pitchBody` `qRel` sync for `padHold`, events and recorder hooks. S13 adds `stage.separate`/`fairing.split`, an `activeBody` that follows a lower-stage separation, and per-separation conservation records. G13: every engine steps with the ambient pressure of the body that currently owns its part (one lookup per body per tick) and a re-lit stage records a new `meco` (`cutoffs` counter) instead of staying latched. |
-| `separation.js` | S13 rigid-body separation: subtree detach into a new body, parent/child COM recomputation and inherited velocity field, equal-and-opposite impulse (pusher data hooks), stage/fairing predicates, total-mass/momentum conservation checks with magnitude-scaled tolerances. G12: `unshroudAeroSurface()` promotes a latent surface when its shroud leaves (detached piece root; fairing host and its children). |
+| `session.js` | S12 flight session: command drain/apply, engine state machines, gimbal actuators with envelope/rate/accel limits, feed tick + delivery/starvation latch, `startup_complete`/`start_aborted` and `meco` events, `attitude.set`/`pitchBody` `qRel` sync for `padHold`, events and recorder hooks. S13 adds `stage.separate`/`fairing.split`, an `activeBody` that follows a lower-stage separation, and per-separation conservation records. G13: every engine steps with the ambient pressure of the body that currently owns its part (one lookup per body per tick) and a re-lit stage records a new `meco` (`cutoffs` counter) instead of staying latched. S14: installs `createHardwareController()` (legs, grid fins, RCS) and the contact controller; `legs.deploy`/`fin.deflect`/`rcs.fire` handled in `applyCommand()`, actuators stepped in `hookActuators()`, contact outcomes edge-triggered in `hookEvents()`, and `sim.config.rcs`/`sim.config.contact` wired to `assembleForces`. |
+| `contact.js` | S14 contact physics: `querySurface()` (droneship/launchPad/landingZone/ocean/ground), `contactPointsForBody()` (hull skirt ring + deployed leg feet), mass-scaled spring-damper + regularised Coulomb friction stable at 80 Hz (`SIM_HZ`), ocean buoyancy/drag, and `ContactTracker` with edge-triggered touchdown/landed/crash/tip-over/splashdown. |
+| `hardware.js` | S14 landing hardware controller: landing leg actuators (`legs.deploy`, `legDeployFraction()`, `legsLocked()`), per-fin grid-fin actuators (`fin.deflect`, `finDeflections()`), 3D RCS layout & wrench adapter with the `rcs.js`↔assembly axis permutation and cold-gas `Ae=null` data trap (`computeRcsWrench()`). |
 | `selfchecks.js` | S13 run-time health checks: finite body state, unit quaternion, positive mass, non-negative tanks, plus promotion of separation conservation failures into one report (`assertSelfChecks` throws). |
+| `separation.js` | S13 rigid-body separation: subtree detach into a new body, parent/child COM recomputation and inherited velocity field, equal-and-opposite impulse (pusher data hooks), stage/fairing predicates, total-mass/momentum conservation checks with magnitude-scaled tolerances. G12: `unshroudAeroSurface()` promotes a latent surface when its shroud leaves (detached piece root; fairing host and its children). |
 | `ascent.js` | G9 open-loop scripted ascent: pitch programme, staged throttle commands, MECO detection, and deterministic replay of the recorded command log (`runScriptedAscent`/`replayScriptedAscent`). S13 `runSeparatedAscent` continues through staging, Falcon Heavy side-booster drop, core separation and fairing split from the vehicle's `burns` data. G14: `burns[].consumeFraction` drives the boost-phase throttle (FH core down to 0.55, back to 1 after the drop), a booster separates on its propellant reserve (the scripted tick is the latest the script waits), and a burn lit at liftoff ends on its own propellant budget instead of the boost-phase gate. Pure sim; data loading stays in `runner-node.js`. |
 | `runner-node.js` | Loads data, builds a vehicle, creates the sim, runs ticks, prints stable JSON with hash. `--ascent` selects the G9 scripted ascent; `--ascent --separations` selects the S13 multi-body continuation. |
 
@@ -231,7 +234,7 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 
 ### `tests`
 
-52 files, 725 tests. Layout mirrors `src/` (`tests/math`, `tests/parts`, `tests/vehicle`,
+53 files, 732 tests. Layout mirrors `src/` (`tests/math`, `tests/parts`, `tests/vehicle`,
 `tests/sim`, `tests/world`, `tests/frames`, `tests/config`, `tests/tools`) with shared
 `tests/harness.mjs`, `tests/helpers.mjs`, `tests/math/approx.mjs`, `tests/runner/run.test.mjs`.
 S11 tests are `tests/sim/state.test.mjs`, `core.test.mjs`, `forces.test.mjs`,
@@ -241,7 +244,9 @@ S13 is `tests/sim/s13.test.mjs`: rigid-body split/conservation, equal-and-opposi
 stage/fairing predicates, run-time self-checks, and the F9/FH multi-body ascents (FH includes
 side-booster drop and core separation; F9 replays bit-identically through fairing split). The S13
 post-review adds the G12 unshroud test, the G13 per-body pressure + MECO re-latch tests and the G14
-FH throttle/cutoff test to the same file.
+FH throttle/cutoff test to the same file. S14 is `tests/sim/s14.test.mjs`: 7 acceptance tests
+covering grid-fin detection/actuation, 3D RCS firing, leg deploy, and contact physics (touchdown,
+landed, crash, tip-over, splashdown).
 
 ---
 
@@ -394,12 +399,12 @@ Done and verified:
 | S12 exit (G9–G11) | Open-loop scripted ascent to the 60 km / 2 km/s staging gate with deterministic command-log replay (`--ascent`); geodetic vertical speed, `liftoff`/`startup_complete`/`start_aborted`/`meco` events; 4-fold symmetric leg aerodynamics and `padHold` `qRel` sync. |
 | S13 | Multi-body separation: `stage.separate` (subtree detach into a new body, active-body hand-off) and `fairing.split` (each half its own body); inherited rigid-body velocity field and COM recomputation; equal-and-opposite impulse at one point (pusher data hooks) so mass, linear and angular momentum are conserved; FH side-booster and core drop; per-separation conservation records and live self-checks (finite state, unit quaternion, positive mass, non-negative tanks). |
 | S13 post-review (G12–G14) | Shrouded surfaces stay latent until their shroud leaves (payload adapter and payload inside the fairing, stage-2 skirt inside the interstage); each engine steps with the ambient pressure of the body that currently owns it and a re-lit stage records a new `meco`; the FH boost-phase throttle comes from `burns[].consumeFraction` (0.55, clamped by the engine to its published `throttle.min`), side boosters drop on their propellant reserve, and a burn lit at liftoff ends on its own propellant budget instead of the boost-phase staging gate. |
+| S14 | Landing hardware: `src/sim/hardware.js` (leg deploy actuators, per-fin grid fins, 3D RCS wrench), `src/sim/contact.js` (querySurface, contact points, mass-scaled spring-damper contact, ContactTracker), wired into `core.js` (`config.rcs`/`config.contact`), `events.js` (S14 event types) and `session.js` (bus commands + actuator/contact hooks). 7 acceptance tests in `tests/sim/s14.test.mjs`. |
 
 Next:
 
 | Step | Scope (not yet implemented) |
 | --- | --- |
-| S14 | Landing legs, grid fins, RCS actuation, ground/ocean/droneship contact. |
 | S15–S22 | Snapshots/replay, render core, cameras, UI, telemetry, fleet pages, scenery, M1 exit. |
 
 The S11 hooks (`commands`, `actuators`, `feed`, `events`, `recorder`) are now populated by
