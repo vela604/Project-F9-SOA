@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>F9 · S16 Render Core Preview</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #05070a;
+    --panel: #0c1118;
+    --panel-2: #111823;
+    --line: #1d2733;
+    --text: #dce5f0;
+    --muted: #7b8796;
+    --accent: #4dabf7;
+    --accent-2: #38d9a9;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 12px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #bar {
+    position: fixed; inset: 0 0 auto 0; z-index: 10;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    padding: 8px 10px; min-height: 52px;
+    background: linear-gradient(180deg, rgba(10,14,20,0.98), rgba(8,11,16,0.92));
+    border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(8px);
+  }
+  .brand { display: flex; flex-direction: column; margin-right: 8px; }
+  .brand b { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; }
+  .brand span { color: var(--muted); font-size: 10px; letter-spacing: 0.06em; }
+  .group { display: flex; align-items: center; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .group > label { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; padding: 0 4px; }
+  button, select {
+    appearance: none; border: 1px solid transparent; border-radius: 6px;
+    background: var(--panel-2); color: var(--text); font: inherit; padding: 5px 8px; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: #2c3b4d; }
+  button.active { background: rgba(77,171,247,0.18); border-color: rgba(77,171,247,0.55); color: #cfe6ff; }
+  button.warn { background: rgba(255,146,43,0.14); border-color: rgba(255,146,43,0.4); }
+  #view { position: fixed; inset: 52px 0 0 0; width: 100%; height: calc(100% - 52px); display: block; touch-action: none; }
+  #hud {
+    position: fixed; right: 10px; bottom: 10px; z-index: 10;
+    display: grid; grid-template-columns: auto auto; gap: 2px 12px;
+    padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+    background: rgba(8,11,16,0.82); color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  #hud b { color: var(--text); font-weight: 600; }
+  #note {
+    position: fixed; left: 10px; bottom: 10px; z-index: 10;
+    color: var(--muted); font-size: 10px; max-width: 46vw;
+  }
+  @media (max-width: 720px) {
+    .brand span { display: none; }
+    #hud { grid-template-columns: auto auto; }
+    #note { display: none; }
+  }
+</style>
+</head>
+<body>
+<header id="bar">
+  <div class="brand"><b>F9 · S16</b><span>render core preview</span></div>
+
+  <div class="group">
+    <label for="vehicle">Vehicle</label>
+    <select id="vehicle">
+      <option value="f9b5">F9B5</option>
+      <option value="fh">FH</option>
+    </select>
+  </div>
+
+  <div class="group">
+    <label for="scenario">Scenario</label>
+    <select id="scenario">
+      <option value="pad-ready">pad-ready</option>
+      <option value="mid-ascent">mid-ascent</option>
+      <option value="staging-gate">staging-gate</option>
+      <option value="landing-approach">landing-approach</option>
+      <option value="orbit">orbit</option>
+    </select>
+  </div>
+
+  <div class="group">
+    <button id="play" class="active" title="Play / pause the fixed-tick simulation">Pause</button>
+    <button id="step" title="Advance four ticks">Step</button>
+    <button id="ignite" class="warn" title="Ignite every engine on the active body and release the clamps">Test ignition</button>
+    <button id="stage" class="warn" title="Separate the next stage and split the fairing">Stage</button>
+    <button id="legs" title="Deploy the landing legs">Deploy legs</button>
+  </div>
+
+  <div class="group">
+    <label for="quality">Quality</label>
+    <select id="quality">
+      <option value="low">low</option>
+      <option value="medium" selected>medium</option>
+      <option value="high">high</option>
+      <option value="ultra">ultra</option>
+    </select>
+  </div>
+
+  <div class="group" id="overlays">
+    <label>Overlays</label>
+    <button data-flag="comMarker">COM</button>
+    <button data-flag="bodyAxes">Axes</button>
+    <button data-flag="velocityVector">Vel</button>
+    <button data-flag="thrustVector">Thrust</button>
+    <button data-flag="aeroVector">Aero</button>
+    <button data-flag="wireframe">Wire</button>
+  </div>
+</header>
+
+<canvas id="view"></canvas>
+
+<div id="hud">
+  <span>FPS</span><b id="fps">–</b>
+  <span>Bodies</span><b id="bodies">0</b>
+  <span>Meshes</span><b id="meshes">0</b>
+  <span>Scenario</span><b id="hud-scenario">pad-ready</b>
+</div>
+<div id="note">S16 procedural render core · floating origin · injected Three.js · read-only simulation sampling</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { DT, TICKS } from '../src/config/constants.js';
+import { stepSimulation } from '../src/sim/core.js';
+import { createScenario } from '../src/sim/scenarios.js';
+import { createSitesRegistry } from '../src/world/sites.js';
+import { createEphemeris } from '../src/world/ephemeris.js';
+import { createRenderEngine } from '../src/render/scene.js';
+
+const $ = (id) => document.getElementById(id);
+const canvas = $('view');
+const status = { fps: $('fps'), bodies: $('bodies'), meshes: $('meshes'), scenario: $('hud-scenario') };
+
+async function readJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  return response.json();
+}
+
+const [vehicles, structuresFile, sitesFile] = await Promise.all([
+  readJson('../data/vehicles/f9-vehicles.json'),
+  readJson('../data/parts/f9b5-structures.json'),
+  readJson('../data/sites.json'),
+]);
+
+const data = { vehicles, structures: structuresFile.parts };
+const sites = createSitesRegistry(sitesFile);
+const ephemeris = createEphemeris();
+
+let engine;
+try {
+  engine = createRenderEngine({ THREE, canvas, quality: 'medium', ephemeris, sites });
+} catch (error) {
+  document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;inset:60px 10px auto 10px;z-index:20;color:#ff8787;white-space:pre-wrap">${String(error?.message ?? error)}</pre>`);
+  throw error;
+}
+
+let vehicleId = 'f9b5';
+let running = true;
+let sim = null;
+let session = null;
+let accumulator = 0;
+let frames = 0;
+let fpsClock = performance.now();
+
+function igniteActiveBody() {
+  const body = session.activeBody;
+  for (const part of body.assembly.nodes.values()) {
+    if (!part.capabilities?.resolvedEngine) continue;
+    session.send({ type: 'engine.ignite', source: 'manual', bodyId: body.id, engineId: part.id, throttle: 1 });
+  }
+  session.releaseClamps();
+}
+
+function triggerStaging() {
+  const body = session.activeBody;
+  const assembly = body.assembly;
+  const candidates = ['sl', 'sr', 's1', 'core'];
+  for (const stage of candidates) {
+    const present = [...assembly.nodes.values()].some((part) => part.capabilities?.stage === stage && part.capabilities?.resolvedEngine);
+    if (!present) continue;
+    try {
+      session.separateStage(stage);
+      break;
+    } catch (error) {
+      // The stage may be attached to a different body; try the next candidate.
+    }
+  }
+  try { session.splitFairing(); } catch (error) { /* fairing already gone */ }
+}
+
+function deployLegs() {
+  session.send({ type: 'legs.deploy', source: 'manual', bodyId: session.activeBody.id, deploy: true });
+}
+
+function boot() {
+  const scenario = createScenario($('scenario').value, { data, sites, vehicleId });
+  sim = scenario.sim;
+  session = scenario.session;
+  engine.setFocusBody(scenario.body.id);
+  engine.sync(sim, session);
+  accumulator = 0;
+  status.scenario.textContent = `${$('scenario').value} · ${vehicleId}`;
+}
+
+// ---- controls -------------------------------------------------------------------------------
+
+$('vehicle').addEventListener('change', (event) => { vehicleId = event.target.value; boot(); });
+$('scenario').addEventListener('change', () => boot());
+
+$('play').addEventListener('click', () => {
+  running = !running;
+  $('play').textContent = running ? 'Pause' : 'Play';
+  $('play').classList.toggle('active', running);
+});
+$('step').addEventListener('click', () => {
+  if (!sim) return;
+  for (let i = 0; i < TICKS(0.05); i += 1) stepSimulation(sim);
+  engine.sync(sim, session);
+});
+$('ignite').addEventListener('click', () => { if (session) igniteActiveBody(); });
+$('stage').addEventListener('click', () => { if (session) triggerStaging(); });
+$('legs').addEventListener('click', () => { if (session) deployLegs(); });
+
+$('quality').addEventListener('change', (event) => {
+  engine.setQuality(event.target.value);
+});
+
+for (const button of document.querySelectorAll('#overlays button')) {
+  button.addEventListener('click', () => {
+    const flag = button.dataset.flag;
+    const flags = engine.setOverlays({ [flag]: !engine.overlays.flags[flag] });
+    button.classList.toggle('active', Boolean(flags[flag]));
+  });
+}
+
+function resize() {
+  engine.resize(canvas.clientWidth || window.innerWidth, canvas.clientHeight || (window.innerHeight - 52));
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---- frame loop -----------------------------------------------------------------------------
+
+function frame(now) {
+  const elapsed = Math.min(0.1, (now - (frame.last ?? now)) / 1000);
+  frame.last = now;
+
+  if (running && sim) {
+    accumulator += elapsed;
+    let steps = 0;
+    while (accumulator >= DT && steps < 8) {
+      stepSimulation(sim);
+      accumulator -= DT;
+      steps += 1;
+    }
+    engine.sync(sim, session);
+  }
+
+  frames += 1;
+  if (now - fpsClock >= 500) {
+    const fps = (frames * 1000) / (now - fpsClock);
+    status.fps.textContent = fps.toFixed(0);
+    frames = 0;
+    fpsClock = now;
+    const stats = engine.getStats();
+    status.bodies.textContent = String(stats.bodiesRendered);
+    status.meshes.textContent = String(stats.meshCount);
+  }
+  requestAnimationFrame(frame);
+}
+
+boot();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

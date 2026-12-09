@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S15 — Snapshots, replay, cheat, fast-forward, scenarios (implemented; targeted suite green)
+**Current step:** S16 — Three.js render core, floating origin, procedural meshes, plumes, Earth/sky, overlays (implemented; targeted suite green)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -30,7 +30,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S13    Staging, multi-body, FH separation, fairing      done
   S14    Landing hardware & contact                       done
   S15    Snapshots, cheat, fast-forward, scenarios        done
-  S16    Render core                                      todo
+  S16    Render core                                      done
   S17    Cameras, local & planet view                     todo
   S18    Full-control UI framework                        todo
   S19    Telemetry, graphs, body cards                    todo
@@ -536,6 +536,21 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-09 · S16 post-review · G19–G21 real-3D fixes
+
+Did: Earth centre is now placed through the floating origin (`earthGroup.position = f(origin)`) instead of sitting at `[0,0,0]`, and the pad marker offsets along local geodetic Up. Plume cones rotate from +Y onto +Z, engine bells extend aft (`z = -length`), plume groups start at the nozzle exit and are re-parented whenever a staging rebuild replaces a body rig. Grid fins now project radially outboard with a radial hinge (`rotation.x`), gimbal pitch/yaw map to +X/+Y correctly, and `setQuality` propagates atmosphere/shadows/ocean/plumes to the Earth/sky and plume managers.
+Files: `src/render/{earth-sky,plume,vehicle-mesh,scene}.js`, `tests/render/s16.test.mjs`.
+Tests: `node tests/run.mjs s16` 6/6 (with 3 targeted G19–G21 assertions); `npm run check` constants 73 / boundaries 67, 0 problems. Full `npm test` not run per the mobile speed rule.
+Next: re-review of `[L9]`, then S17 cameras.
+
+### 2026-12-09 · S16 · Three.js render core (floating origin, meshes, plumes, Earth/sky, overlays)
+
+Did: added `src/render/*` as an injected-Three.js view layer: `floating-origin.js` (Float64 ECI→Y-up bridge and `[w,x,y,z]`→`(x,y,z,w)` quaternion conversion), `quality.js` (4 presets + overrides), `vehicle-mesh.js` (data-driven part-tree meshes, leg/fin/gimbal articulation, per-body manager that rebuilds only when the node set changes), `plume.js` (pressure-aware two-layer plumes + RCS puffs), `earth-sky.js` (WGS84 sphere, GLSL atmosphere, seeded stars, ephemeris Sun/Moon, local ground patch), `debug-overlays.js` (6 toggles) and `scene.js` (renderer, camera, engine API). Added `web/s16-preview.html`.
+Files: `src/render/{floating-origin,quality,vehicle-mesh,plume,earth-sky,debug-overlays,scene}.js`, `src/vehicle/stack-builder.js` (render geometry capability), `src/sim/scenarios.js` (aero binding carryover), `src/sim/cheat.js` (free root anchor carryover), `tests/render/s16.test.mjs`, `web/s16-preview.html`.
+Contracts: no top-level `'three'` import anywhere in `src/render/*`; `THREE` is an argument to every factory. `capabilities.geometry = { type, length, ringFraction, params }` on structures and cylindrical bodies. Render never writes `sim.state`.
+Tests: `node tests/run.mjs s16` 6/6; chained S15–S16 targeted regression green; `npm run check` constants 73 / boundaries 67, 0 problems. Full `npm test` not run per the mobile speed rule (last full run before S15: 740/740).
+Next: S17 cameras. Needs: mirror sync + Gemini review of `[L8]`.
 
 ### 2026-12-09 · S15 · snapshots, cheats, fast-forward, scenarios
 

@@ -95,6 +95,13 @@ export function cheatTeleportToSite(session, body, site, options = {}) {
     setPadHold(session.sim, body, { site, enu, qRel, anchor: options.anchor ?? 'com' });
   } else {
     body.constraint = null;
+    if (options.anchor === 'root') {
+      // S16 carryover: `enu` addresses the structural root origin, so the COM hangs off it by
+      // R(q) comRoot even when the body is released instead of pad-held.
+      const comOffset = new Float64Array(3);
+      quat.rotate(comOffset, body.q, body.comRoot);
+      for (let i = 0; i < 3; i += 1) body.r[i] += comOffset[i];
+    }
     const omegaEarth = earthAngularVelocity(new Float64Array(3));
     quat.rotateInverse(body.w, body.q, omegaEarth);
   }

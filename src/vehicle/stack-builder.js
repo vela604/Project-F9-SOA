@@ -167,6 +167,25 @@ function normaliseTankMasses(masses, label) {
 const GRIDFIN_RADIAL_HINGE_QUAT = Object.freeze([Math.SQRT1_2, 0, 0, -Math.SQRT1_2]);
 
 /**
+ * S16: strip a built structure down to the primitive type and its resolved, render-relevant
+ * parameters (numbers and material name only). Frozen so the part's capability map stays immutable.
+ */
+function renderGeometry(geometry, params) {
+  if (!geometry || typeof geometry.type !== 'string') return undefined;
+  const clean = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (typeof value === 'number' && Number.isFinite(value)) clean[key] = value;
+    else if (typeof value === 'string') clean[key] = value;
+  }
+  return Object.freeze({
+    type: geometry.type,
+    length: Number.isFinite(geometry.length) ? geometry.length : null,
+    ringFraction: Number.isFinite(geometry.ringFraction) ? geometry.ringFraction : (Number.isFinite(clean.ringFraction) ? clean.ringFraction : 1),
+    params: Object.freeze(clean),
+  });
+}
+
+/**
  * Derive the aerodynamic surface(s) of a structure part from its built geometry.
  * Returns a surface, an array of surfaces, or undefined.
  *
@@ -230,6 +249,9 @@ function structurePart(item, spec, ctx) {
   const p = built.params;
   const extent = Number.isFinite(p.length) ? p.length : Number.isFinite(p.cylinderLength) && Number.isFinite(p.ogiveLength) ? p.cylinderLength + p.ogiveLength : null;
   const capabilities = { ...built.capabilities, structureReport: built.report };
+  // S16: keep the resolved geometry primitive and its numeric parameters so the render layer can
+  // build a data-driven mesh without re-reading data files or branching on vehicle ids.
+  capabilities.geometry = renderGeometry(built.geometry, p);
   // Store original geometry params for legSet structures so S14 hardware can access them
   if (built.geometry?.type === 'legSet') capabilities.legParams = built.params;
   const aeroSurface = structureAeroSurface(built);
@@ -319,6 +341,13 @@ function bodyPart(item, spec) {
     const wallSurface = cylinderSurface({ id: 'wall', radius: spec.radiusM, length: spec.lengthM });
     if (item.aero === false) capabilities.shroudedAeroSurface = wallSurface;
     else capabilities.aeroSurface = wallSurface;
+    // S16: render geometry for generic cylindrical bodies.
+    capabilities.geometry = Object.freeze({
+      type: 'cylinder',
+      length: spec.lengthM,
+      ringFraction: 1,
+      params: Object.freeze({ radius: spec.radiusM, length: spec.lengthM }),
+    });
   }
   return { kind: spec.kind, massProperties: bodyProperties(spec), capabilities, extent: spec.lengthM, shapesHeight: false };
 }

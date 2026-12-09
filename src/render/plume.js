@@ -1,0 +1,231 @@
+/**
+ * S16 engine plumes and RCS cold-gas puffs.
+ *
+ * Plumes are procedural, additive two-layer cones attached to each engine's gimbal pivot:
+ *   - a tight yellow-white inner core,
+ *   - an orange outer expansion plume that widens and shifts toward violet-blue as ambient pressure
+ *     drops.
+ *
+ * Length and radius follow `effectiveFlow = massFlowFraction * deliveredFraction` and a deterministic
+ * flicker driven by the simulation tick (never `Math.random`). The manager reads the simulation only;
+ * it never writes to `sim.state`.
+ */
+
+import { AIR } from '../config/constants.js';
+
+const MIN_FLOW = 1e-3;
+const INNER_LENGTH_FACTOR = 2.2;
+const OUTER_LENGTH_FACTOR = 4.0;
+const INNER_RADIUS_FACTOR = 0.85;
+const OUTER_RADIUS_FACTOR = 1.35;
+const RCS_PUFF_RADIUS = 0.12;
+const RCS_PUFF_LENGTH = 0.9;
+const HALF_TURN = Math.PI;
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const isNumber = (x) => typeof x === 'number' && Number.isFinite(x);
+
+/** Deterministic per-engine phase in [0, 1). */
+function phaseOf(id) {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) % 9973;
+  return hash / 9973;
+}
+
+/**
+ * @param {object} options
+ * @param {object} options.THREE  injected Three.js namespace
+ * @param {number} [options.segments=16]
+ */
+export function createPlumeManager({ THREE, segments = 16 } = {}) {
+  if (!THREE) throw new TypeError('createPlumeManager: THREE must be injected');
+  const radialSegments = Math.max(3, Math.floor(segments));
+  const plumes = new Map();
+  const rcsPuffs = new Map();
+  const attachedRigs = new Map();
+  const geometries = [];
+  const materials = [];
+  const qualityState = { plumes: true };
+
+  function material(color) {
+    const value = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.8,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    materials.push(value);
+    return value;
+  }
+
+  /** Cone aligned along the engine axis: apex at z = 0, widening toward -z. */
+  function exhaustCone(radius, length, color) {
+    const geometry = new THREE.CylinderGeometry(0.001, radius, length, radialSegments, 1, true);
+    // Three.js cylinders are built along +Y; rotate so the axis is +Z, then put the apex at 0.
+    if (geometry.rotateX) geometry.rotateX(HALF_TURN / 2);
+    if (geometry.translate) geometry.translate(0, 0, -length / 2);
+    geometries.push(geometry);
+    return new THREE.Mesh(geometry, material(color));
+  }
+
+  function attachRig(bodyId, rig) {
+    for (const [partId, engine] of rig.engines) {
+      const key = `${bodyId}/${partId}`;
+      if (plumes.has(key)) continue;
+      const group = new THREE.Group();
+      group.name = `${key}-plume`;
+      group.visible = false;
+      // The bell now spans z = 0 (throat) to -length (exit); start the plume at the exit plane.
+      group.position.z = -engine.length;
+      const inner = exhaustCone(engine.exitRadius * INNER_RADIUS_FACTOR, engine.exitRadius * INNER_LENGTH_FACTOR, 0xfff4cc);
+      const outer = exhaustCone(engine.exitRadius * OUTER_RADIUS_FACTOR, engine.exitRadius * OUTER_LENGTH_FACTOR, 0xff7a1a);
+      group.add(inner);
+      group.add(outer);
+      engine.pivot.add(group);
+      plumes.set(key, {
+        bodyId,
+        engineId: partId,
+        group,
+        inner,
+        outer,
+        flow: 0,
+        pressurePa: AIR.seaLevelPressure,
+        phase: phaseOf(key),
+      });
+    }
+    attachedRigs.set(bodyId, rig);
+  }
+
+  function detachRig(bodyId) {
+    attachedRigs.delete(bodyId);
+    for (const [key, entry] of plumes) {
+      if (entry.bodyId !== bodyId) continue;
+      entry.group.parent?.remove?.(entry.group);
+      plumes.delete(key);
+    }
+    for (const [key, entry] of rcsPuffs) {
+      if (entry.bodyId !== bodyId) continue;
+      entry.group.parent?.remove?.(entry.group);
+      rcsPuffs.delete(key);
+    }
+  }
+
+  /** Live quality toggle: `false` hides plumes immediately and keeps them hidden. */
+  function setQuality(next = {}) {
+    if (typeof next.plumes === 'boolean') qualityState.plumes = next.plumes;
+    if (!qualityState.plumes) for (const entry of plumes.values()) entry.group.visible = false;
+    return { ...qualityState };
+  }
+
+  /**
+   * Directly update one plume. Public so tests and the future UI can drive a single engine without a
+   * full simulation step.
+   */
+  function updateEngine(bodyId, engineId, { flow = 0, pressurePa = AIR.seaLevelPressure, tick = 0 } = {}) {
+    const entry = plumes.get(`${bodyId}/${engineId}`);
+    if (!entry) return null;
+    const effectiveFlow = clamp01(isNumber(flow) ? flow : 0);
+    const pressure = isNumber(pressurePa) ? pressurePa : AIR.seaLevelPressure;
+    entry.flow = effectiveFlow;
+    entry.pressurePa = pressure;
+    entry.group.visible = qualityState.plumes && effectiveFlow >= MIN_FLOW;
+    if (!entry.group.visible) return entry;
+
+    const expansion = clamp01(1 - pressure / AIR.seaLevelPressure);
+    const flicker = 1 + 0.05 * Math.sin(tick * 0.9 + entry.phase * Math.PI * 2);
+    const lengthScale = (0.55 + 0.45 * effectiveFlow) * flicker;
+    const radiusScale = (0.85 + 0.15 * effectiveFlow) * (0.75 + 0.75 * expansion);
+
+    entry.outer.scale.set(radiusScale, radiusScale, lengthScale);
+    entry.inner.scale.set(radiusScale * 0.7, radiusScale * 0.7, lengthScale * 0.55);
+    entry.outer.material.opacity = 0.25 + 0.55 * effectiveFlow;
+    entry.inner.material.opacity = 0.4 + 0.6 * effectiveFlow;
+    if (entry.outer.material.color?.setRGB) {
+      entry.outer.material.color.setRGB(
+        1 - 0.52 * expansion,
+        0.48 - 0.2 * expansion,
+        0.1 + 0.9 * expansion,
+      );
+    }
+    return entry;
+  }
+
+  function buildRcsPuffs(bodyId, controller, rig) {
+    const layout = controller.rcsLayout?.();
+    if (!layout || !Array.isArray(layout.thrusters)) return;
+    const stationZ = controller.rcsStationZ?.() ?? 0;
+    for (const thruster of layout.thrusters) {
+      const key = `${bodyId}/${thruster.id}`;
+      if (rcsPuffs.has(key)) continue;
+      const geometry = new THREE.CylinderGeometry(0.001, RCS_PUFF_RADIUS, RCS_PUFF_LENGTH, 8, 1, true);
+      geometries.push(geometry);
+      const group = new THREE.Group();
+      group.name = `${key}-puff`;
+      group.position.set(thruster.position.y, thruster.position.z, thruster.position.x + stationZ);
+      const mesh = new THREE.Mesh(geometry, material(0xffffff));
+      mesh.position.set(0, 0, -RCS_PUFF_LENGTH / 2);
+      group.add(mesh);
+      const direction = new THREE.Vector3(thruster.direction.y, thruster.direction.z, thruster.direction.x);
+      if (direction.normalize) direction.normalize();
+      if (group.quaternion?.setFromUnitVectors && THREE.Vector3) {
+        const axis = new THREE.Vector3(0, 1, 0);
+        group.quaternion.setFromUnitVectors(axis, direction);
+      }
+      group.visible = false;
+      rig.group.add(group);
+      rcsPuffs.set(key, { bodyId, group, mesh });
+    }
+  }
+
+  function sync(sim, session, vehicleManager) {
+    if (!sim?.state?.bodies) throw new TypeError('plumes.sync: pass a simulation');
+    if (!vehicleManager?.tracked) throw new TypeError('plumes.sync: pass a vehicle mesh manager');
+
+    for (const body of sim.state.bodies.values()) {
+      const record = vehicleManager.tracked.get(body.id);
+      if (!record) continue;
+      // A staging rebuild replaces the rig under the same body id; reattach or the plumes stay
+      // parented to the disposed meshes.
+      if (attachedRigs.get(body.id) !== record.rig) {
+        if (attachedRigs.has(body.id)) detachRig(body.id);
+        attachRig(body.id, record.rig);
+      }
+      const controller = session?.hardware?.get ? session.hardware.get(body.id) : null;
+      if (controller) buildRcsPuffs(body.id, controller, record.rig);
+
+      for (const partId of record.rig.engines.keys()) {
+        const state = session?.engineState ? session.engineState(partId) : null;
+        const flow = (state?.massFlowFraction ?? 0) * (sim.engineDelivery.get(partId) ?? 1);
+        const pressure = session?.ambientPressureFor ? session.ambientPressureFor(partId) : AIR.seaLevelPressure;
+        updateEngine(body.id, partId, { flow, pressurePa: pressure, tick: sim.state.tick });
+      }
+
+      if (controller?.getRcsPendingDuties) {
+        const duties = controller.getRcsPendingDuties() ?? {};
+        for (const [key, entry] of rcsPuffs) {
+          if (entry.bodyId !== body.id) continue;
+          const thrusterId = key.slice(body.id.length + 1);
+          entry.group.visible = (duties[thrusterId] ?? 0) > 0;
+        }
+      }
+    }
+
+    for (const bodyId of [...new Set([...plumes.values()].map((entry) => entry.bodyId))]) {
+      if (!sim.state.bodies.has(bodyId)) detachRig(bodyId);
+    }
+    return { plumes: plumes.size, rcsPuffs: rcsPuffs.size };
+  }
+
+  function dispose() {
+    for (const entry of plumes.values()) entry.group.parent?.remove?.(entry.group);
+    for (const entry of rcsPuffs.values()) entry.group.parent?.remove?.(entry.group);
+    plumes.clear();
+    rcsPuffs.clear();
+    attachedRigs.clear();
+    for (const geometry of geometries) geometry?.dispose?.();
+    for (const value of materials) value?.dispose?.();
+  }
+
+  return { plumes, rcsPuffs, attachedRigs, attachRig, detachRig, setQuality, updateEngine, sync, dispose };
+}

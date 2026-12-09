@@ -89,6 +89,8 @@ function buildRig({ options, site, vehicleId, altitudeM, velocityEnu, pitchRad, 
     refreshMassProperties(body);
   }
   const session = createFlightSession(sim, { bodyId: body.id, feed, sites: options.sites, hardware: true });
+  // S16 carryover: grid-fin deflections commanded inside a scenario must feed the aero model.
+  sim.config.aero = session.createAeroBinding();
   return { built, body, feed, sim, session, theta0 };
 }
 

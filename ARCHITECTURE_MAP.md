@@ -1,8 +1,8 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `9b47952` + S15 ("snapshots / quickload, cheat tools, deterministic fast-forward, ready-made scenarios").
+**Snapshot:** branch `project-z`, commit `61cd191` + S16 ("3D Three.js render core: floating origin, procedural meshes, plumes, Earth/sky, quality presets, debug overlays").
 **Mirror:** regenerated with `npm run bridge:sync` (see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
-**Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s12 && s13 && s14 && s15` all green (S15 is 5/5), `npm run check` constants 66 files / 0 problems, boundaries 60 files / 0 problems. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
+**Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s15 && node tests/run.mjs s16` all green (S16 is 6/6), `npm run check` constants 73 files / 0 problems, boundaries 67 files / 0 problems. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
 
 This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
 
@@ -68,6 +68,8 @@ Project-F9-SOA/
 │   │                              structures, tanks, mass layers
 │   ├── vehicle/                   assembly tree, mass properties, feed system, stack builder,
 │   │                              vehicle aero, report
+│   ├── render/                    S16 view layer: floating origin, quality presets, procedural
+│   │                              vehicle meshes, plumes, Earth/sky, debug overlays, engine
 │   └── sim/                      state, fixed-tick core, aero binding, bus, events, recorder,
 │                                     S12 flight session, headless runner, S14 landing hardware
 │                                     (contact.js, hardware.js)
@@ -75,6 +77,8 @@ Project-F9-SOA/
 │   ├── sites.json                 launch/landing sites
 │   ├── parts/f9b5-structures.json structure definitions
 │   └── vehicles/f9-vehicles.json  F9B5, FH, legacy vehicle stacks
+├── web/
+│   └── s16-preview.html           standalone Three.js verification page (`npm run serve`)
 ├── tests/                         mirror of src structure + shared harness/helpers
 ├── tools/                         checkers, integrator measurement, static server, lexer
 └── PnI/                           plan, implementation steps, state, protocol, workflow
@@ -126,9 +130,13 @@ Key concrete edges:
 - `parts/*` may import `math/*` and `config/*`; they never import `vehicle/*` or `sim/*`.
 - `frames/frames.js` imports `math/mat3`, `frames/ellipsoid`, `config/units`, `config/constants`.
 - `world/wind.js` imports `math/interp`, `math/mat3`, `math/prng`, `frames/frames`.
+- `render/*` (S16) is a view layer outside the core chain: it may import `config`, `math`, `frames`,
+  `world`, `parts`, `vehicle`, `sim` and other `render` files, and it never imports `ui`. No core
+  file imports `render` (both directions are enforced by `check-boundaries`). Three.js is **not** a
+  package dependency: every factory receives the namespace as an argument, so the modules have zero
+  top-level `'three'` import and run headless under Node.
 
-There is no UI, DOM, Three.js or network dependency anywhere in `src/`. Node-only file I/O is
-confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
+Node-only file I/O is confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 
 ---
 
@@ -229,6 +237,18 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 | `fastforward.js` | S15 deterministic fast-forward: `fastForward` fixed-tick loop with `maxTicks`, `stopOnEvent`, `stopWhen`, progress; `fastForwardYielding` chunked async wrapper with the same final tick/hash. |
 | `scenarios.js` | S15 scenario factory (`pad-ready`, `mid-ascent`, `staging-gate`, `apogee`, `entry-interface`, `orbit`, `landing-approach`). Pure ES module: the caller supplies parsed vehicle data and the sites registry; each rig includes body, feed, sim, flight session, hardware and contact wiring. |
 
+### `src/render` (S16 view layer)
+
+| File | Responsibility |
+| --- | --- |
+| `floating-origin.js` | Float64 ECI → Three.js Y-up bridge: `Q_ECI_TO_THREE`, `setOrigin`, `eciToRenderPos`, `eciDirToRenderDir`, `eciQuatToRenderQuat` (writes Three's `[x,y,z,w]` order), exact WGS84 `localUpRender`. Three.js-free. |
+| `quality.js` | `QUALITY_PRESETS` (`low`/`medium`/`high`/`ultra`) and `resolveQuality` (named preset + per-knob overrides). |
+| `vehicle-mesh.js` | Procedural part-tree mesh builder (tanks, cylinders, frustums, full/half ogives, leg pivots, engines, grid fins, generic bodies) plus `createVehicleMeshManager` which spawns one mesh per body, rebuilds only when the assembly node set changes, and disposes removed bodies. `updateArticulation` applies live leg/fin/gimbal state. |
+| `plume.js` | Additive two-layer engine plumes (hot core + expanding outer cone) driven by `massFlowFraction × deliveredFraction` and ambient pressure, deterministic tick flicker, plus RCS cold-gas puffs. |
+| `earth-sky.js` | WGS84 Earth sphere, GLSL Fresnel atmosphere, seeded starfield, ephemeris Sun/Moon, sun/hemisphere/ambient lights, and a near-ground ocean/pad patch aligned with the local geodetic up. |
+| `debug-overlays.js` | Six toggles (COM, body axes, velocity, thrust, aero, wireframe) with colour-coded arrows/markers. |
+| `scene.js` | `createRenderEngine`: `WebGLRenderer` with a logarithmic depth buffer, `Scene`, `PerspectiveCamera`, floating origin, vehicle/plume/earth/overlay managers, built-in chase/orbit camera and pointer controls, `sync`/`setFocusBody`/`setQuality`/`setOverlays`/`resize`/`getStats`/`dispose`. |
+
 ### `tools`
 
 `check-constants.mjs` (no magic physical literals), `check-boundaries.mjs` (import direction),
@@ -252,7 +272,12 @@ side-booster drop and core separation; F9 replays bit-identically through fairin
 post-review adds the G12 unshroud test, the G13 per-body pressure + MECO re-latch tests and the G14
 FH throttle/cutoff test to the same file. S14 is `tests/sim/s14.test.mjs`: 7 acceptance tests
 covering grid-fin detection/actuation, 3D RCS firing, leg deploy, and contact physics (touchdown,
-landed, crash, tip-over, splashdown).
+landed, crash, tip-over, splashdown). S15 is `tests/sim/s15.test.mjs`: quickload bit-identity,
+landing snapshot + fast-forward, cheats, sync/yielding fast-forward, and all seven scenarios.
+`tests/render/s16.test.mjs` adds the S16 suite (6 tests) against a zero-dependency Three.js stub:
+floating-origin precision/right-handedness, procedural meshes for F9B5 and FH, multi-body
+spawn/rebuild/dispose, live articulation + plume scaling, quality presets/Earth rotation/ephemeris
+units/overlays, and the two S15 carryovers (`scenarios.js` aero binding, `cheat.js` root anchor).
 
 ---
 
@@ -407,12 +432,13 @@ Done and verified:
 | S13 post-review (G12–G14) | Shrouded surfaces stay latent until their shroud leaves (payload adapter and payload inside the fairing, stage-2 skirt inside the interstage); each engine steps with the ambient pressure of the body that currently owns it and a re-lit stage records a new `meco`; the FH boost-phase throttle comes from `burns[].consumeFraction` (0.55, clamped by the engine to its published `throttle.min`), side boosters drop on their propellant reserve, and a burn lit at liftoff ends on its own propellant budget instead of the boost-phase staging gate. |
 | S14 | Landing hardware: `src/sim/hardware.js` (leg deploy actuators, per-fin grid fins, 3D RCS wrench), `src/sim/contact.js` (querySurface, contact points, mass-scaled spring-damper contact, ContactTracker), wired into `core.js` (`config.rcs`/`config.contact`), `events.js` (S14 event types) and `session.js` (bus commands + actuator/contact hooks). |
 | S15 | Snapshot/replay backend: `snapshot.js` (create/serialize/deserialize/restore, hash-verified), `cheat.js` (auditable fuel/teleport/orbit/attitude cheats), `fastforward.js` (sync + yielding deterministic fast-forward with event/predicate stops) and `scenarios.js` (7 ready-made flight phases). Existing modules gained narrow JSON-safe `exportState`/`importState` seams (`events`, `contact`, `hardware`, `bus`, `recorder`, `session`, `feed`). 5 acceptance tests in `tests/sim/s15.test.mjs`, including a mid-flight quickload that continues bit-identically. |
+| S16 | Three.js render core (`src/render/*`): double-precision floating origin, quality presets, data-driven procedural rocket meshes with staged multi-body spawning, pressure-aware plumes and RCS puffs, WGS84 Earth + GLSL atmosphere + seeded stars + ephemeris Sun/Moon + local ground patch, engineering overlays, and a master engine with a built-in orbit camera. Three.js is injected, never imported, so 6 acceptance tests run headless against a stub. `web/s16-preview.html` is an interactive verification page. S15 carryovers applied: scenario aero binding and free root-anchor teleport. |
 
 Next:
 
 | Step | Scope (not yet implemented) |
 | --- | --- |
-| S16–S22 | Render core, cameras, UI, telemetry, fleet pages, scenery, M1 exit. |
+| S17–S22 | Cameras, UI, telemetry, fleet pages, scenery, M1 exit. |
 
 The S11 hooks (`commands`, `actuators`, `feed`, `events`, `recorder`) are now populated by
 `src/sim/session.js` when a flight session is created; without a session they remain empty injection
@@ -476,6 +502,14 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
   detached stage subtrees: `apogee`, `entry-interface` and `landing-approach` keep the complete
   F9B5 assembly (mass, aero, feed, legs, fins, RCS) instead of a booster-only body. They are
   deterministic starting points, not a substitute for the S13 separation path.
+- S16 render limits: the built-in camera is a single chase/orbit rig, not the S17 nine-camera
+  system; Earth uses a procedural offline texture (or a flat navy material in headless Node) rather
+  than shipped imagery; the atmosphere is a stylistic Fresnel shader, not a radiative-transfer
+  model; plumes and RCS puffs are art-directed, not particle/CFD simulations; `web/s16-preview.html`
+  is a verification page served by `npm run serve` and is intentionally **not** part of the
+  `mirror_code/` snapshot (the bridge mirrors `src/`, `data/`, `tests/`, `tools/`, `package.json`,
+  `README.md` and `PnI/*.md` only). The render layer never writes `sim.state`; the boundary checker
+  verifies import direction, not read-only behaviour.
 - G12–G14 at this snapshot: a promoted `shroudedAeroSurface` is the same primitive geometry that was
   built while the part was enclosed (no claim is made about how the real skirt/adapter is loaded at
   angle of attack); engine throttle is commanded from `burns[].consumeFraction` but the engine model
@@ -519,3 +553,7 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
     host plus its children is the right set of parts, whether the per-body pressure lookup can miss a
     part (an engine in no assembly falls back to the active body), and whether a propellant-reserve
     cutoff is the right physical statement for a burn that was lit at liftoff.
+13. **S16 render core** (`src/render/*`): the ECI → Three.js basis and `[w,x,y,z]` → `(x,y,z,w)`
+    quaternion conversion, root-vs-COM placement, floating-origin precision, rebuild-on-separation
+    vs no-rebuild-on-fuel-burn, whether any module accidentally writes `sim.state`, and whether the
+    injected-`THREE` rule is truly upheld by `check-boundaries`.
