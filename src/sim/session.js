@@ -600,6 +600,77 @@ export function createFlightSession(sim, options = {}) {
   }
   if (autoChannels && typeof addBodyChannels === 'function') addBodyChannels(recorder, bodyId);
 
+  /**
+   * S15: export every piece of session state that is not in `sim.state` but affects the next tick.
+   * Engine state machines, gimbal actuators, feed delivery, stage MECO latches, hardware,
+   * contact-tracker latches, event log/latches, the recorder grid and the command bus are all
+   * required for a bit-identical quickload.
+   */
+  function exportSessionState() {
+    const controlState = {};
+    for (const [partId, c] of controls) {
+      controlState[partId] = {
+        state: { ...c.state },
+        command: { ...c.command },
+        pitchTarget: c.pitchTarget,
+        yawTarget: c.yawTarget,
+        pitch: c.pitch ? c.pitch.snapshot() : null,
+        yaw: c.yaw ? c.yaw.snapshot() : null,
+      };
+    }
+    return {
+      activeBodyId: activeBody.id,
+      timeScale: session.timeScale,
+      engineDelivery: [...sim.engineDelivery.entries()],
+      controls: controlState,
+      mecoLogged: [...mecoLogged],
+      mecoCounts: [...mecoCounts.entries()],
+      hardware: hardware ? hardware.exportState() : null,
+      contactTracker: contactTracker ? contactTracker.exportState() : null,
+      events: events.exportState(),
+      recorder: recorder.exportState(),
+      bus: bus.exportState(),
+    };
+  }
+
+  /** S15: restore a payload produced by exportSessionState(). */
+  function importSessionState(snap) {
+    if (!isObject(snap)) fail('bad_snapshot', 'session.importState: snapshot must be an object');
+    if (snap.activeBodyId !== undefined) {
+      const restored = sim.state.bodies.get(snap.activeBodyId);
+      if (!restored) fail('bad_snapshot', `session.importState: active body "${snap.activeBodyId}" is not in the simulation`);
+      activeBody = restored;
+    }
+    if (Number.isFinite(snap.timeScale)) session.timeScale = snap.timeScale;
+
+    sim.engineDelivery.clear();
+    for (const [id, value] of snap.engineDelivery ?? []) sim.engineDelivery.set(id, value);
+
+    for (const [partId, entry] of Object.entries(snap.controls ?? {})) {
+      const c = controls.get(partId);
+      if (!c) continue;
+      if (isObject(entry.state)) c.state = { ...entry.state };
+      if (isObject(entry.command)) c.command = { ...entry.command };
+      if (Number.isFinite(entry.pitchTarget)) c.pitchTarget = entry.pitchTarget;
+      if (Number.isFinite(entry.yawTarget)) c.yawTarget = entry.yawTarget;
+      if (c.pitch && entry.pitch) c.pitch.restore(entry.pitch);
+      if (c.yaw && entry.yaw) c.yaw.restore(entry.yaw);
+    }
+
+    mecoLogged.clear();
+    for (const stage of snap.mecoLogged ?? []) mecoLogged.add(stage);
+    mecoCounts.clear();
+    for (const [stage, count] of snap.mecoCounts ?? []) mecoCounts.set(stage, count);
+
+    if (hardware && snap.hardware) hardware.importState(snap.hardware, sim);
+    if (contactTracker && snap.contactTracker) contactTracker.importState(snap.contactTracker);
+    if (snap.events) events.importState(snap.events);
+    if (snap.recorder) recorder.importState(snap.recorder);
+    if (snap.bus) bus.importState(snap.bus);
+    lastContact.clear();
+    return session;
+  }
+
   const session = {
     sim,
     body,
@@ -678,6 +749,10 @@ export function createFlightSession(sim, options = {}) {
     },
     /** Register the standard body channels if the caller brought its own recorder. */
     addBodyChannels(prefix = '') { return addBodyChannels(recorder, activeBody.id, { prefix }); },
+    /** S15: JSON-safe session state for snapshots (see exportSessionState). */
+    exportState: exportSessionState,
+    /** S15: restore session state for snapshots (see importSessionState). */
+    importState: importSessionState,
   };
   return session;
 }

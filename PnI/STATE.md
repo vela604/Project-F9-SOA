@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S13 — Staging, multi-body, FH separation, fairing (implemented; full suite green)
+**Current step:** S15 — Snapshots, replay, cheat, fast-forward, scenarios (implemented; targeted suite green)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -28,8 +28,8 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S11    Rigid-body core                                  done
   S12    Bus, events, recorder, scripted ascent           done
   S13    Staging, multi-body, FH separation, fairing      done
-  S14    Landing hardware & contact                       todo
-  S15    Snapshots, cheat, fast-forward                   todo
+  S14    Landing hardware & contact                       done
+  S15    Snapshots, cheat, fast-forward, scenarios        done
   S16    Render core                                      todo
   S17    Cameras, local & planet view                     todo
   S18    Full-control UI framework                        todo
@@ -536,6 +536,14 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-09 · S15 · snapshots, cheats, fast-forward, scenarios
+
+Did: added `src/sim/snapshot.js` (hash-verified quickload), `cheat.js` (auditable fuel/teleport/orbit/attitude), `fastforward.js` (sync + yielding, event/predicate stops) and `scenarios.js` (7 phases); added narrow `exportState`/`importState` seams to events, contact, hardware, bus, recorder, session and feed (feed restores full tank states so mass/inertia round-trip bit-exactly).
+Files: `src/sim/{snapshot,cheat,fastforward,scenarios}.js`, `src/sim/{events,contact,hardware,bus,recorder,session}.js`, `src/vehicle/feed.js`, `tests/sim/s15.test.mjs`.
+Contracts: new S15 APIs; `EVENT_TYPES` gains `cheat`; feed gains `exportState`/`importState`; snapshot `SNAPSHOT_VERSION = 1`.
+Tests: `node tests/run.mjs s15` 5/5; chained S12–S15 targeted regression green; `npm run check` constants 66 / boundaries 60, 0 problems. Full `npm test` not run per the mobile speed rule (last full run before S15: 740/740).
+Next: S16 render core. Needs: mirror sync + Gemini review of `[L7]`.
 
 ### 2026-12-04 · Housekeeping · stale files removed before S11
 

@@ -1,8 +1,8 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `c0b4e56` + G15–G18 contact/priority fixes ("S14 landing hardware: Earth-relative motion in contact tracker, contact/config guard, createAeroBinding wiring, tip-over before hard-impact priority").
+**Snapshot:** branch `project-z`, commit `9b47952` + S15 ("snapshots / quickload, cheat tools, deterministic fast-forward, ready-made scenarios").
 **Mirror:** regenerated with `npm run bridge:sync` (see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
-**Verification at this snapshot:** `npm test` 499/499 tests, 0 failures; `npm run check` constants 62 files / 0 problems, boundaries 56 files / 0 problems.
+**Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s12 && s13 && s14 && s15` all green (S15 is 5/5), `npm run check` constants 66 files / 0 problems, boundaries 60 files / 0 problems. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
 
 This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
 
@@ -224,6 +224,10 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 | `separation.js` | S13 rigid-body separation: subtree detach into a new body, parent/child COM recomputation and inherited velocity field, equal-and-opposite impulse (pusher data hooks), stage/fairing predicates, total-mass/momentum conservation checks with magnitude-scaled tolerances. G12: `unshroudAeroSurface()` promotes a latent surface when its shroud leaves (detached piece root; fairing host and its children). |
 | `ascent.js` | G9 open-loop scripted ascent: pitch programme, staged throttle commands, MECO detection, and deterministic replay of the recorded command log (`runScriptedAscent`/`replayScriptedAscent`). S13 `runSeparatedAscent` continues through staging, Falcon Heavy side-booster drop, core separation and fairing split from the vehicle's `burns` data. G14: `burns[].consumeFraction` drives the boost-phase throttle (FH core down to 0.55, back to 1 after the drop), a booster separates on its propellant reserve (the scripted tick is the latest the script waits), and a burn lit at liftoff ends on its own propellant budget instead of the boost-phase gate. Pure sim; data loading stays in `runner-node.js`. |
 | `runner-node.js` | Loads data, builds a vehicle, creates the sim, runs ticks, prints stable JSON with hash. `--ascent` selects the G9 scripted ascent; `--ascent --separations` selects the S13 multi-body continuation. |
+| `snapshot.js` | S15 quick-save/quick-load: frozen JSON snapshot stamped with `hashState`; restores tick/theta0, body r/v/q/w + mass properties + pad-hold constraint, full feed tank states, session state and verifies the hash (throws `SnapshotError('hash_mismatch')` on any silent divergence). |
+| `cheat.js` | S15 auditable state mutators: `cheatSetFuel` (master or per-tank), `cheatTeleportToSite` (exact Earth-relative ENU placement/attitude), `cheatSetOrbit` (Keplerian r/v, prograde +Z), `cheatSetAttitude`; each appends a `cheat` event. |
+| `fastforward.js` | S15 deterministic fast-forward: `fastForward` fixed-tick loop with `maxTicks`, `stopOnEvent`, `stopWhen`, progress; `fastForwardYielding` chunked async wrapper with the same final tick/hash. |
+| `scenarios.js` | S15 scenario factory (`pad-ready`, `mid-ascent`, `staging-gate`, `apogee`, `entry-interface`, `orbit`, `landing-approach`). Pure ES module: the caller supplies parsed vehicle data and the sites registry; each rig includes body, feed, sim, flight session, hardware and contact wiring. |
 
 ### `tools`
 
@@ -234,7 +238,9 @@ confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 
 ### `tests`
 
-53 files, 732 tests. Layout mirrors `src/` (`tests/math`, `tests/parts`, `tests/vehicle`,
+`tests/sim/s15.test.mjs` adds the S15 suite (5 tests: mid-flight snapshot round-trip, landing
+snapshot + fast-forward determinism, cheat tools, fast-forward sync/yielding equivalence, all seven
+scenarios booting and stepping). Layout mirrors `src/` (`tests/math`, `tests/parts`, `tests/vehicle`,
 `tests/sim`, `tests/world`, `tests/frames`, `tests/config`, `tests/tools`) with shared
 `tests/harness.mjs`, `tests/helpers.mjs`, `tests/math/approx.mjs`, `tests/runner/run.test.mjs`.
 S11 tests are `tests/sim/state.test.mjs`, `core.test.mjs`, `forces.test.mjs`,
@@ -399,13 +405,14 @@ Done and verified:
 | S12 exit (G9–G11) | Open-loop scripted ascent to the 60 km / 2 km/s staging gate with deterministic command-log replay (`--ascent`); geodetic vertical speed, `liftoff`/`startup_complete`/`start_aborted`/`meco` events; 4-fold symmetric leg aerodynamics and `padHold` `qRel` sync. |
 | S13 | Multi-body separation: `stage.separate` (subtree detach into a new body, active-body hand-off) and `fairing.split` (each half its own body); inherited rigid-body velocity field and COM recomputation; equal-and-opposite impulse at one point (pusher data hooks) so mass, linear and angular momentum are conserved; FH side-booster and core drop; per-separation conservation records and live self-checks (finite state, unit quaternion, positive mass, non-negative tanks). |
 | S13 post-review (G12–G14) | Shrouded surfaces stay latent until their shroud leaves (payload adapter and payload inside the fairing, stage-2 skirt inside the interstage); each engine steps with the ambient pressure of the body that currently owns it and a re-lit stage records a new `meco`; the FH boost-phase throttle comes from `burns[].consumeFraction` (0.55, clamped by the engine to its published `throttle.min`), side boosters drop on their propellant reserve, and a burn lit at liftoff ends on its own propellant budget instead of the boost-phase staging gate. |
-| S14 | Landing hardware: `src/sim/hardware.js` (leg deploy actuators, per-fin grid fins, 3D RCS wrench), `src/sim/contact.js` (querySurface, contact points, mass-scaled spring-damper contact, ContactTracker), wired into `core.js` (`config.rcs`/`config.contact`), `events.js` (S14 event types) and `session.js` (bus commands + actuator/contact hooks). 7 acceptance tests in `tests/sim/s14.test.mjs`. |
+| S14 | Landing hardware: `src/sim/hardware.js` (leg deploy actuators, per-fin grid fins, 3D RCS wrench), `src/sim/contact.js` (querySurface, contact points, mass-scaled spring-damper contact, ContactTracker), wired into `core.js` (`config.rcs`/`config.contact`), `events.js` (S14 event types) and `session.js` (bus commands + actuator/contact hooks). |
+| S15 | Snapshot/replay backend: `snapshot.js` (create/serialize/deserialize/restore, hash-verified), `cheat.js` (auditable fuel/teleport/orbit/attitude cheats), `fastforward.js` (sync + yielding deterministic fast-forward with event/predicate stops) and `scenarios.js` (7 ready-made flight phases). Existing modules gained narrow JSON-safe `exportState`/`importState` seams (`events`, `contact`, `hardware`, `bus`, `recorder`, `session`, `feed`). 5 acceptance tests in `tests/sim/s15.test.mjs`, including a mid-flight quickload that continues bit-identically. |
 
 Next:
 
 | Step | Scope (not yet implemented) |
 | --- | --- |
-| S15–S22 | Snapshots/replay, render core, cameras, UI, telemetry, fleet pages, scenery, M1 exit. |
+| S16–S22 | Render core, cameras, UI, telemetry, fleet pages, scenery, M1 exit. |
 
 The S11 hooks (`commands`, `actuators`, `feed`, `events`, `recorder`) are now populated by
 `src/sim/session.js` when a flight session is created; without a session they remain empty injection
@@ -465,6 +472,10 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
 - Rotation is RK4 on `(q,w)` with torque frozen per tick; translation is KDK. No actuator
   sub-stepping at 80 Hz was needed. Re-measure if `SIM_HZ` changes or stiffer contact/actuator
   models are added.
+- S15 scenarios are whole-vehicle rigs placed at the requested flight condition, not physically
+  detached stage subtrees: `apogee`, `entry-interface` and `landing-approach` keep the complete
+  F9B5 assembly (mass, aero, feed, legs, fins, RCS) instead of a booster-only body. They are
+  deterministic starting points, not a substitute for the S13 separation path.
 - G12–G14 at this snapshot: a promoted `shroudedAeroSurface` is the same primitive geometry that was
   built while the part was enclosed (no claim is made about how the real skirt/adapter is loaded at
   angle of attack); engine throttle is commanded from `burns[].consumeFraction` but the engine model

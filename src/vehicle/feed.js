@@ -566,6 +566,43 @@ export class FeedSystem {
     return rec.full;
   }
 
+  /**
+   * S15 snapshot support: export every tank's full state. Component masses alone do not round-trip
+   * bit-exactly (mass -> volume -> mass loses a few ULP), so a quickload restores the complete
+   * state object instead.
+   */
+  exportState() {
+    const clone = (value) => {
+      if (value === null || typeof value !== 'object') return value;
+      if (Array.isArray(value)) return value.map(clone);
+      const out = {};
+      for (const [key, child] of Object.entries(value)) out[key] = clone(child);
+      return out;
+    };
+    return {
+      tanks: [...this.#tanks.values()].sort((a, b) => cmp(a.id, b.id)).map((tank) => ({ id: tank.id, state: clone(tank.state) })),
+    };
+  }
+
+  /** S15 snapshot support: restore full tank states from exportState() (transactional). */
+  importState(snap) {
+    if (!isObject(snap) || !Array.isArray(snap.tanks)) fail('bad_snapshot', 'feed', 'must be { tanks: [...] }');
+    const pending = new Map();
+    for (const item of snap.tanks) {
+      if (!isObject(item) || typeof item.id !== 'string' || !isObject(item.state)) fail('bad_snapshot', 'feed.tanks[]', 'each tank needs { id, state }');
+      const rec = this.#tanks.get(item.id);
+      if (!rec) fail('unknown_tank', 'feed.importState', `no tank "${item.id}"`);
+      try {
+        this.#api.tankMassProperties(rec.tank, item.state);
+      } catch (error) {
+        fail('bad_snapshot', `tank "${item.id}".state`, error.message);
+      }
+      pending.set(item.id, deepFreeze(JSON.parse(JSON.stringify(item.state))));
+    }
+    this.#commit(pending);
+    return this;
+  }
+
   /** Set exact component masses of one tank (validated by the tank API: no overfill, no negative). */
   setTankMasses(tankId, masses) {
     const rec = this.#tanks.get(tankId);

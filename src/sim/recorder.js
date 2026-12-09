@@ -178,6 +178,29 @@ export class Recorder {
   toJSON() {
     return { rateHz: this.#rateHz, everyTicks: this.#everyTicks, channels: this.channels, rows: this.#rows };
   }
+
+  /** S15: rows, the tick cursor and each channel's carried-forward sample. */
+  exportState() {
+    const channels = {};
+    for (const [id, channel] of this.#channels) channels[id] = { nextDue: channel.nextDue, last: channel.last };
+    return { lastTick: this.#lastTick, rows: this.#rows.map((row) => ({ ...row })), channels };
+  }
+
+  /** S15: restore exportState() so a quickload resumes the exact sampling grid. */
+  importState(snap) {
+    if (!isObject(snap) || !Number.isSafeInteger(snap.lastTick) || !Array.isArray(snap.rows)) {
+      fail('bad_snapshot', 'recorder', 'must be { lastTick, rows, channels }');
+    }
+    this.#rows = snap.rows.map((row) => Object.freeze({ ...row }));
+    this.#lastTick = snap.lastTick;
+    const channels = isObject(snap.channels) ? snap.channels : {};
+    for (const [id, channel] of this.#channels) {
+      const saved = channels[id];
+      channel.nextDue = saved && Number.isSafeInteger(saved.nextDue) ? saved.nextDue : null;
+      channel.last = saved && isFiniteNumber(saved.last) ? saved.last : null;
+    }
+    return this;
+  }
 }
 
 export function createRecorder(options = {}) { return new Recorder(options); }

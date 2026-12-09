@@ -35,6 +35,7 @@ export const EVENT_TYPES = Object.freeze([
   'crash',
   'tip-over',
   'splashdown',
+  'cheat',
   'anomaly',
 ]);
 
@@ -150,6 +151,29 @@ export class EventLog {
 
   toJSON() { return this.#events.map((event) => ({ ...event, data: event.data === null ? null : deepFreezeCopy(event.data) })); }
   exportJSON() { return JSON.stringify(this.toJSON()); }
+
+  /** S15: plain JSON-safe state for a snapshot (append order, tick cursor and every event). */
+  exportState() {
+    return { tick: this.#tick, events: this.toJSON() };
+  }
+
+  /** S15: replace the log from an `exportState()` payload. */
+  importState(snap) {
+    if (!isObject(snap) || !Array.isArray(snap.events)) fail('bad_snapshot', 'events', 'must be { tick, events: [] }');
+    this.#events = [];
+    this.#tick = 0;
+    for (const event of snap.events) {
+      if (!isObject(event) || typeof event.type !== 'string') fail('bad_snapshot', 'events[]', 'each event needs a type');
+      this.record(event.type, {
+        tick: event.tick,
+        severity: event.severity,
+        message: event.message,
+        data: event.data === null || event.data === undefined ? undefined : event.data,
+      });
+    }
+    if (snap.tick !== undefined) this.setTick(snap.tick);
+    return this;
+  }
 }
 
 export function createEventLog(options = {}) { return new EventLog(options); }
@@ -313,6 +337,46 @@ export class EventSystem {
     }
 
     state.previous = now;
+  }
+
+  /** S15: per-body latch state plus the underlying event log. */
+  exportState() {
+    const bodies = {};
+    for (const [id, state] of this.#bodies) {
+      bodies[id] = {
+        previous: state.previous ? { ...state.previous } : null,
+        maxQ: state.maxQ,
+        maxQEvent: state.maxQEvent ? { ...state.maxQEvent } : null,
+        maxQLogged: state.maxQLogged,
+        apogeeLogged: state.apogeeLogged,
+        entryLogged: state.entryLogged,
+        touchdownLogged: state.touchdownLogged,
+        stagingLogged: state.stagingLogged,
+        liftoffLogged: state.liftoffLogged,
+      };
+    }
+    return { log: this.#log.exportState(), bodies };
+  }
+
+  /** S15: restore per-body latches and the event log from `exportState()`. */
+  importState(snap) {
+    if (!isObject(snap) || !isObject(snap.log) || !isObject(snap.bodies)) fail('bad_snapshot', 'events', 'must be { log, bodies }');
+    this.#log.importState(snap.log);
+    this.#bodies.clear();
+    for (const [id, body] of Object.entries(snap.bodies)) {
+      this.#bodies.set(id, {
+        previous: body.previous ? { ...body.previous } : null,
+        maxQ: body.maxQ ?? 0,
+        maxQEvent: body.maxQEvent ? { ...body.maxQEvent } : null,
+        maxQLogged: body.maxQLogged === true,
+        apogeeLogged: body.apogeeLogged === true,
+        entryLogged: body.entryLogged === true,
+        touchdownLogged: body.touchdownLogged === true,
+        stagingLogged: body.stagingLogged === true,
+        liftoffLogged: body.liftoffLogged === true,
+      });
+    }
+    return this;
   }
 }
 

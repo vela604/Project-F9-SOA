@@ -82,12 +82,12 @@ export function createHardwareController(body, options = {}) {
   const finActuators = new Map();
   if (body.assembly) for (const { part, surface } of findGridFinSurfaces(body.assembly)) { const actuator = createActuator(GRIDFIN_ACTUATOR_SPEC); finActuators.set(`${part.id}/${surface.id}`, { spec: GRIDFIN_ACTUATOR_SPEC, actuator, partId: part.id, surfaceId: surface.id }); }
 
-  let rcsLayout = null, rcsStationZ = 0, rcsOverrides = {};
+  let rcsLayout = null, rcsLayoutId = null, rcsStationZ = 0, rcsOverrides = {};
 
   function attachRcs(layoutId, stationZ, overrides = {}) {
     const layout = getRcsLayout(layoutId);
     if (!layout) throw new Error(`RCS layout "${layoutId}" not found`);
-    rcsLayout = layout; rcsStationZ = stationZ; rcsOverrides = Object.freeze({ ...overrides });
+    rcsLayout = layout; rcsLayoutId = layoutId; rcsStationZ = stationZ; rcsOverrides = Object.freeze({ ...overrides });
   }
 
   function step(body) {
@@ -139,7 +139,45 @@ export function createHardwareController(body, options = {}) {
   let rcsPendingDuties = {};
   function applyRcsFire(duties) { rcsPendingDuties = Object.freeze({ ...duties }); }
 
-  return { legActuators, finActuators, rcsLayout: () => rcsLayout, rcsStationZ: () => rcsStationZ, rcsOverrides: () => rcsOverrides, step, legDeployFraction, legsLocked, finDeflections, computeRcsWrench, applyLegDeploy, applyFinDeflect, applyFinDeflectBatch, applyRcsFire, getRcsPendingDuties: () => rcsPendingDuties, clearRcsPendingDuties: () => { rcsPendingDuties = {}; }, attachRcs };
+  /** S15: actuator position/velocity/target plus the attached RCS layout and pending duties. */
+  function exportState() {
+    const legs = {};
+    for (const [partId, { actuator }] of legActuators) legs[partId] = actuator.snapshot();
+    const fins = {};
+    for (const [key, { actuator }] of finActuators) fins[key] = actuator.snapshot();
+    return {
+      legs,
+      fins,
+      rcs: {
+        layoutId: rcsLayoutId,
+        stationZ: rcsStationZ,
+        overrides: { ...rcsOverrides },
+        duties: { ...rcsPendingDuties },
+      },
+    };
+  }
+
+  /** S15: restore from exportState(). Actuators validate their own state atomically. */
+  function importState(snap) {
+    if (!snap || typeof snap !== 'object') throw new TypeError('hardware.importState: snapshot must be an object');
+    for (const [partId, entry] of Object.entries(snap.legs ?? {})) {
+      const record = legActuators.get(partId);
+      if (!record) throw new Error(`hardware.importState: no leg actuator "${partId}" on this body`);
+      record.actuator.restore(entry);
+    }
+    for (const [key, entry] of Object.entries(snap.fins ?? {})) {
+      const record = finActuators.get(key);
+      if (!record) throw new Error(`hardware.importState: no grid-fin actuator "${key}" on this body`);
+      record.actuator.restore(entry);
+    }
+    const rcs = snap.rcs ?? {};
+    if (rcs.layoutId) attachRcs(rcs.layoutId, rcs.stationZ ?? 0, rcs.overrides ?? {});
+    else { rcsLayout = null; rcsLayoutId = null; rcsStationZ = 0; rcsOverrides = {}; }
+    rcsPendingDuties = Object.freeze({ ...(rcs.duties ?? {}) });
+    return this;
+  }
+
+  return { legActuators, finActuators, rcsLayout: () => rcsLayout, rcsStationZ: () => rcsStationZ, rcsOverrides: () => rcsOverrides, step, legDeployFraction, legsLocked, finDeflections, computeRcsWrench, applyLegDeploy, applyFinDeflect, applyFinDeflectBatch, applyRcsFire, getRcsPendingDuties: () => rcsPendingDuties, clearRcsPendingDuties: () => { rcsPendingDuties = {}; }, attachRcs, exportState, importState };
 }
 
 export class HardwareRegistry {
@@ -149,6 +187,24 @@ export class HardwareRegistry {
   get(bodyId) { return this.controllers.get(bodyId); }
   stepAll(sim) { for (const body of sim.state.bodies.values()) { const ctrl = this.controllers.get(body.id); if (ctrl) ctrl.step(body); } }
   clearRcsPendingDutiesAll() { for (const ctrl of this.controllers.values()) ctrl.clearRcsPendingDuties(); }
+  /** S15: controller state keyed by body id. */
+  exportState() {
+    const controllers = {};
+    for (const [bodyId, ctrl] of this.controllers) controllers[bodyId] = ctrl.exportState();
+    return { controllers };
+  }
+  /** S15: restore every controller that belongs to a body in `sim`. */
+  importState(snap, sim) {
+    if (!snap || typeof snap !== 'object' || !snap.controllers || typeof snap.controllers !== 'object') {
+      throw new TypeError('HardwareRegistry.importState: snapshot must be { controllers }');
+    }
+    for (const body of sim.state.bodies.values()) {
+      const state = snap.controllers[body.id];
+      if (state === undefined) continue;
+      this.getOrCreate(body).importState(state);
+    }
+    return this;
+  }
 }
 
 export function createHardwareRegistry() { return new HardwareRegistry(); }

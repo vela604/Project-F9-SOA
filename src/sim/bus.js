@@ -349,6 +349,28 @@ export class CommandBus {
   toJSON() {
     return { tick: this.#currentTick, pending: this.#queue.map((command) => ({ ...command })), log: this.exportLog() };
   }
+
+  /** S15: snapshot alias for the queue cursor, pending commands and dispatched log. */
+  exportState() { return this.toJSON(); }
+
+  /** S15: restore from exportState() / toJSON() (queue ordering and sequence numbers preserved). */
+  importState(snap) {
+    if (!isObject(snap) || !Number.isSafeInteger(snap.tick) || snap.tick < 0) {
+      fail('bad_snapshot', 'bus', 'must be { tick, pending, log } with a non-negative integer tick');
+    }
+    const pending = snap.pending ?? [];
+    const log = snap.log ?? [];
+    if (!Array.isArray(pending) || !Array.isArray(log)) fail('bad_snapshot', 'bus', 'pending and log must be arrays');
+    this.#queue = pending.map((command) => ({ ...command }));
+    this.#log = log.map((command) => ({ ...command }));
+    this.#currentTick = snap.tick;
+    let maxSeq = 0;
+    for (const command of [...this.#log, ...this.#queue]) {
+      if (Number.isSafeInteger(command.seq) && command.seq > maxSeq) maxSeq = command.seq;
+    }
+    this.#seq = maxSeq;
+    return this;
+  }
 }
 
 /** Create a command bus. `tick` is the first tick that un-stamped commands target. */

@@ -429,6 +429,32 @@ export class ContactTracker {
     return { settled: state.settled, touchdownLogged: state.touchdownLogged, crashLogged: state.crashLogged, splashdownLogged: state.splashdownLogged, landedLogged: state.landedLogged };
   }
 
+  /** S15: plain per-body latch/counter state. */
+  exportState() {
+    const bodies = {};
+    for (const [id, state] of this.#state) bodies[id] = { ...state };
+    return { bodies };
+  }
+
+  /** S15: restore per-body latch/counter state from `exportState()`. */
+  importState(snap) {
+    if (!snap || typeof snap !== 'object' || !snap.bodies || typeof snap.bodies !== 'object') {
+      throw new TypeError('ContactTracker.importState: snapshot must be { bodies }');
+    }
+    this.#state.clear();
+    for (const [id, state] of Object.entries(snap.bodies)) {
+      this.#state.set(id, {
+        touchdownLogged: state.touchdownLogged === true,
+        crashLogged: state.crashLogged === true,
+        splashdownLogged: state.splashdownLogged === true,
+        landedLogged: state.landedLogged === true,
+        settledTicks: Number.isFinite(state.settledTicks) ? state.settledTicks : 0,
+        settled: state.settled === true,
+      });
+    }
+    return this;
+  }
+
   clear() { this.#state.clear(); return this; }
 }
 
