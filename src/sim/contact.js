@@ -215,6 +215,15 @@ export function contactWrench(sim, body, registry, options = {}) {
   let oceanContact = false;
   let firstSurface = null;
 
+  // G17: high-altitude early-out — no contact model work when the COM is well above ground.
+  const thetaCom = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  const rEcefCom = new Float64Array(3);
+  eciToEcef(rEcefCom, body.r, thetaCom);
+  const geoCom = geodeticUp(thetaCom, rEcefCom, scratch);
+  if (geoCom.alt > 500) {
+    return { forceBody: new Float64Array(3), torqueBody: new Float64Array(3), contacts: [], tilt: 0, legsInContact: 0, hullInContact: 0, oceanContact: false, maxPenetration: 0, surface: null };
+  }
+
   for (const item of points) {
     // Lever arm from COM to the contact point, in the body ROOT frame.  item.point is root-frame
     // (origin at the aft skirt plane); body.comRoot is the COM in the same frame, so subtract.
@@ -258,12 +267,7 @@ export function contactWrench(sim, body, registry, options = {}) {
         const drag = Math.min(dragMag * mShare / Math.max(DT, 1e-6), (speed * mShare) / (2 * DT));
         for (let i = 0; i < 3; i += 1) fEci[i] -= drag * (vRel[i] / speed);
       }
-      // Damped normal response keeps a splashing body from sinking through the ellipsoid.
-      // Only applied for solid surfaces; ocean uses buoyancy + drag instead.
-      if (surf.kind !== 'ocean') {
-        const fn = Math.max(0, k * penetration - c * normalSpeed);
-        for (let i = 0; i < 3; i += 1) fEci[i] += fn * geo.up[i];
-      }
+
     } else {
       // Solid surface: normal spring-damper + regularised Coulomb friction.
       const normalSpeed = vRel[0] * geo.up[0] + vRel[1] * geo.up[1] + vRel[2] * geo.up[2];
@@ -289,17 +293,6 @@ export function contactWrench(sim, body, registry, options = {}) {
         - body.comRoot[(i + 1) % 3] * fBody[(i + 2) % 3] + body.comRoot[(i + 2) % 3] * fBody[(i + 1) % 3];
     }
     contacts.push({ kind: item.kind, surface: surf.kind, penetrationM: penetration, surfaceId: surf.siteId });
-  }
-
-  // Tilt of the body +Z axis away from the local geodetic Up at the COM.
-  const thetaCom = earthRotationAngle(sim.state.tick, sim.state.theta0);
-  const rEcefCom = new Float64Array(3);
-  eciToEcef(rEcefCom, body.r, thetaCom);
-  const geoCom = geodeticUp(thetaCom, rEcefCom, scratch);
-
-  // G17: high-altitude early-out — no contact model work when the COM is well above ground.
-  if (geoCom.alt > 500) {
-    return { forceBody: new Float64Array(3), torqueBody: new Float64Array(3), contacts: [], tilt: 0, legsInContact: 0, hullInContact: 0, oceanContact: false, maxPenetration: 0, surface: null };
   }
 
   const zBody = quat.rotate(new Float64Array(3), q, [0, 0, 1]);
