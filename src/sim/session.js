@@ -44,6 +44,7 @@ import { createEngineState, engineGimbalActuatorSpec, stepEngine } from '../part
 import { createActuator, limitToEnvelope } from '../parts/actuators.js';
 import { IMPLEMENTED_TYPES, createCommandBus } from './bus.js';
 import { createEventSystem, measureBody } from './events.js';
+import { createAeroBinding } from './aero-binding.js';
 import { addBodyChannels, createRecorder } from './recorder.js';
 import { separateParts, separateStage, stageOf } from './separation.js';
 import { createHardwareRegistry } from './hardware.js';
@@ -552,10 +553,8 @@ export function createFlightSession(sim, options = {}) {
       const summary = lastContact.get(body.id);
       if (!summary) continue;
       const legDeployFraction = hardware.get(body.id)?.legDeployFraction(body) ?? 0;
-      // Contact status uses the COM speed and the body-rate magnitude at this tick.
-      const speed = Math.hypot(body.v[0], body.v[1], body.v[2]);
-      const rate = Math.hypot(body.w[0], body.w[1], body.w[2]);
-      for (const event of contactTracker.update({ ...body, tick: sim.state.tick }, { ...summary, legDeployFraction }, { speedMps: speed, rateRadS: rate })) {
+      // G15: contactTracker uses Earth-relative motion from contactWrench(), not inertial ECI speed.
+      for (const event of contactTracker.update({ ...body, tick: sim.state.tick }, { ...summary, legDeployFraction }, summary.motion ?? {})) {
         events.log.record(event.type, {
           tick: sim.state.tick,
           severity: event.type === 'crash' ? 'error' : 'info',
@@ -573,9 +572,9 @@ export function createFlightSession(sim, options = {}) {
   appendHook(sim, 'events', hookEvents);
   appendHook(sim, 'recorder', hookRecorder);
 
-  // S14: wire the RCS and contact models into the core's force assembly. When no sites registry is
-  // supplied the contact callback is still installed but resolves generic ground far below, so
-  // bodies in flight feel nothing.
+  // S14: wire the RCS model into the core's force assembly always (hardware may be present without sites).
+  // Wire the contact model only when a sites registry or explicit contact options are supplied,
+  // so S12/S13 runs at altitude don't pay the contact cost on every tick (G17).
   if (hardware) {
     sim.config.rcs = (context) => {
       const ctrl = hardware.get(context.body.id);
@@ -584,6 +583,9 @@ export function createFlightSession(sim, options = {}) {
       if (!duties || Object.keys(duties).length === 0) return { forceBody: new Float64Array(3), torqueBody: new Float64Array(3) };
       return ctrl.computeRcsWrench(context.body, duties, context.ambientPressurePa);
     };
+  }
+  // G17: only install the contact model when sites or explicit contact options are supplied.
+  if (hardware && (sitesRegistry !== null || isObject(options.contact))) {
     sim.config.contact = (context) => {
       const body = context.body;
       const ctrl = hardware.get(body.id);
@@ -660,6 +662,19 @@ export function createFlightSession(sim, options = {}) {
       const target = hardware?.get(bodyId);
       if (!target) fail('unknown_body', `attachRcs: no hardware controller for body "${String(bodyId)}"`);
       target.attachRcs(layoutId, stationZ, overrides);
+    },
+    /** S14: expose per-body grid-fin deflections keyed by "partId/surfaceId" for aero binding. */
+    finDeflections(context) {
+      const body = context?.body ?? this.body;
+      const ctrl = hardware?.get(body.id);
+      return ctrl ? ctrl.finDeflections(body.assembly) : {};
+    },
+    /** S14: build an aero binding whose "deflections" callback reads live fin actuator state. */
+    createAeroBinding(options = {}) {
+      return createAeroBinding({
+        ...options,
+        deflections: (ctx) => this.finDeflections(ctx),
+      });
     },
     /** Register the standard body channels if the caller brought its own recorder. */
     addBodyChannels(prefix = '') { return addBodyChannels(recorder, activeBody.id, { prefix }); },

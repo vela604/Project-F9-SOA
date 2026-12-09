@@ -97,11 +97,12 @@ export function querySurface(registry, lat, lon, options = {}) {
   for (const site of registry.sites) {
     if (site.type !== 'droneship') continue;
     const local = enuOffset(site.frame, lat, lon);
-    // Rotate by -heading into deck-local (along = north, across = east) axes.
-    const c = Math.cos(-site.heading);
-    const s = Math.sin(-site.heading);
-    const along = c * local[0] - s * local[1];
-    const across = s * local[0] + c * local[1];
+    // Rotate by heading into deck-local (along = heading axis, across = 90 deg to starboard).
+    // heading = 0 is North (local[1]), increasing clockwise toward East (local[0]).
+    const sh = Math.sin(site.heading);
+    const ch = Math.cos(site.heading);
+    const along = local[0] * sh + local[1] * ch;
+    const across = local[0] * ch - local[1] * sh;
     if (Math.abs(along) <= deckLength / 2 && Math.abs(across) <= deckWidth / 2) {
       return { kind: 'droneship', siteId: site.id, altitudeM: site.frame.alt + (options.deckHeightM ?? o.deckHeight), mu: o.muDeck };
     }
@@ -140,7 +141,7 @@ export function contactPointsForBody(body, legDeployFraction, options = {}) {
     const phi = (2 * Math.PI * k) / 4;
     points.push({ kind: 'hull', point: [r * Math.cos(phi), r * Math.sin(phi), 0], azimuth: phi });
   }
-  const topZ = options.topZ ?? body.contactTopZ ?? 0;
+  const topZ = options.topZ ?? body.contactTopZ ?? (body.comRoot[2] > 0 ? body.comRoot[2] * 2 : 0);
   if (topZ > 0) points.push({ kind: 'hull', point: [0, 0, topZ], azimuth: 0 });
 
   if (legDeployFraction >= o.legDeployFraction) {
@@ -250,7 +251,7 @@ export function contactWrench(sim, body, registry, options = {}) {
       // Buoyancy along Up + drag opposing the relative velocity.
       const speed = Math.hypot(vRel[0], vRel[1], vRel[2]);
       const normalSpeed = vRel[0] * geo.up[0] + vRel[1] * geo.up[1] + vRel[2] * geo.up[2];
-      const buoyancy = Math.max(0, o.buoyancyFraction * body.mass * G0) * Math.min(1, penetration);
+      const buoyancy = Math.max(0, o.buoyancyFraction * mShare * G0) * Math.min(1, penetration);
       for (let i = 0; i < 3; i += 1) fEci[i] = buoyancy * geo.up[i];
       if (speed > 1e-9) {
         const dragMag = o.waterDragLinear * speed + o.waterDragQuad * speed * speed;
@@ -258,8 +259,11 @@ export function contactWrench(sim, body, registry, options = {}) {
         for (let i = 0; i < 3; i += 1) fEci[i] -= drag * (vRel[i] / speed);
       }
       // Damped normal response keeps a splashing body from sinking through the ellipsoid.
-      const fn = Math.max(0, k * penetration - c * normalSpeed);
-      for (let i = 0; i < 3; i += 1) fEci[i] += fn * geo.up[i];
+      // Only applied for solid surfaces; ocean uses buoyancy + drag instead.
+      if (surf.kind !== 'ocean') {
+        const fn = Math.max(0, k * penetration - c * normalSpeed);
+        for (let i = 0; i < 3; i += 1) fEci[i] += fn * geo.up[i];
+      }
     } else {
       // Solid surface: normal spring-damper + regularised Coulomb friction.
       const normalSpeed = vRel[0] * geo.up[0] + vRel[1] * geo.up[1] + vRel[2] * geo.up[2];
@@ -292,11 +296,35 @@ export function contactWrench(sim, body, registry, options = {}) {
   const rEcefCom = new Float64Array(3);
   eciToEcef(rEcefCom, body.r, thetaCom);
   const geoCom = geodeticUp(thetaCom, rEcefCom, scratch);
+
+  // G17: high-altitude early-out — no contact model work when the COM is well above ground.
+  if (geoCom.alt > 500) {
+    return { forceBody: new Float64Array(3), torqueBody: new Float64Array(3), contacts: [], tilt: 0, legsInContact: 0, hullInContact: 0, oceanContact: false, maxPenetration: 0, surface: null };
+  }
+
   const zBody = quat.rotate(new Float64Array(3), q, [0, 0, 1]);
   const dot = Math.max(-1, Math.min(1, zBody[0] * geoCom.up[0] + zBody[1] * geoCom.up[1] + zBody[2] * geoCom.up[2]));
   const tilt = Math.acos(dot);
 
-  return { forceBody, torqueBody, contacts, tilt, legsInContact, hullInContact, oceanContact, maxPenetration, surface: firstSurface };
+  // G15: Earth-relative (ground-relative) motion of the COM, not inertial ECI speed.
+  // |body.v| includes the ~409 m/s Earth-rotation velocity at Cape Canaveral; subtract it.
+  const vSurfCom0 = omegaEarth[1] * body.r[2] - omegaEarth[2] * body.r[1];
+  const vSurfCom1 = omegaEarth[2] * body.r[0] - omegaEarth[0] * body.r[2];
+  const vSurfCom2 = omegaEarth[0] * body.r[1] - omegaEarth[1] * body.r[0];
+  const vr0 = body.v[0] - vSurfCom0;
+  const vr1 = body.v[1] - vSurfCom1;
+  const vr2 = body.v[2] - vSurfCom2;
+  const normalSpeedMps = vr0 * geoCom.up[0] + vr1 * geoCom.up[1] + vr2 * geoCom.up[2];
+  const vt0 = vr0 - normalSpeedMps * geoCom.up[0];
+  const vt1 = vr1 - normalSpeedMps * geoCom.up[1];
+  const vt2 = vr2 - normalSpeedMps * geoCom.up[2];
+  const lateralSpeedMps = Math.hypot(vt0, vt1, vt2);
+  const speedMps = Math.hypot(vr0, vr1, vr2);
+
+  const wEarthBody = quat.rotateInverse(new Float64Array(3), q, omegaEarth);
+  const rateRadS = Math.hypot(body.w[0] - wEarthBody[0], body.w[1] - wEarthBody[1], body.w[2] - wEarthBody[2]);
+
+  return { forceBody, torqueBody, contacts, tilt, legsInContact, hullInContact, oceanContact, maxPenetration, surface: firstSurface, motion: { normalSpeedMps, lateralSpeedMps, speedMps, rateRadS } };
 }
 
 // ------------------------------------------------------------------------------- status tracker
@@ -368,8 +396,10 @@ export class ContactTracker {
       // Crash paths are checked before the clean touchdown so a bad landing never logs both.
       let reason = null;
       if (hullContact && !state.touchdownLogged) reason = 'legs_up_impact';
-      else if (normalSpeed > o.crashNormalSpeed || lateralSpeed > o.crashLateralSpeed) reason = 'hard_impact';
+      // A tip-over is an attitude failure: report it before the speed-based hard_impact so a
+      // tipped-over body is classified as tip_over even if the impact speed is high.
       else if (tilt > o.tipOverTilt) reason = 'tip_over';
+      else if (normalSpeed > o.crashNormalSpeed || lateralSpeed > o.crashLateralSpeed) reason = 'hard_impact';
       if (reason && !state.crashLogged) {
         state.crashLogged = true;
         state.touchdownLogged = true; // a crashed body never records a clean touchdown afterwards

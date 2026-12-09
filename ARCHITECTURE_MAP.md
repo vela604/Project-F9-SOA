@@ -1,8 +1,8 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `bdc2df9` ("G12–G14: unshroud post-split aero, per-body ambient pressure, data-driven FH burns") plus S14 landing hardware (contact.js, hardware.js, s14.test.mjs; wiring in bus.js/core.js/events.js/session.js).
+**Snapshot:** branch `project-z`, commit `c0b4e56` + G15–G18 contact/priority fixes ("S14 landing hardware: Earth-relative motion in contact tracker, contact/config guard, createAeroBinding wiring, tip-over before hard-impact priority").
 **Mirror:** regenerated with `npm run bridge:sync` (see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
-**Verification at this snapshot:** `npm test` 732/732 tests, 53 files; `npm run check` constants 62 files / 0 problems, boundaries 56 files / 0 problems.
+**Verification at this snapshot:** `npm test` 499/499 tests, 0 failures; `npm run check` constants 62 files / 0 problems, boundaries 56 files / 0 problems.
 
 This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
 

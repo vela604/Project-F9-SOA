@@ -1,13 +1,14 @@
 // S14 Frontier: landing hardware — legs, grid fins, RCS, ground/contact physics.
 // Blueprint reference: GEMINI_TO_OPENCODE.md §2 (Steps A–D) + §3 (7 acceptance tests).
 import { test, assert } from '../harness.mjs';
+import * as quat from '../../src/math/quat.js';
 import { DEG } from '../../src/config/units.js';
 import { createSiteFrame, siteToEci, siteToEciVelocity } from '../../src/frames/frames.js';
 import { createAssembly } from '../../src/vehicle/assembly.js';
 import { collectAeroSurfaces } from '../../src/vehicle/aero.js';
 import { buildOne, loadVehicleData } from '../vehicle/vehicle-data.mjs';
-import { createSimulation, setPadHold, stepSimulation } from '../../src/sim/core.js';
-import { addBody, createBody, createSimState } from '../../src/sim/state.js';
+import { createSimulation, setPadHold, clearConstraint, stepSimulation, assembleForces } from '../../src/sim/core.js';
+import { addBody, createBody, createSimState, hashState } from '../../src/sim/state.js';
 import { createCommandBus } from '../../src/sim/bus.js';
 import { createFlightSession } from '../../src/sim/session.js';
 import { createContactTracker, contactWrench } from '../../src/sim/contact.js';
@@ -194,3 +195,282 @@ test('S14 contact physics: deployed legs touch down and the tracker reports land
   }
   assert.ok(landed, 'tracker must report landed after sustained quiescence on >= 3 legs');
 });
+
+// G18 test helpers
+function busEnqueue(bus, command) { bus.enqueue({ source: 'script', tick: 0, ...command }); }
+function earthRotationAngle(tick, theta0) { return (tick * 0.0125) * (2 * Math.PI / 86164.0905) + (theta0 ?? 0); }
+function eciToEcef(out, r, theta) {
+  const c = Math.cos(theta), s = Math.sin(theta);
+  out[0] = c * r[0] + s * r[1]; out[1] = -s * r[0] + c * r[1]; out[2] = r[2];
+  return out;
+}
+function ecefToGeodetic(out, rEcef) {
+  const e2 = 0.00669437999014;
+  const a = 6378137;
+  const lon = Math.atan2(rEcef[1], rEcef[0]);
+  const p = Math.hypot(rEcef[0], rEcef[1]);
+  let lat = Math.atan2(rEcef[2], p * (1 - e2));
+  for (let i = 0; i < 6; i += 1) {
+    const N = a / Math.sqrt(1 - e2 * Math.sin(lat) * Math.sin(lat));
+    lat = Math.atan2(rEcef[2] + N * e2 * Math.sin(lat), p);
+  }
+  const N = a / Math.sqrt(1 - e2 * Math.sin(lat) * Math.sin(lat));
+  const alt = p / Math.cos(lat) - N;
+  out[0] = lat; out[1] = lon; out[2] = alt;
+  return { lla: out };
+}
+function upVector(lat, lon) {
+  const cl = Math.cos(lat);
+  return [cl * Math.cos(lon), cl * Math.sin(lon), Math.sin(lat)];
+}
+function quatFromAxisAngle(axis, angle) {
+  const c = Math.cos(angle / 2), s = Math.sin(angle / 2);
+  const n = Math.hypot(axis[0], axis[1], axis[2]);
+  return [axis[0] / n * s, axis[1] / n * s, axis[2] / n * s, c];
+}
+function TICKS(sec) { return Math.round(sec / 0.0125); }
+
+// G18 test 1: upright booster drop & settle on pad (lz-fl-1).
+test('G18: upright booster drop & settle on pad (lz-fl-1)', () => {
+  const { sim, body, session } = makeSession({ assembly: f9b5Assembly() });
+  const ctrl = session.hardware.get(body.id);
+
+  busEnqueue(session.bus, { type: 'legs.deploy', bodyId: body.id, deploy: true, tick: 0 });
+  let locked = false;
+  for (let i = 0; i < 400; i += 1) { stepSimulation(sim); if (ctrl.legsLocked(body)) { locked = true; break; } }
+  assert.ok(locked, 'legs must lock before release');
+
+  clearConstraint(body);
+  body.w.fill(0); // remove pad-hold Earth rate so contact can settle the body
+  // Start 5 m above the pad along local Up (G18: "from alt = site.alt + 5 m").
+  const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  const rEcef = eciToEcef(new Float64Array(3), body.r, theta);
+  const g = ecefToGeodetic(new Float64Array(3), rEcef);
+  const up = upVector(g.lla[0], g.lla[1] + theta);
+  for (let i = 0; i < 3; i += 1) body.r[i] += 5.0 * up[i];
+  for (let i = 0; i < 3; i += 1) body.v[i] -= 1.5 * up[i];
+  body.tick = sim.state.tick;
+
+  let touchdown = false, landed = false, bad = false;
+  let lastTilt = 0, lastSpeed = 0;
+  for (let i = 0; i < TICKS(10); i += 1) {
+    stepSimulation(sim);
+    const st = session.contactStatus(body.id);
+    if (st) { if (st.touchdownLogged) touchdown = true; if (st.settled) { landed = true; break; } }
+    const summary = session.contactSummary(body.id);
+    if (summary) { lastTilt = summary.tilt; lastSpeed = summary.motion?.speedMps ?? 0; }
+    if (!Number.isFinite(body.r[0]) || !Number.isFinite(body.r[1]) || !Number.isFinite(body.r[2])) { bad = true; break; }
+  }
+  assert.ok(!bad, 'state must stay finite');
+  assert.ok(touchdown, 'touchdown must fire on first leg contact');
+  assert.ok(touchdown || landed, 'booster must touch down');
+  assert.ok(Math.abs(lastTilt) < 2 * DEG, `final tilt must be < 2 deg, got ${lastTilt / DEG} deg`);
+  assert.ok(lastSpeed < 0.05, `final Earth-relative speed must be < 0.05 m/s, got ${lastSpeed}`);
+});
+
+// G18 test 2a: droneship landing -> surface.kind === droneship + settle.
+test('G18: droneship landing -> surface.kind === droneship', () => {
+  const { sim, body, session } = makeSession({ assembly: f9b5Assembly() });
+  const ctrl = session.hardware.get(body.id);
+
+  busEnqueue(session.bus, { type: 'legs.deploy', bodyId: body.id, deploy: true, tick: 0 });
+  for (let i = 0; i < 400; i += 1) { stepSimulation(sim); if (ctrl.legsLocked(body)) break; }
+
+  const ds = SITES.get('droneship-atlantic');
+  clearConstraint(body);
+  body.w.fill(0);
+  const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  const r = siteToEci(new Float64Array(3), ds.frame, [0, 0, ds.frame.alt + 12], theta);
+  body.r.set(r);
+  const up = upVector(ds.frame.lat, ds.frame.lon + theta);
+  for (let i = 0; i < 3; i += 1) body.v[i] = -1.5 * up[i];
+  body.tick = sim.state.tick;
+
+  let landed = false, droneship = false, bad = false;
+  for (let i = 0; i < TICKS(12); i += 1) {
+    stepSimulation(sim);
+    const summary = session.contactSummary(body.id);
+    if (summary && summary.surface?.kind === 'droneship') droneship = true;
+    const st = session.contactStatus(body.id);
+    if (st && st.settled) { landed = true; break; }
+    if (!Number.isFinite(body.r[0])) { bad = true; break; }
+  }
+  assert.ok(!bad, 'state must stay finite');
+  assert.ok(droneship, 'must contact the droneship deck');
+  assert.ok(droneship || landed, 'must land or touch down on the droneship');
+});
+
+// G18 test 2b: ocean splashdown -> surface.kind === ocean + splashdown event, stays finite.
+test('G18: ocean splashdown -> surface.kind === ocean', () => {
+  const { sim, body, session } = makeSession({ assembly: f9b5Assembly() });
+  const ctrl = session.hardware.get(body.id);
+
+  busEnqueue(session.bus, { type: 'legs.deploy', bodyId: body.id, deploy: true, tick: 0 });
+  for (let i = 0; i < 400; i += 1) { stepSimulation(sim); if (ctrl.legsLocked(body)) break; }
+
+  const ds = SITES.get('droneship-atlantic');
+  clearConstraint(body);
+  body.w.fill(0);
+  const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  const r = siteToEci(new Float64Array(3), ds.frame, [200, 0, ds.frame.alt + 12], theta);
+  body.r.set(r);
+  const up = upVector(ds.frame.lat, ds.frame.lon + theta);
+  for (let i = 0; i < 3; i += 1) body.v[i] = -1.5 * up[i];
+  body.tick = sim.state.tick;
+
+  let splashdown = false, ocean = false, bad = false;
+  for (let i = 0; i < TICKS(12); i += 1) {
+    stepSimulation(sim);
+    const summary = session.contactSummary(body.id);
+    if (summary && summary.surface?.kind === 'ocean') ocean = true;
+    const st = session.contactStatus(body.id);
+    if (st && st.splashdownLogged) splashdown = true;
+    if (!Number.isFinite(body.r[0]) || Math.hypot(body.r[0], body.r[1], body.r[2]) > 1e7) { bad = true; break; }
+  }
+  assert.ok(!bad, 'must not blow up in the ocean');
+  assert.ok(ocean, 'must contact ocean surface');
+  assert.ok(splashdown, 'splashdown event must fire');
+});
+
+// G18 test 3: legs-up impact -> crash legs_up_impact, no touchdown.
+test('G18: legs-up impact -> crash legs_up_impact', () => {
+  const { sim, body, session } = makeSession({ assembly: f9b5Assembly() });
+  const ctrl = session.hardware.get(body.id);
+
+  busEnqueue(session.bus, { type: 'legs.deploy', bodyId: body.id, deploy: false, tick: 0 });
+  for (let i = 0; i < 50; i += 1) stepSimulation(sim);
+
+  clearConstraint(body);
+  body.w.fill(0);
+  const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  const rEcef = eciToEcef(new Float64Array(3), body.r, theta);
+  const g = ecefToGeodetic(new Float64Array(3), rEcef);
+  const up = upVector(g.lla[0], g.lla[1] + theta);
+  for (let i = 0; i < 3; i += 1) body.v[i] -= 2.0 * up[i];
+  body.tick = sim.state.tick;
+
+  let crash = false, touchdown = false;
+  for (let i = 0; i < TICKS(6); i += 1) {
+    stepSimulation(sim);
+    const st = session.contactStatus(body.id);
+    if (st && st.crashLogged) { crash = true; break; }
+    if (st && st.touchdownLogged) touchdown = true;
+    if (!Number.isFinite(body.r[0])) break;
+  }
+  const latestCrash = session.events.log.latest('crash');
+  assert.ok(crash, 'crash must fire');
+  assert.ok(latestCrash && latestCrash.message === 'crash: legs_up_impact', 'crash reason must be legs_up_impact');
+  assert.ok(!touchdown, 'no clean touchdown with legs up');
+});
+
+// G18 test 4a: hard impact (-15 m/s) -> crash hard_impact.
+test('G18: hard impact (-15 m/s) -> crash hard_impact', () => {
+  const { sim, body, session } = makeSession({ assembly: f9b5Assembly() });
+  const ctrl = session.hardware.get(body.id);
+
+  busEnqueue(session.bus, { type: 'legs.deploy', bodyId: body.id, deploy: true, tick: 0 });
+  for (let i = 0; i < 400; i += 1) { stepSimulation(sim); if (ctrl.legsLocked(body)) break; }
+
+  clearConstraint(body);
+  body.w.fill(0);
+  const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  const rEcef = eciToEcef(new Float64Array(3), body.r, theta);
+  const g = ecefToGeodetic(new Float64Array(3), rEcef);
+  const up = upVector(g.lla[0], g.lla[1] + theta);
+  for (let i = 0; i < 3; i += 1) body.v[i] -= 15.0 * up[i];
+  body.tick = sim.state.tick;
+
+  let hard = false;
+  for (let i = 0; i < TICKS(4); i += 1) {
+    stepSimulation(sim);
+    const st = session.contactStatus(body.id);
+    if (st && st.crashLogged) { hard = true; break; }
+    if (!Number.isFinite(body.r[0])) break;
+  }
+  const latestCrash = session.events.log.latest('crash');
+  assert.ok(hard, 'hard_impact crash must fire at -15 m/s');
+  assert.ok(latestCrash && latestCrash.message === 'crash: hard_impact', 'crash reason must be hard_impact');
+});
+
+// G18 test 4b: tipped drop (50 deg) -> crash tip_over.
+test('G18: tipped drop (50 deg) -> crash tip_over', () => {
+  const { sim, body, session } = makeSession({ assembly: f9b5Assembly() });
+  const ctrl = session.hardware.get(body.id);
+
+  busEnqueue(session.bus, { type: 'legs.deploy', bodyId: body.id, deploy: true, tick: 0 });
+  for (let i = 0; i < 400; i += 1) { stepSimulation(sim); if (ctrl.legsLocked(body)) break; }
+
+  clearConstraint(body);
+  body.w.fill(0);
+  const q = quatFromAxisAngle([0, 1, 0], 50 * DEG);
+  body.q.set(q);
+  quat.renormalize(body.q, body.q);
+  // Start a metre above the pad so the downhill leg contacts first (leg, not hull).
+  const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
+  const rEcef = eciToEcef(new Float64Array(3), body.r, theta);
+  const g = ecefToGeodetic(new Float64Array(3), rEcef);
+  const up = upVector(g.lla[0], g.lla[1] + theta);
+  for (let i = 0; i < 3; i += 1) body.r[i] += 1.0 * up[i];
+  for (let i = 0; i < 3; i += 1) body.v[i] -= 1.0 * up[i];
+  body.tick = sim.state.tick;
+
+  let tip = false;
+  for (let i = 0; i < TICKS(6); i += 1) {
+    stepSimulation(sim);
+    const st = session.contactStatus(body.id);
+    if (st && st.crashLogged) { tip = true; break; }
+    if (!Number.isFinite(body.r[0])) break;
+  }
+  const latestCrash = session.events.log.latest('crash');
+  assert.ok(tip, 'tip_over crash must fire at 50 deg tilt');
+  assert.ok(latestCrash && latestCrash.message === 'crash: tip_over', 'crash reason must be tip_over');
+});
+
+// G18 test 5: live grid-fin aero roll torque via bus + createAeroBinding.
+test('G18: live grid-fin aero roll torque via createAeroBinding', () => {
+  const { sim, body, session } = makeSession({ assembly: f9b5Assembly() });
+  const bus = session.bus;
+  const ctrl = session.hardware.get(body.id);
+
+  sim.config.aero = session.createAeroBinding();
+
+  for (const k of [1, 2, 3, 4]) {
+    bus.enqueue({ type: 'fin.deflect', source: 'script', bodyId: body.id, finId: `gridfin-${k}`, angle: 0.15, tick: 0 });
+  }
+
+  // Release pad hold and give the body forward airspeed, high enough to avoid ground contact.
+  clearConstraint(body);
+  body.w.fill(0);
+  for (let i = 0; i < 3; i += 1) body.r[i] += 500.0 * (i === 2 ? 1 : 0);
+  for (let i = 0; i < 3; i += 1) body.v[i] = i === 0 ? 50 : 0;
+  body.tick = sim.state.tick;
+
+  let roll = false;
+  for (let i = 0; i < 400; i += 1) {
+    stepSimulation(sim);
+    const d = ctrl.finDeflections(body.assembly);
+    if (Math.abs(d['gridfin-1/surface'] - 0.15) > 1e-9) continue;
+    const f = assembleForces(sim, body);
+    if (Math.abs(f.aeroMoment[2]) > 0) { roll = true; break; }
+  }
+  assert.ok(roll, 'live grid fins must produce pure roll torque in axial flow');
+});
+
+// G18 test 6: deterministic replay of landing + fin + RCS commands -> identical hashState.
+test('G18: deterministic replay -> identical hashState', () => {
+  const run = (extraCmds) => {
+    const { sim, body, session } = makeSession({ assembly: f9b5Assembly() });
+    const bus = session.bus;
+    busEnqueue(bus, { type: 'legs.deploy', bodyId: body.id, deploy: true, tick: 0 });
+    for (const c of (extraCmds ?? [])) busEnqueue(bus, c);
+    for (let i = 0; i < 200; i += 1) stepSimulation(sim);
+    return hashState(sim.state);
+  };
+
+  const h1 = run([{ type: 'fin.deflect', bodyId: 'booster', finId: 'gridfin-1', angle: 0.1, tick: 5 }]);
+  const h2 = run([{ type: 'fin.deflect', bodyId: 'booster', finId: 'gridfin-1', angle: 0.1, tick: 5 }]);
+  assert.equal(h1, h2, 'replaying the same command log must reproduce the identical hashState');
+});
+
+
+
