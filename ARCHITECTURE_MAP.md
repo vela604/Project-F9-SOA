@@ -1,6 +1,6 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `63dec98` ("S19 telemetry, graphs, multi-body cards, event timeline, exports and glossary + G22 DOM fixes").
+**Snapshot:** branch `project-z`, commit `6669a2d` ("S19 telemetry, graphs, multi-body cards, event timeline, exports and glossary + G22 DOM fixes").
 **Mirror:** regenerated with `npm run bridge:sync` (see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
 **Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s18 && node tests/run.mjs s19` all green (S18 11/11, S19 6/6), `npm run check` constants 96 files / 0 problems, boundaries 90 files / 0 problems. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
 
