@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S16 — Three.js render core, floating origin, procedural meshes, plumes, Earth/sky, overlays (implemented; targeted suite green)
+**Current step:** S18 — Full mission-control UI framework, dockable panels, workspace presets, phone tab-bar and command deck (implemented; targeted suite green)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -31,8 +31,8 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S14    Landing hardware & contact                       done
   S15    Snapshots, cheat, fast-forward, scenarios        done
   S16    Render core                                      done
-  S17    Cameras, local & planet view                     todo
-  S18    Full-control UI framework                        todo
+  S17    Cameras, local & planet view                     done
+  S18    Full-control UI framework                        done
   S19    Telemetry, graphs, body cards                    todo
   S20    Fleet pages                                      todo
   S21    Base scenery & sim-minimal                       todo
@@ -105,6 +105,62 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     also drop on their propellant reserve, and a burn lit at liftoff ends
     on its own propellant budget rather than the boost-phase staging gate.
     The FH separated ascent now performs a ~63 s core solo burn.
+-   **S16:** Three.js render core delivered with injected `THREE`
+    (zero top-level `three` imports): floating origin, quality presets,
+    data-driven procedural vehicle meshes with staged multi-body
+    spawning/rebuild/dispose, pressure-aware plumes/RCS puffs, WGS84
+    Earth + GLSL atmosphere + seeded stars + ephemeris Sun/Moon + local
+    ground patch, six debug overlays and a master engine. L8 audit fixes
+    G19–G21 (Earth placed through the floating origin, plume/nozzle
+    axes, staging plume reattachment, radial grid fins, gimbal axes and
+    live quality propagation) are in. `tests/render/s16.test.mjs` 6/6;
+    `web/s16-preview.html` is the interactive page.
+-   **S17:** Nine-camera rig (`chase`, `pad`, `booster-follow`,
+    `onboard`, `ground-tracking`, `droneship`, `orbit`, `free`,
+    `cinematic`), local vs planet view with 8 m–50 km / 500 m–80,000 km
+    zoom envelopes, and osculating two-body Kepler orbit lines with
+    apoapsis/periapsis, atmosphere entry/exit, ground-impact markers,
+    bounded ECI trails and a distance-scaled velocity arrow.
+    `fastForward().onProgress` can call `planetView.recordSample(sim)`
+    so trails stay populated during high-speed runs.
+    `tests/render/s17.test.mjs` 5/5 against the shared THREE stub; S16
+    stays 6/6 and the engine API remains backward compatible.
+-   **S18:** Full mission-control UI framework: pure headless core
+    (`panel-registry.js` with typed `UiError`, `layouts.js` with five
+    workspace presets and JSON import/export, `controller.js` routing
+    every manual action through `session.bus` as `source: 'manual'`),
+    six panels (command deck, fueling, environment, time/snapshots,
+    camera/view, cheat/scenario), dark `theme.css`, responsive
+    `dom-shell.js` (desktop docks/floating windows + phone tab-bar and
+    bottom sheet) and `web/sim-full.html`. Cheats only run through
+    `src/sim/cheat.js`. `tests/ui/s18.test.mjs` 11/11 headless.
+    S17 carryovers: droneships are now part of `groundSiteCandidates()`
+    and `velocityArrow.setLength()` scales real Three.js arrows.
+-   **S22 deliverable (locked, do not implement before S22):** see
+    `### Locked S22 Deliverables` below.
+
+
+### Locked S22 Deliverables
+
+Per the user directive and the Gemini S17 blueprint, the following is a
+**mandatory S22 deliverable**, deliberately not implemented during
+S17–S21 so development and headless testing stay lightweight and fast:
+
+-   **1:1 photorealistic Falcon 9 and high-fidelity Earth overhaul
+    (Gemini-authored code in S22).**
+    -   Replace the S16 placeholder primitives with a true 1:1
+        real-life Falcon 9 visual model: realistic hull/stringers/
+        raceways/thermal soot, interstage and pusher/grid-fin mounts,
+        Octaweb plus detailed Merlin 1D / MVac engine bells and
+        turbopump exhausts, telescopic carbon landing legs with A-frame
+        and hydraulic pistons, perforated/serrated titanium grid fins,
+        detailed fairing halves (seam/latches/acoustic geometry),
+        realistic sea-level Mach-diamond and vacuum-expansion plumes,
+        and a high-fidelity Earth (realistic textures, clouds,
+        bathymetry, atmospheric scattering).
+    -   Scaling: High/Ultra presets render near-photorealistic detail;
+        Low preset preserves the exact 1:1 silhouette and structure
+        with lightweight geometry/shaders.
 
 
 ### Previous S08 repository checkpoint (historical)
@@ -536,6 +592,20 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-10 · S18 · Full mission-control UI framework & command deck
+
+Did: added `src/ui/panel-registry.js` (typed `UiError`, frozen dock zones, validated panel specs), `src/ui/layouts.js` (dock/float/collapse/visibility/reorder, five workspace presets `ascent|staging|landing|orbit|debug`, phone mode with `setViewportWidth`/`setLayoutMode`/`setActiveSheet`, versioned JSON export/import), and `src/ui/controller.js` (mission-control brain: command-deck actions, fueling, environment, time/fast-forward, quicksave/quickload, camera/view/quality delegation and auditable cheats). Added the six panels under `src/ui/panels/` plus `index.js`, the dark `src/ui/theme.css`, the responsive `src/ui/dom-shell.js` (desktop docks + floating windows, phone tab-bar + bottom sheet, throttled HUD refresh) and `web/sim-full.html`. Every manual flight action is a `session.bus` command with `source: 'manual'`; state-mutating cheats only run through `src/sim/cheat.js`. Applied the two S17 carryovers: droneships are included in `groundSiteCandidates()` and `planetView` calls `velocityArrow.setLength?.()`.
+Files: `src/ui/{panel-registry,layouts,controller,dom-shell,theme.css}`, `src/ui/panels/{index,command-deck,fueling,environment,time-controls,camera-view,cheat-scenario,dom}.js`, `tests/ui/s18.test.mjs`, `web/sim-full.html`, `src/render/{cameras,planet-view}.js`, `src/sim/scenarios.js` (scenario exposes its parsed `data` so the controller can rebuild scenarios), `tests/render/three-stub.mjs` (`ArrowHelper.setLength`), `ARCHITECTURE_MAP.md`, `PnI/STATE.md`.
+Tests: `node tests/run.mjs s18` 11/11; `npm run check` constants 88 files / 0 problems, boundaries 82 files / 0 problems. Final chained s17 + s18 verification is recorded in the bridge ticket. Full `npm test` not run per the mobile speed rule.
+Next: Gemini review of `[L11]`, then S19 telemetry, graphs, multi-body cards and event timeline.
+
+### 2026-12-10 · S17 · Nine-camera rig, local/planet view & osculating orbits
+
+Did: added `src/render/orbit-math.js` (pure Float64 two-body Kepler elements, ellipse/hyperbola/parabola sampling, degenerate radial guard, apoapsis/periapsis and atmosphere/ground sphere intersections), `src/render/cameras.js` (all nine camera modes plus the local 8 m–50 km / planet 500 m–80,000 km zoom envelopes and pointer/wheel controls), and `src/render/planet-view.js` (local vs planet visibility, per-body orbit lines, focus markers, bounded ECI trails, fast-forward `recordSample` hook and distance-scaled velocity arrow). `src/render/scene.js` now wraps the rig/planet view while keeping the S16 engine API intact; `web/s16-preview.html` gains camera mode, view toggle and Ap/Pe HUD controls. Recorded the locked S22 1:1 photorealistic Falcon 9 + Earth overhaul deliverable without implementing it.
+Files: `src/render/{orbit-math,cameras,planet-view,scene}.js`, `tests/render/{s17.test.mjs,three-stub.mjs}`, `tests/render/s16.test.mjs` (shared stub import), `web/s16-preview.html`, `PnI/STATE.md`, `ARCHITECTURE_MAP.md`.
+Tests: `node tests/run.mjs s17` 5/5 and `node tests/run.mjs s16` 6/6 during development; chained final verification s16 + s17 + `npm run check` (constants 76/0, boundaries 70/0). Full `npm test` not run per the mobile speed rule.
+Next: Gemini review of `[L10]`, then S18 full-control UI framework.
 
 ### 2026-12-09 · S16 post-review · G19–G21 real-3D fixes
 

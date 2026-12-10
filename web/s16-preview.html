@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>F9 · S16 Render Core Preview</title>
+<title>F9 · S17 Cameras &amp; Planet View</title>
 <style>
   :root {
     color-scheme: dark;
@@ -59,7 +59,7 @@
 </head>
 <body>
 <header id="bar">
-  <div class="brand"><b>F9 · S16</b><span>render core preview</span></div>
+  <div class="brand"><b>F9 · S17</b><span>cameras &amp; planet view</span></div>
 
   <div class="group">
     <label for="vehicle">Vehicle</label>
@@ -67,6 +67,27 @@
       <option value="f9b5">F9B5</option>
       <option value="fh">FH</option>
     </select>
+  </div>
+
+  <div class="group">
+    <label for="camera">Camera</label>
+    <select id="camera">
+      <option value="chase" selected>chase</option>
+      <option value="pad">pad</option>
+      <option value="booster-follow">booster-follow</option>
+      <option value="onboard">onboard</option>
+      <option value="ground-tracking">ground-tracking</option>
+      <option value="droneship">droneship</option>
+      <option value="orbit">orbit</option>
+      <option value="free">free</option>
+      <option value="cinematic">cinematic</option>
+    </select>
+  </div>
+
+  <div class="group" id="viewmodes">
+    <label>View</label>
+    <button data-view="local" class="active">Local</button>
+    <button data-view="planet">Planet</button>
   </div>
 
   <div class="group">
@@ -115,9 +136,14 @@
   <span>FPS</span><b id="fps">–</b>
   <span>Bodies</span><b id="bodies">0</b>
   <span>Meshes</span><b id="meshes">0</b>
+  <span>Camera</span><b id="hud-camera">chase</b>
+  <span>View</span><b id="hud-view">local</b>
+  <span>Apogee</span><b id="hud-apo">–</b>
+  <span>Perigee</span><b id="hud-peri">–</b>
+  <span>Orbit</span><b id="hud-orbit">–</b>
   <span>Scenario</span><b id="hud-scenario">pad-ready</b>
 </div>
-<div id="note">S16 procedural render core · floating origin · injected Three.js · read-only simulation sampling</div>
+<div id="note">S17 nine-camera rig · local/planet view · osculating Kepler orbit lines · floating origin · injected Three.js · read-only simulation sampling</div>
 
 <script type="importmap">
 {
@@ -138,7 +164,17 @@ import { createRenderEngine } from '../src/render/scene.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('view');
-const status = { fps: $('fps'), bodies: $('bodies'), meshes: $('meshes'), scenario: $('hud-scenario') };
+const status = {
+  fps: $('fps'),
+  bodies: $('bodies'),
+  meshes: $('meshes'),
+  camera: $('hud-camera'),
+  view: $('hud-view'),
+  apo: $('hud-apo'),
+  peri: $('hud-peri'),
+  orbit: $('hud-orbit'),
+  scenario: $('hud-scenario'),
+};
 
 async function readJson(url) {
   const response = await fetch(url);
@@ -216,6 +252,21 @@ function boot() {
 
 $('vehicle').addEventListener('change', (event) => { vehicleId = event.target.value; boot(); });
 $('scenario').addEventListener('change', () => boot());
+$('camera').addEventListener('change', (event) => {
+  engine.setCameraMode(event.target.value);
+  status.camera.textContent = event.target.value;
+});
+
+for (const button of document.querySelectorAll('#viewmodes button')) {
+  button.addEventListener('click', () => {
+    const mode = button.dataset.view;
+    engine.setViewMode(mode);
+    for (const other of document.querySelectorAll('#viewmodes button')) {
+      other.classList.toggle('active', other === button);
+    }
+    status.view.textContent = mode;
+  });
+}
 
 $('play').addEventListener('click', () => {
   running = !running;
@@ -275,6 +326,13 @@ function frame(now) {
     const stats = engine.getStats();
     status.bodies.textContent = String(stats.bodiesRendered);
     status.meshes.textContent = String(stats.meshCount);
+    status.camera.textContent = stats.cameraMode;
+    status.view.textContent = stats.viewMode;
+    status.orbit.textContent = stats.orbitKind ?? '–';
+    const elements = stats.focusBodyId ? engine.getOrbitElements(stats.focusBodyId) : null;
+    const km = (metres) => (Number.isFinite(metres) ? `${Math.round(metres / 1000).toLocaleString()} km` : '–');
+    status.apo.textContent = elements?.apoapsis ? km(elements.apoapsis.altitudeM) : '–';
+    status.peri.textContent = elements?.periapsis ? km(elements.periapsis.altitudeM) : '–';
   }
   requestAnimationFrame(frame);
 }

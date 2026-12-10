@@ -210,5 +210,5 @@ export function createScenario(id, options = {}) {
   for (let i = 0; i < preRollTicks; i += 1) stepSimulation(rig.sim);
 
   meta = { scenario: id, siteId, altitudeM, vehicleId };
-  return { id, vehicleId, body: rig.body, sim: rig.sim, session: rig.session, feed: rig.feed, sites, built: rig.built, meta };
+  return { id, vehicleId, body: rig.body, sim: rig.sim, session: rig.session, feed: rig.feed, sites, data: opts.data, built: rig.built, meta };
 }

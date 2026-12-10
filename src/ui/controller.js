@@ -1,0 +1,554 @@
+/**
+ * S18 mission-control controller.
+ *
+ * The controller is the UI's only door into the simulation. It is pure JavaScript (no DOM) so the
+ * S18 acceptance tests can drive the whole command deck on Node/Termux.
+ *
+ * Rules it upholds:
+ *   - every manual flight action becomes a typed `session.bus` command with `source: 'manual'`;
+ *   - panels never mutate `body.r`, `body.q`, engine state or tank masses directly;
+ *   - cheats only go through `src/sim/cheat.js`, which logs `'cheat'` events and flips `cheated`.
+ *
+ * The controller never writes simulation state on a read path (`getUiState`, `getTanksSummary`).
+ */
+
+import { EARTH, SECONDS, SIM_HZ, TICKS } from '../config/constants.js';
+import { stepSimulation } from '../sim/core.js';
+import { SCENARIO_IDS, createScenario } from '../sim/scenarios.js';
+import { fastForwardYielding } from '../sim/fastforward.js';
+import { createSnapshot, deserializeSnapshot, restoreSnapshot, serializeSnapshot } from '../sim/snapshot.js';
+import { cheatSetAttitude, cheatSetFuel, cheatSetOrbit, cheatTeleportToSite } from '../sim/cheat.js';
+import { createWind } from '../world/wind.js';
+import { computeOsculatingOrbit } from '../render/orbit-math.js';
+import { UiError } from './panel-registry.js';
+
+export const TIME_SCALES = Object.freeze([0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100]);
+export const MAX_FRAME_TICKS = 16;
+const WIND_MODES = Object.freeze(['none', 'steady', 'profile', 'stochastic']);
+
+const fail = (code, message) => {
+  throw new UiError(code, message);
+};
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const norm = (v) => Math.hypot(v[0], v[1], v[2]);
+const clamp = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
+const DEG = Math.PI / 180;
+
+/**
+ * @param {object} [options]
+ * @param {string} [options.scenarioId='pad-ready']
+ * @param {string} [options.vehicleId='f9b5']
+ * @param {object|null} [options.scenario]  prebuilt createScenario() result
+ * @param {object|null} [options.data]      parsed vehicle data (needed for loadScenario)
+ * @param {object|null} [options.sites]     site registry (needed for teleport/loadScenario)
+ * @param {object|null} [options.renderEngine]
+ */
+export function createMissionController({
+  scenarioId = 'pad-ready',
+  vehicleId = 'f9b5',
+  scenario = null,
+  data = null,
+  sites = null,
+  renderEngine = null,
+} = {}) {
+  if (scenario !== null && (!scenario.sim || !scenario.session)) {
+    fail('bad_scenario', 'createMissionController: scenario must be a createScenario() result');
+  }
+  if (scenario === null && (!isObject(data) || !sites || typeof sites.get !== 'function')) {
+    fail('missing_data', 'createMissionController: pass a prebuilt scenario or both data and sites');
+  }
+
+  let activeScenario = scenario ?? createScenario(scenarioId, { data, sites, vehicleId });
+  let sim = activeScenario.sim;
+  let session = activeScenario.session;
+  let feed = activeScenario.feed;
+  let vehicle = activeScenario.vehicleId;
+  let scenarioLabel = activeScenario.id;
+  let scenarioData = activeScenario.data ?? data;
+  let siteRegistry = activeScenario.sites ?? sites;
+  let engine = renderEngine;
+
+  let paused = true;
+  let timeScale = 1;
+  let cheated = false;
+  let windConfig = { mode: 'none', speedMps: 0, azimuthDeg: 0 };
+  let atmoTempOffsetK = 0;
+  let sloshEnabled = false;
+  const listeners = new Set();
+
+  const activeBody = () => session.activeBody ?? activeScenario.body;
+
+  function notify(reason = 'update') {
+    for (const fn of listeners) fn({ reason, state: getUiState() });
+  }
+
+  function syncRender() {
+    engine?.sync?.(sim, session);
+  }
+
+  function enqueue(command) {
+    return session.bus.enqueue({ ...command, source: 'manual' });
+  }
+
+  function resolveBody(bodyId) {
+    if (bodyId === undefined || bodyId === null) return activeBody();
+    const body = sim.state.bodies.get(bodyId);
+    if (!body) fail('unknown_body', `controller: no body "${String(bodyId)}"`);
+    return body;
+  }
+
+  /** Engines across every live body, tagged with their owning body and stage. */
+  function engineRecords() {
+    const rows = [];
+    for (const body of sim.state.bodies.values()) {
+      if (!body.assembly) continue;
+      for (const part of body.assembly.nodes.values()) {
+        if (!part.capabilities?.resolvedEngine) continue;
+        rows.push({ id: part.id, stage: part.capabilities.stage ?? null, bodyId: body.id });
+      }
+    }
+    return rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  function resolveEngines({ stage = null, engineId = null } = {}) {
+    let rows = engineRecords();
+    if (engineId !== null && engineId !== undefined) rows = rows.filter((row) => row.id === engineId);
+    else if (stage !== null && stage !== undefined) rows = rows.filter((row) => row.stage === stage);
+    if (rows.length === 0) fail('unknown_engine', `controller: no engine matches stage=${String(stage)} engineId=${String(engineId)}`);
+    return rows;
+  }
+
+  /* ───────────────────────────────────────────────────────────────── command deck */
+
+  function setThrottle(fraction, { stage = null, engineId = null } = {}) {
+    if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) fail('bad_fraction', 'setThrottle: fraction must be in [0, 1]');
+    const commands = [];
+    for (const row of resolveEngines({ stage, engineId })) {
+      commands.push(enqueue({ type: 'engine.throttle', bodyId: row.bodyId, engineId: row.id, fraction }));
+    }
+    return commands;
+  }
+
+  function ignite({ stage = null, engineId = null, throttle = 1 } = {}) {
+    if (!Number.isFinite(throttle) || throttle < 0 || throttle > 1) fail('bad_throttle', 'ignite: throttle must be in [0, 1]');
+    const commands = [];
+    for (const row of resolveEngines({ stage, engineId })) {
+      commands.push(enqueue({ type: 'engine.ignite', bodyId: row.bodyId, engineId: row.id, throttle }));
+    }
+    return commands;
+  }
+
+  function shutdown({ stage = null, engineId = null } = {}) {
+    const commands = [];
+    for (const row of resolveEngines({ stage, engineId })) {
+      commands.push(enqueue({ type: 'engine.shutdown', bodyId: row.bodyId, engineId: row.id }));
+    }
+    return commands;
+  }
+
+  function setGimbal(pitchRad, yawRad, { stage = null, engineId = null } = {}) {
+    if (!Number.isFinite(pitchRad) || !Number.isFinite(yawRad)) fail('bad_gimbal', 'setGimbal: pitch and yaw must be finite radians');
+    const commands = [];
+    for (const row of resolveEngines({ stage, engineId })) {
+      commands.push(enqueue({ type: 'engine.gimbal', bodyId: row.bodyId, engineId: row.id, pitch: pitchRad, yaw: yawRad }));
+    }
+    return commands;
+  }
+
+  function releaseClamps(bodyId = null) {
+    const body = resolveBody(bodyId);
+    return enqueue({ type: 'clamp.release', bodyId: body.id });
+  }
+
+  function separateStage(stageId, { impulseNs = 0 } = {}) {
+    if (typeof stageId !== 'string' || stageId.length === 0) fail('bad_stage', 'separateStage: stageId must be a non-empty string');
+    if (!Number.isFinite(impulseNs) || impulseNs < 0) fail('bad_impulse', 'separateStage: impulseNs must be >= 0');
+    // The bus command schema carries no impulse field; zero-impulse separations are the S13 default.
+    return enqueue({ type: 'stage.separate', bodyId: activeBody().id, stageId });
+  }
+
+  function splitFairing({ impulseNs = 0 } = {}) {
+    if (!Number.isFinite(impulseNs) || impulseNs < 0) fail('bad_impulse', 'splitFairing: impulseNs must be >= 0');
+    return enqueue({ type: 'fairing.split', bodyId: activeBody().id });
+  }
+
+  function setLegsDeploy(deploy, bodyId = null) {
+    if (typeof deploy !== 'boolean') fail('bad_deploy', 'setLegsDeploy: deploy must be a boolean');
+    return enqueue({ type: 'legs.deploy', bodyId: resolveBody(bodyId).id, deploy });
+  }
+
+  function setFinDeflection({ finId = null, angle = null, deflections = null, bodyId = null } = {}) {
+    const body = resolveBody(bodyId);
+    const payload = { type: 'fin.deflect', bodyId: body.id };
+    if (deflections !== null) {
+      if (!isObject(deflections)) fail('bad_deflections', 'setFinDeflection: deflections must be an object { finId: angle }');
+      payload.deflections = { ...deflections };
+    } else {
+      if (typeof finId !== 'string' || !Number.isFinite(angle)) fail('bad_fin', 'setFinDeflection: pass { finId, angle } or { deflections }');
+      payload.finId = finId;
+      payload.angle = angle;
+    }
+    return enqueue(payload);
+  }
+
+  /** Four grid-fin keys for a body (stable order). */
+  function finKeys(body) {
+    const keys = [];
+    if (!body.assembly) return keys;
+    for (const part of body.assembly.nodes.values()) {
+      const cap = part.capabilities?.aeroSurface;
+      if (!cap) continue;
+      const list = Array.isArray(cap) ? cap : [cap];
+      for (const surface of list) {
+        if (surface.kind === 'grid-fin' || surface.kind === 'gridFin') keys.push(`${part.id}/${surface.id}`);
+      }
+    }
+    return keys.sort();
+  }
+
+  /**
+   * Map a 3-axis stick onto the body's four grid fins.
+   * fin i sits at azimuth i*90deg: delta = roll + pitch*cos(phi) + yaw*sin(phi).
+   */
+  function setFinCollective({ rollRad = 0, pitchRad = 0, yawRad = 0, bodyId = null } = {}) {
+    if (![rollRad, pitchRad, yawRad].every(Number.isFinite)) fail('bad_fins', 'setFinCollective: roll/pitch/yaw must be finite radians');
+    const body = resolveBody(bodyId);
+    const keys = finKeys(body);
+    if (keys.length === 0) fail('no_fins', 'setFinCollective: the body has no grid fins');
+    const limit = 20 * DEG;
+    const deflections = {};
+    keys.forEach((key, index) => {
+      const phi = (index / keys.length) * Math.PI * 2;
+      deflections[key] = clamp(rollRad + pitchRad * Math.cos(phi) + yawRad * Math.sin(phi), -limit, limit);
+    });
+    return enqueue({ type: 'fin.deflect', bodyId: body.id, deflections });
+  }
+
+  function fireRcs(duties, bodyId = null) {
+    if (!isObject(duties)) fail('bad_duties', 'fireRcs: duties must be an object { thrusterId: fraction }');
+    return enqueue({ type: 'rcs.fire', bodyId: resolveBody(bodyId).id, duties: { ...duties } });
+  }
+
+  /* ───────────────────────────────────────────────────────────────── fueling */
+
+  function getTanksSummary() {
+    if (!feed || typeof feed.snapshot !== 'function') return [];
+    return feed.snapshot().tanks.map((tank) => {
+      const fill = tank.fillFraction;
+      const capacityMass = fill > 0 ? tank.totalMassKg / fill : 0;
+      return {
+        id: tank.id,
+        stage: tank.domain,
+        tankTypeId: tank.tankTypeId,
+        propellantId: tank.propellantId,
+        fuelMass: tank.fuelMassKg,
+        oxidizerMass: tank.oxidizerMassKg,
+        totalMass: tank.totalMassKg,
+        propellantMassKg: tank.propellantMassKg,
+        capacityMass,
+        fillFraction: fill,
+      };
+    });
+  }
+
+  function setMasterFuel(fraction) {
+    if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) fail('bad_fraction', 'setMasterFuel: fraction must be in [0, 1]');
+    const commands = [];
+    for (const tank of getTanksSummary()) {
+      commands.push(enqueue({ type: 'fuel.load', tankId: tank.id, fraction }));
+    }
+    return commands;
+  }
+
+  function setTankFuel(tankId, fraction) {
+    if (typeof tankId !== 'string' || tankId.length === 0) fail('bad_tank', 'setTankFuel: tankId must be a non-empty string');
+    if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) fail('bad_fraction', 'setTankFuel: fraction must be in [0, 1]');
+    return enqueue({ type: 'fuel.load', tankId, fraction });
+  }
+
+  /* ───────────────────────────────────────────────────────────────── environment */
+
+  function buildWind() {
+    const azimuthRad = windConfig.azimuthDeg * DEG;
+    try {
+      if (windConfig.mode === 'steady') {
+        return createWind({ mode: 'steady', steady: { speed: windConfig.speedMps, from: azimuthRad } });
+      }
+      return createWind({ mode: windConfig.mode });
+    } catch (error) {
+      fail('bad_environment', `setEnvironment: ${error.message}`);
+    }
+  }
+
+  function setEnvironment(patch = {}) {
+    if (!isObject(patch)) fail('bad_environment', 'setEnvironment: patch must be an object');
+    const normalised = { ...patch };
+    if (patch.windMode !== undefined) normalised.mode = patch.windMode;
+    if (patch.windSpeedMps !== undefined) normalised.speedMps = patch.windSpeedMps;
+    if (patch.windAzimuthDeg !== undefined) normalised.azimuthDeg = patch.windAzimuthDeg;
+    const next = { ...windConfig, ...normalised };
+    if (!WIND_MODES.includes(next.mode)) fail('bad_environment', `setEnvironment: wind mode must be one of ${WIND_MODES.join(', ')}`);
+    if (!Number.isFinite(next.speedMps) || next.speedMps < 0) fail('bad_environment', 'setEnvironment: windSpeedMps must be >= 0');
+    if (!Number.isFinite(next.azimuthDeg)) fail('bad_environment', 'setEnvironment: windAzimuthDeg must be finite');
+    if (patch.tempOffsetK !== undefined && !Number.isFinite(patch.tempOffsetK)) fail('bad_environment', 'setEnvironment: tempOffsetK must be finite');
+    windConfig = { mode: next.mode, speedMps: next.speedMps, azimuthDeg: next.azimuthDeg };
+    if (patch.tempOffsetK !== undefined) atmoTempOffsetK = patch.tempOffsetK;
+    if (patch.sloshEnabled !== undefined) sloshEnabled = Boolean(patch.sloshEnabled);
+    sim.config.wind = buildWind();
+    sim.config.deltaT = atmoTempOffsetK;
+    notify('environment');
+    return {
+      mode: windConfig.mode,
+      speedMps: windConfig.speedMps,
+      azimuthDeg: windConfig.azimuthDeg,
+      tempOffsetK: atmoTempOffsetK,
+      sloshEnabled,
+    };
+  }
+
+  /* ───────────────────────────────────────────────────────────────── time & snapshots */
+
+  function play() { paused = false; notify('play'); return paused; }
+  function pause() { paused = true; notify('pause'); return paused; }
+  function togglePause() { paused = !paused; notify('pause'); return paused; }
+
+  function setTimeScale(scale) {
+    if (!Number.isFinite(scale) || scale <= 0 || scale > 100) fail('bad_scale', 'setTimeScale: scale must be in (0, 100]');
+    timeScale = scale;
+    enqueue({ type: 'time.scale', scale });
+    notify('time-scale');
+    return scale;
+  }
+
+  function stepOnce() {
+    stepSimulation(sim);
+    syncRender();
+    notify('step');
+    return sim.state.tick;
+  }
+
+  function advanceFrame(wallDtSeconds, { sync = true } = {}) {
+    if (paused) return 0;
+    const dt = Number.isFinite(wallDtSeconds) && wallDtSeconds > 0 ? wallDtSeconds : 0;
+    const ticks = Math.min(MAX_FRAME_TICKS, Math.floor(dt * SIM_HZ * timeScale));
+    for (let i = 0; i < ticks; i += 1) stepSimulation(sim);
+    if (ticks > 0 && sync) syncRender();
+    notify('frame');
+    return ticks;
+  }
+
+  async function runFastForward({ seconds = 30, stopOnEvent = null } = {}) {
+    if (!Number.isFinite(seconds) || seconds <= 0) fail('bad_seconds', 'runFastForward: seconds must be > 0');
+    const result = await fastForwardYielding(session, {
+      maxTicks: TICKS(seconds),
+      stopOnEvent,
+      progressIntervalTicks: TICKS(1),
+      onProgress: () => engine?.planetView?.recordSample?.(sim),
+    });
+    syncRender();
+    notify('fast-forward');
+    return result;
+  }
+
+  function quicksave() {
+    return serializeSnapshot(createSnapshot(session, { scenarioId: scenarioLabel, vehicleId: vehicle, cheated }));
+  }
+
+  function quickload(jsonStr) {
+    const snapshot = deserializeSnapshot(jsonStr);
+    const restored = restoreSnapshot(session, snapshot, { sites: siteRegistry });
+    engine?.planetView?.clearTrails?.();
+    syncRender();
+    notify('quickload');
+    return { tick: sim.state.tick, hash: restored.hash };
+  }
+
+  /* ───────────────────────────────────────────────────────────────── camera / view / quality */
+
+  const withEngine = (fn) => (engine ? fn(engine) : null);
+
+  function setCameraMode(mode) { return withEngine((e) => e.setCameraMode(mode)); }
+  function setViewMode(mode) { return withEngine((e) => e.setViewMode(mode)); }
+  function setFocusBody(bodyId) { return withEngine((e) => e.setFocusBody(bodyId)); }
+  function setQuality(preset) { return withEngine((e) => e.setQuality(preset)); }
+  function setOverlays(flags) { return withEngine((e) => e.setOverlays(flags)); }
+
+  /* ───────────────────────────────────────────────────────────────── cheats & scenarios */
+
+  function cheatFuel(target) {
+    cheatSetFuel(session, target);
+    cheated = true;
+    syncRender();
+    notify('cheat');
+    return getTanksSummary();
+  }
+
+  function cheatTeleport(siteId, options = {}) {
+    if (!siteRegistry?.has?.(siteId)) fail('unknown_site', `cheatTeleport: no site "${String(siteId)}"`);
+    const site = siteRegistry.get(siteId).frame;
+    cheatTeleportToSite(session, activeBody(), site, options);
+    cheated = true;
+    syncRender();
+    notify('cheat');
+    return activeBody().id;
+  }
+
+  function cheatOrbit(options = {}) {
+    cheatSetOrbit(session, activeBody(), options);
+    cheated = true;
+    syncRender();
+    notify('cheat');
+    return getUiState();
+  }
+
+  function cheatAttitude(q) {
+    cheatSetAttitude(session, activeBody(), q);
+    cheated = true;
+    syncRender();
+    notify('cheat');
+    return activeBody().id;
+  }
+
+  function loadScenario(id, { vehicleId: nextVehicle = vehicle } = {}) {
+    if (!SCENARIO_IDS.includes(id)) fail('unknown_scenario', `loadScenario: unknown scenario "${String(id)}"; expected ${SCENARIO_IDS.join(', ')}`);
+    if (!scenarioData || !siteRegistry) fail('missing_data', 'loadScenario: controller was created without data/sites');
+    activeScenario = createScenario(id, { data: scenarioData, sites: siteRegistry, vehicleId: nextVehicle });
+    sim = activeScenario.sim;
+    session = activeScenario.session;
+    feed = activeScenario.feed;
+    vehicle = nextVehicle;
+    scenarioLabel = id;
+    scenarioData = activeScenario.data ?? scenarioData;
+    siteRegistry = activeScenario.sites ?? siteRegistry;
+    resetRuntimeState();
+    engine?.planetView?.clearTrails?.();
+    syncRender();
+    notify('scenario');
+    return getUiState();
+  }
+
+  function resetRuntimeState() {
+    paused = true;
+    timeScale = 1;
+    cheated = false;
+    windConfig = { mode: 'none', speedMps: 0, azimuthDeg: 0 };
+    atmoTempOffsetK = 0;
+    sloshEnabled = false;
+  }
+
+  /* ───────────────────────────────────────────────────────────────── read-only UI state */
+
+  function getUiState() {
+    const body = activeBody();
+    const records = engineRecords();
+    let flowSum = 0;
+    let running = 0;
+    for (const row of records) {
+      const state = session.engineState(row.id);
+      if (!state) continue;
+      flowSum += state.massFlowFraction ?? 0;
+      if (state.phase && state.phase !== 'off') running += 1;
+    }
+    const elements = body ? computeOsculatingOrbit(body.r, body.v) : null;
+    const hardware = session.hardware?.get?.(body?.id ?? '');
+    const propellantMassKg = feed && typeof feed.snapshot === 'function'
+      ? feed.snapshot().tanks.reduce((sum, tank) => sum + tank.propellantMassKg, 0)
+      : 0;
+    let totalMassKg = 0;
+    for (const candidate of sim.state.bodies.values()) totalMassKg += candidate.mass;
+    return {
+      tick: sim.state.tick,
+      timeS: SECONDS(sim.state.tick),
+      paused,
+      timeScale,
+      cheated,
+      vehicleId: vehicle,
+      scenarioId: scenarioLabel,
+      activeBodyId: body?.id ?? null,
+      bodyIds: [...sim.state.bodies.keys()],
+      altitudeM: body ? norm(body.r) - EARTH.a : 0,
+      speedMps: body ? norm(body.v) : 0,
+      throttleAvg: records.length > 0 ? flowSum / records.length : 0,
+      legsDeploy: hardware && typeof hardware.legDeployFraction === 'function' ? hardware.legDeployFraction(body) : 0,
+      enginesRunning: running,
+      totalMassKg,
+      propellantMassKg,
+      cameraMode: engine?.getCameraMode?.() ?? null,
+      viewMode: engine?.getViewMode?.() ?? null,
+      orbitKind: elements?.valid ? elements.kind : (elements?.kind ?? null),
+      apogeeM: elements?.apoapsis?.altitudeM ?? null,
+      perigeeM: elements?.periapsis?.altitudeM ?? null,
+    };
+  }
+
+  function subscribe(fn) {
+    if (typeof fn !== 'function') fail('bad_listener', 'subscribe: listener must be a function');
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  function dispose() {
+    listeners.clear();
+  }
+
+  return {
+    get sim() { return sim; },
+    get session() { return session; },
+    get feed() { return feed; },
+    get body() { return activeBody(); },
+    get scenario() { return activeScenario; },
+    get vehicleId() { return vehicle; },
+    get scenarioId() { return scenarioLabel; },
+    get data() { return scenarioData; },
+    get sites() { return siteRegistry; },
+    get renderEngine() { return engine; },
+    get paused() { return paused; },
+    get timeScale() { return timeScale; },
+    get cheated() { return cheated; },
+    attachRenderEngine(next) { engine = next ?? null; syncRender(); return engine; },
+    subscribe,
+    dispose,
+    // command deck
+    setThrottle,
+    ignite,
+    shutdown,
+    setGimbal,
+    releaseClamps,
+    separateStage,
+    splitFairing,
+    setLegsDeploy,
+    setFinDeflection,
+    setFinCollective,
+    fireRcs,
+    // fueling
+    getTanksSummary,
+    setMasterFuel,
+    setTankFuel,
+    // environment
+    setEnvironment,
+    // time
+    play,
+    pause,
+    togglePause,
+    setTimeScale,
+    stepOnce,
+    advanceFrame,
+    runFastForward,
+    quicksave,
+    quickload,
+    // camera / quality
+    setCameraMode,
+    setViewMode,
+    setFocusBody,
+    setQuality,
+    setOverlays,
+    // cheats
+    cheatFuel,
+    cheatTeleport,
+    cheatOrbit,
+    cheatAttitude,
+    loadScenario,
+    // read-only state
+    getUiState,
+  };
+}

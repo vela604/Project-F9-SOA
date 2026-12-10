@@ -1,0 +1,378 @@
+/**
+ * S17 planet view.
+ *
+ * Owns the local/planet split and everything that only makes sense at orbital scale:
+ *   - one osculating orbit line per body (sampled from `orbit-math.js` and pushed through the
+ *     floating origin),
+ *   - focus-body markers (apoapsis, periapsis, atmosphere entry/exit, ground impact),
+ *   - bounded ECI history trails sampled during live flight and fast-forward,
+ *   - a distance-scaled velocity arrow.
+ *
+ * Like the rest of the render layer it is read-only over `sim.state` and receives the Three.js
+ * namespace by injection (zero top-level `three` import).
+ */
+
+import { VIEW_MODES } from './cameras.js';
+import { computeOsculatingOrbit, sampleOsculatingOrbit } from './orbit-math.js';
+
+export { VIEW_MODES };
+
+const ORBIT_SAMPLES = 180;
+const MARKER_RADIUS = 1;
+
+const COLOR_FOCUS = 0x38d9a9;
+const COLOR_BOOSTER = 0xffa94d;
+const COLOR_FAIRING = 0x868e96;
+const COLOR_APOAPSIS = 0x4dabf7;
+const COLOR_PERIAPSIS = 0x51cf66;
+const COLOR_ATMOSPHERE = 0xff922b;
+const COLOR_IMPACT = 0xff6b6b;
+
+const MARKER_DEFS = Object.freeze([
+  { key: 'apoapsis', color: COLOR_APOAPSIS },
+  { key: 'periapsis', color: COLOR_PERIAPSIS },
+  { key: 'atmosphereEntry', color: COLOR_ATMOSPHERE },
+  { key: 'atmosphereExit', color: COLOR_ATMOSPHERE },
+  { key: 'groundImpact', color: COLOR_IMPACT },
+]);
+
+const isFairing = (id) => /fairing/i.test(String(id));
+
+function isValidViewMode(mode) {
+  return VIEW_MODES.includes(mode);
+}
+
+/**
+ * @param {object} options
+ * @param {object} options.THREE  injected Three.js namespace
+ * @param {object} options.scene  Three.js scene
+ * @param {number} [options.maxTrailPoints=400]
+ * @param {number} [options.trailSampleEveryTicks=40]
+ * @param {number} [options.trailMinMoveM=250]
+ * @param {boolean} [options.showOrbitInLocal=false]
+ * @param {number} [options.orbitSamples=180]
+ */
+export function createPlanetView({
+  THREE,
+  scene,
+  maxTrailPoints = 400,
+  trailSampleEveryTicks = 40,
+  trailMinMoveM = 250,
+  showOrbitInLocal = false,
+  orbitSamples = ORBIT_SAMPLES,
+} = {}) {
+  if (!THREE) throw new TypeError('createPlanetView: THREE must be injected');
+  if (!scene || typeof scene.add !== 'function') throw new TypeError('createPlanetView: pass a Three.js scene');
+
+  let viewMode = 'local';
+  const orbitsByBody = new Map();
+  const trails = new Map();
+  const orbitLines = new Map();
+
+  const orbitGroup = new THREE.Group();
+  orbitGroup.name = 'planet-orbit-lines';
+  const markerGroup = new THREE.Group();
+  markerGroup.name = 'planet-markers';
+  const trailGroup = new THREE.Group();
+  trailGroup.name = 'planet-trails';
+  const velocityGroup = new THREE.Group();
+  velocityGroup.name = 'planet-velocity';
+  scene.add(orbitGroup, markerGroup, trailGroup, velocityGroup);
+
+  const _scratch = new Float64Array(3);
+  const _dir = new Float64Array(3);
+
+  const markerMaterials = new Map();
+  const markerGeometry = new THREE.SphereGeometry(MARKER_RADIUS, 8, 6);
+  const markers = new Map();
+  for (const def of MARKER_DEFS) {
+    const material = new THREE.MeshBasicMaterial({ color: def.color });
+    markerMaterials.set(def.key, material);
+    const mesh = new THREE.Mesh(markerGeometry, material);
+    mesh.name = `planet-marker-${def.key}`;
+    mesh.visible = false;
+    markerGroup.add(mesh);
+    markers.set(def.key, mesh);
+  }
+
+  const orbitMaterials = {
+    focus: new THREE.LineBasicMaterial({ color: COLOR_FOCUS }),
+    booster: new THREE.LineBasicMaterial({ color: COLOR_BOOSTER }),
+    fairing: new THREE.LineBasicMaterial({ color: COLOR_FAIRING }),
+  };
+
+  const velocityArrow = typeof THREE.ArrowHelper === 'function'
+    ? new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), 1, 0xffffff)
+    : null;
+  if (velocityArrow) velocityGroup.add(velocityArrow);
+
+  function roleFor(bodyId, focusId) {
+    if (bodyId === focusId) return 'focus';
+    if (isFairing(bodyId)) return 'fairing';
+    return 'booster';
+  }
+
+  function applyVisibility() {
+    const showOrbit = viewMode === 'planet' || showOrbitInLocal;
+    orbitGroup.visible = showOrbit;
+    markerGroup.visible = viewMode === 'planet';
+    trailGroup.visible = viewMode === 'planet';
+    velocityGroup.visible = viewMode === 'planet' && Boolean(velocityArrow);
+  }
+  applyVisibility();
+
+  function setViewMode(mode) {
+    if (!isValidViewMode(mode)) throw new RangeError(`planetView.setViewMode: unknown view mode "${String(mode)}"`);
+    viewMode = mode;
+    applyVisibility();
+    return viewMode;
+  }
+
+  function ensureOrbitLine(bodyId, focusId) {
+    let entry = orbitLines.get(bodyId);
+    if (entry) return entry;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(0), 3));
+    const line = new THREE.Line(geometry, orbitMaterials[roleFor(bodyId, focusId)]);
+    line.name = `orbit-${bodyId}`;
+    line.visible = false;
+    orbitGroup.add(line);
+    entry = { line, geometry };
+    orbitLines.set(bodyId, entry);
+    return entry;
+  }
+
+  function updateOrbitLine(bodyId, focusId, elements, origin) {
+    const entry = ensureOrbitLine(bodyId, focusId);
+    entry.line.material = orbitMaterials[roleFor(bodyId, focusId)];
+    if (!elements?.valid || elements.kind === 'radial') {
+      entry.line.visible = false;
+      return 0;
+    }
+    const { points } = sampleOsculatingOrbit(elements, {
+      samples: orbitSamples,
+      maxRadiusM: Math.max(elements.ra !== Infinity ? elements.ra * 1.2 : 0, 8e7),
+    });
+    if (points.length < 2) {
+      entry.line.visible = false;
+      return 0;
+    }
+    const positions = new Float32Array(points.length * 3);
+    for (let i = 0; i < points.length; i += 1) {
+      origin.eciToRenderPos(_scratch, points[i]);
+      positions[i * 3] = _scratch[0];
+      positions[i * 3 + 1] = _scratch[1];
+      positions[i * 3 + 2] = _scratch[2];
+    }
+    entry.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    entry.geometry.computeBoundingSphere?.();
+    entry.line.visible = true;
+    return points.length;
+  }
+
+  function updateMarkers(elements, origin, cameraDistance) {
+    const scale = Math.max(1, (Number.isFinite(cameraDistance) ? cameraDistance : 1) * 0.004);
+    for (const def of MARKER_DEFS) {
+      const mesh = markers.get(def.key);
+      const marker = elements?.markers?.[def.key] ?? null;
+      if (!marker?.rEci) {
+        mesh.visible = false;
+        continue;
+      }
+      origin.eciToRenderPos(_scratch, marker.rEci);
+      mesh.position.set(_scratch[0], _scratch[1], _scratch[2]);
+      mesh.scale?.set?.(scale, scale, scale);
+      mesh.visible = viewMode === 'planet';
+    }
+  }
+
+  function ensureTrail(bodyId) {
+    let entry = trails.get(bodyId);
+    if (entry) return entry;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(0), 3));
+    const line = new THREE.Line(geometry, orbitMaterials[isFairing(bodyId) ? 'fairing' : 'booster']);
+    line.name = `trail-${bodyId}`;
+    line.visible = false;
+    trailGroup.add(line);
+    entry = { samples: [], lastTick: null, lastPos: null, line, geometry };
+    trails.set(bodyId, entry);
+    return entry;
+  }
+
+  /** Append one bounded ECI sample per body if the tick/move threshold is met. */
+  function recordSample(sim) {
+    if (!sim?.state?.bodies) return { bodies: 0, samples: 0 };
+    const tick = Number.isFinite(sim.state.tick) ? sim.state.tick : 0;
+    let appended = 0;
+    for (const body of sim.state.bodies.values()) {
+      const entry = ensureTrail(body.id);
+      const last = entry.samples[entry.samples.length - 1] ?? null;
+      const moved = last
+        ? Math.hypot(body.r[0] - last[0], body.r[1] - last[1], body.r[2] - last[2])
+        : Infinity;
+      if (last && tick - (entry.lastTick ?? 0) < trailSampleEveryTicks && moved < trailMinMoveM) continue;
+      entry.samples.push(Float64Array.from(body.r));
+      entry.lastTick = tick;
+      if (entry.samples.length > maxTrailPoints) entry.samples.splice(0, entry.samples.length - maxTrailPoints);
+      appended += 1;
+    }
+    return { bodies: sim.state.bodies.size, samples: appended };
+  }
+
+  function updateTrail(bodyId, origin) {
+    const entry = ensureTrail(bodyId);
+    if (entry.samples.length < 2) {
+      entry.line.visible = false;
+      return 0;
+    }
+    const positions = new Float32Array(entry.samples.length * 3);
+    for (let i = 0; i < entry.samples.length; i += 1) {
+      origin.eciToRenderPos(_scratch, entry.samples[i]);
+      positions[i * 3] = _scratch[0];
+      positions[i * 3 + 1] = _scratch[1];
+      positions[i * 3 + 2] = _scratch[2];
+    }
+    entry.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    entry.geometry.computeBoundingSphere?.();
+    entry.line.visible = viewMode === 'planet';
+    return entry.samples.length;
+  }
+
+  function updateVelocity(focusBody, origin, cameraDistance) {
+    if (!velocityArrow || !focusBody) return;
+    const speed = Math.hypot(focusBody.v[0], focusBody.v[1], focusBody.v[2]);
+    if (!(speed > 0)) {
+      velocityGroup.visible = false;
+      return;
+    }
+    _dir[0] = focusBody.v[0] / speed;
+    _dir[1] = focusBody.v[1] / speed;
+    _dir[2] = focusBody.v[2] / speed;
+    origin.eciDirToRenderDir(_dir, _dir);
+    origin.eciToRenderPos(_scratch, focusBody.r);
+    velocityArrow.position.set(_scratch[0], _scratch[1], _scratch[2]);
+    const len = Math.max(1, (Number.isFinite(cameraDistance) ? cameraDistance : 1) * 0.08);
+    velocityArrow.length = len;
+    velocityArrow.setLength?.(len);
+    velocityArrow.setDirection?.(new THREE.Vector3(_dir[0], _dir[1], _dir[2]));
+    velocityGroup.visible = viewMode === 'planet';
+  }
+
+  /**
+   * Refresh orbit lines, markers, trails and the velocity arrow.
+   * @param {object} sim
+   * @param {object} focusBody
+   * @param {object} origin       floating origin
+   * @param {number} [cameraDistance=0]
+   * @param {object} [options]
+   * @param {boolean} [options.record=true]  append a trail sample too (the live-sync path)
+   */
+  function update(sim, focusBody, origin, cameraDistance = 0, options = {}) {
+    if (!sim?.state?.bodies || !origin) return getStats();
+    if (options.record !== false) recordSample(sim);
+    const focusId = focusBody?.id ?? null;
+    const computeAll = viewMode === 'planet' || showOrbitInLocal;
+
+    let orbitKinds = 0;
+    for (const body of sim.state.bodies.values()) {
+      const isFocus = body.id === focusId;
+      if (!computeAll && !isFocus) continue;
+      const elements = computeOsculatingOrbit(body.r, body.v);
+      orbitsByBody.set(body.id, elements);
+      updateOrbitLine(body.id, focusId, elements, origin);
+      if (elements.valid) orbitKinds += 1;
+    }
+
+    // Removed bodies must not leave stale lines behind.
+    for (const bodyId of [...orbitLines.keys()]) {
+      if (sim.state.bodies.has(bodyId)) continue;
+      const entry = orbitLines.get(bodyId);
+      entry.line.parent?.remove?.(entry.line);
+      entry.line.geometry?.dispose?.();
+      orbitLines.delete(bodyId);
+      orbitsByBody.delete(bodyId);
+    }
+
+    const focusElements = focusId ? (orbitsByBody.get(focusId) ?? null) : null;
+    updateMarkers(focusElements, origin, cameraDistance);
+    for (const bodyId of [...trails.keys()]) {
+      if (!sim.state.bodies.has(bodyId)) {
+        const entry = trails.get(bodyId);
+        entry.line.parent?.remove?.(entry.line);
+        entry.line.geometry?.dispose?.();
+        trails.delete(bodyId);
+        continue;
+      }
+      updateTrail(bodyId, origin);
+    }
+    updateVelocity(focusBody, origin, cameraDistance);
+    return getStats();
+  }
+
+  function clearTrails() {
+    for (const entry of trails.values()) {
+      entry.samples.length = 0;
+      entry.lastTick = null;
+      entry.lastPos = null;
+      entry.line.visible = false;
+    }
+    return trails.size;
+  }
+
+  function getOrbitElements(bodyId) {
+    return orbitsByBody.get(bodyId) ?? null;
+  }
+
+  function getTrailSamples(bodyId) {
+    return trails.get(bodyId)?.samples ?? [];
+  }
+
+  function getStats() {
+    let orbitLineCount = 0;
+    for (const entry of orbitLines.values()) if (entry.line.visible) orbitLineCount += 1;
+    let trailPointCount = 0;
+    for (const entry of trails.values()) trailPointCount += entry.samples.length;
+    return {
+      viewMode,
+      orbitLines: orbitLineCount,
+      bodies: orbitsByBody.size,
+      trailPoints: trailPointCount,
+      markersVisible: viewMode === 'planet',
+    };
+  }
+
+  function dispose() {
+    for (const entry of orbitLines.values()) entry.geometry.dispose?.();
+    for (const entry of trails.values()) entry.geometry.dispose?.();
+    for (const group of [orbitGroup, markerGroup, trailGroup, velocityGroup]) scene.remove?.(group);
+    markerGeometry.dispose?.();
+    for (const material of markerMaterials.values()) material.dispose?.();
+    for (const material of Object.values(orbitMaterials)) material.dispose?.();
+    orbitLines.clear();
+    trails.clear();
+    orbitsByBody.clear();
+  }
+
+  return {
+    viewModes: VIEW_MODES,
+    orbitGroup,
+    markerGroup,
+    trailGroup,
+    velocityGroup,
+    orbitLines,
+    trails,
+    orbitsByBody,
+    markers,
+    velocityArrow,
+    get viewMode() { return viewMode; },
+    setViewMode,
+    update,
+    recordSample,
+    clearTrails,
+    getOrbitElements,
+    getTrailSamples,
+    getStats,
+    dispose,
+  };
+}

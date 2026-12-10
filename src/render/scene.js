@@ -1,18 +1,18 @@
 /**
- * S16 master render engine.
+ * S17 master render engine.
  *
- * Wires the floating origin, vehicle meshes, plumes, Earth/sky and debug overlays into one Three.js
- * renderer with a simple built-in chase/orbit camera (the full nine-camera rig arrives in S17).
+ * Wires the floating origin, vehicle meshes, plumes, Earth/sky, debug overlays, the nine-camera rig
+ * and the local/planet view into one Three.js renderer. The S16 engine API stays intact.
  *
  * Three.js is injected exactly once here; every child module receives the same namespace. That is
- * what lets `tests/render/s16.test.mjs` exercise the whole engine with a zero-dependency stub.
+ * what lets `tests/render/s16.test.mjs` and `tests/render/s17.test.mjs` exercise the whole engine
+ * with a zero-dependency stub.
  *
  * The engine is deliberately read-only with respect to `sim.state`: it samples bodies, sessions and
  * the ephemeris, and never writes simulation fields.
  */
 
 import { EARTH } from '../config/constants.js';
-import { rootPositionEci } from '../sim/state.js';
 import { createEphemeris } from '../world/ephemeris.js';
 import { createFloatingOrigin } from './floating-origin.js';
 import { resolveQuality } from './quality.js';
@@ -20,13 +20,12 @@ import { createVehicleMeshManager } from './vehicle-mesh.js';
 import { createPlumeManager } from './plume.js';
 import { createEarthSky } from './earth-sky.js';
 import { createDebugOverlays } from './debug-overlays.js';
+import { createCameraRig } from './cameras.js';
+import { createPlanetView } from './planet-view.js';
 
 const CAMERA_FOV_DEG = 55;
 const CAMERA_NEAR_M = 0.2;
 const CAMERA_FAR_M = 5e8;
-const DEFAULT_DISTANCE_M = 170;
-const MIN_DISTANCE_M = 8;
-const MAX_DISTANCE_M = 5e7;
 const BACKGROUND = 0x05070a;
 
 const isNumber = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -80,12 +79,11 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   const overlaysMgr = createDebugOverlays({ THREE, scene });
   if (overlays && typeof overlays === 'object') overlaysMgr.setFlags(overlays);
 
-  const cameraState = { yaw: 0.65, pitch: 0.22, distance: DEFAULT_DISTANCE_M };
+  const cameraRig = createCameraRig({ camera, origin, sites, canvas });
+  const planetView = createPlanetView({ THREE, scene });
+  const cameraState = cameraRig.state;
   let focusBodyId = null;
   let lastStats = { bodiesRendered: 0, meshCount: 0 };
-
-  const _root = new Float64Array(3);
-  const _target = new Float64Array(3);
 
   function applyRendererQuality() {
     renderer.setPixelRatio(Math.min(pixelRatio(), qualityState.pixelRatioCap));
@@ -103,24 +101,6 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     const first = sim.state.bodies.values().next().value ?? null;
     focusBodyId = first?.id ?? null;
     return first;
-  }
-
-  function updateCamera(body) {
-    if (!body) return;
-    if (body.assembly) rootPositionEci(_root, body);
-    else {
-      _root[0] = body.r[0];
-      _root[1] = body.r[1];
-      _root[2] = body.r[2];
-    }
-    origin.eciToRenderPos(_target, _root);
-    const cosPitch = Math.cos(cameraState.pitch);
-    camera.position.set(
-      _target[0] + cameraState.distance * cosPitch * Math.sin(cameraState.yaw),
-      _target[1] + cameraState.distance * Math.sin(cameraState.pitch),
-      _target[2] + cameraState.distance * cosPitch * Math.cos(cameraState.yaw),
-    );
-    camera.lookAt(_target[0], _target[1], _target[2]);
   }
 
   /**
@@ -141,7 +121,8 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     plumes.sync(sim, session, vehicles);
     earthSky.update(sim, body, origin);
     overlaysMgr.update({ body, session, origin });
-    updateCamera(body);
+    cameraRig.update(sim, body);
+    planetView.update(sim, body, origin, cameraRig.distance);
     renderer.render(scene, camera);
     return getStats();
   }
@@ -175,58 +156,46 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     return { width: w, height: h };
   }
 
+  function setCameraMode(mode, options = {}) {
+    return cameraRig.setMode(mode, options);
+  }
+
+  function getCameraMode() {
+    return cameraRig.mode;
+  }
+
+  function setViewMode(mode) {
+    const next = cameraRig.setViewMode(mode);
+    planetView.setViewMode(next);
+    return next;
+  }
+
+  function getViewMode() {
+    return planetView.viewMode;
+  }
+
+  function getOrbitElements(bodyId) {
+    return planetView.getOrbitElements(bodyId);
+  }
+
   function getStats() {
     const norm = Math.hypot(origin.origin[0], origin.origin[1], origin.origin[2]);
+    const orbit = focusBodyId ? planetView.getOrbitElements(focusBodyId) : null;
     return {
       bodiesRendered: lastStats.bodiesRendered,
       meshCount: lastStats.meshCount,
       quality: qualityState.preset,
       focusBodyId,
       originAltitudeM: norm - EARTH.a,
-    };
-  }
-
-  // Built-in orbit controls (S17 replaces this with the full camera rig).
-  let detachControls = () => {};
-  if (canvas && typeof canvas.addEventListener === 'function') {
-    let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
-    const down = (event) => {
-      dragging = true;
-      lastX = event.clientX ?? 0;
-      lastY = event.clientY ?? 0;
-    };
-    const move = (event) => {
-      if (!dragging) return;
-      const dx = (event.clientX ?? 0) - lastX;
-      const dy = (event.clientY ?? 0) - lastY;
-      lastX = event.clientX ?? 0;
-      lastY = event.clientY ?? 0;
-      cameraState.yaw -= dx * 0.005;
-      cameraState.pitch = Math.max(-1.45, Math.min(1.45, cameraState.pitch + dy * 0.005));
-    };
-    const up = () => { dragging = false; };
-    const wheel = (event) => {
-      const scale = Math.exp((event.deltaY ?? 0) * 0.001);
-      cameraState.distance = Math.max(MIN_DISTANCE_M, Math.min(MAX_DISTANCE_M, cameraState.distance * scale));
-    };
-    canvas.addEventListener('pointerdown', down);
-    canvas.addEventListener('pointermove', move);
-    canvas.addEventListener('pointerup', up);
-    canvas.addEventListener('pointerleave', up);
-    canvas.addEventListener('wheel', wheel, { passive: true });
-    detachControls = () => {
-      canvas.removeEventListener?.('pointerdown', down);
-      canvas.removeEventListener?.('pointermove', move);
-      canvas.removeEventListener?.('pointerup', up);
-      canvas.removeEventListener?.('pointerleave', up);
-      canvas.removeEventListener?.('wheel', wheel);
+      cameraMode: cameraRig.mode,
+      viewMode: planetView.viewMode,
+      orbitKind: orbit?.kind ?? null,
     };
   }
 
   function dispose() {
-    detachControls();
+    cameraRig.dispose();
+    planetView.dispose();
     overlaysMgr.dispose();
     plumes.dispose();
     vehicles.disposeAll();
@@ -243,12 +212,19 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     plumes,
     earthSky,
     overlays: overlaysMgr,
+    cameraRig,
+    planetView,
     get quality() { return qualityState; },
     cameraState,
     sync,
     setFocusBody,
     setQuality,
     setOverlays,
+    setCameraMode,
+    getCameraMode,
+    setViewMode,
+    getViewMode,
+    getOrbitElements,
     resize,
     getStats,
     dispose,
