@@ -48,7 +48,7 @@ function rcsDuties(layoutId) {
   const radial = (layout?.thrusters ?? [])
     .filter((thruster) => thruster.id.endsWith('-out') && Number.isFinite(thruster.azimuthDeg))
     .sort((a, b) => a.azimuthDeg - b.azimuthDeg);
-  const gapDeg = (a, b) => Math.abs(((b.azimuthDeg - a.azimuthDeg + 540) % 360) - 180);
+  const gapDeg = (a, b) => Math.abs(((b.azimuthDeg - a.azimuthDeg + 360) % 360) - 180);
   const pairs = [];
   for (const thruster of radial) {
     if (pairs.some((pair) => pair.includes(thruster))) continue;
