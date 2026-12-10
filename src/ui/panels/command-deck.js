@@ -190,6 +190,7 @@ export const commandDeckPanel = {
       { label: 'YAW +', onClick: () => controller.fireRcs(duties.yawPositive) },
     ]));
     rcs.append(button(rcs, 'STOP RCS', () => controller.fireRcs({}), 'ui-button ui-small'));
+    landing.append(rcs);
     container.append(landing);
 
     container.append(badge(container, 'MANUAL · source=manual', 'accent'));

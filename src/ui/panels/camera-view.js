@@ -47,6 +47,7 @@ export const cameraViewPanel = {
         }
       },
     })));
+    view.append(viewStrip);
     container.append(view);
 
     const focus = select(container, {

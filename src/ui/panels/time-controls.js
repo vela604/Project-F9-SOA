@@ -42,6 +42,7 @@ export const timeControlsPanel = {
         for (const other of scaleStrip.querySelectorAll('button')) other.classList.toggle('active', other === btn);
       }, 'ui-button ui-small');
       if (scale === 1) btn.classList.add('active');
+      scaleStrip.append(btn);
     }
     container.append(scaleStrip);
 

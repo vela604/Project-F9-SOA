@@ -1,7 +1,8 @@
 /**
- * S18 default command-room panel set.
+ * S18/S19 default command-room panel set.
  *
- * S19 telemetry/graphs/bodies panels register here too; the registry contract is unchanged.
+ * S18: command deck, fueling, environment, time, camera/view, cheat/scenario.
+ * S19: telemetry, graphs, bodies, timeline, glossary.
  */
 
 import { commandDeckPanel } from './command-deck.js';
@@ -10,6 +11,11 @@ import { environmentPanel } from './environment.js';
 import { timeControlsPanel } from './time-controls.js';
 import { cameraViewPanel } from './camera-view.js';
 import { cheatScenarioPanel } from './cheat-scenario.js';
+import { telemetryPanel } from './telemetry.js';
+import { graphsPanel } from './graphs.js';
+import { bodiesPanel } from './bodies.js';
+import { timelinePanel } from './timeline.js';
+import { glossaryPanel } from './glossary.js';
 
 export const DEFAULT_PANELS = Object.freeze([
   commandDeckPanel,
@@ -18,6 +24,11 @@ export const DEFAULT_PANELS = Object.freeze([
   timeControlsPanel,
   cameraViewPanel,
   cheatScenarioPanel,
+  telemetryPanel,
+  graphsPanel,
+  bodiesPanel,
+  timelinePanel,
+  glossaryPanel,
 ]);
 
 export function registerDefaultPanels(registry) {
@@ -32,4 +43,9 @@ export {
   timeControlsPanel,
   cameraViewPanel,
   cheatScenarioPanel,
+  telemetryPanel,
+  graphsPanel,
+  bodiesPanel,
+  timelinePanel,
+  glossaryPanel,
 };

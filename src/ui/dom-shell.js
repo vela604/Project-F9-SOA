@@ -6,6 +6,7 @@
  */
 
 import { PRESET_CONFIG, WORKSPACE_PRESETS } from './layouts.js';
+import { createBodyWatcher } from './telemetry-store.js';
 import { el } from './panels/dom.js';
 
 const REFRESH_MS = 120;
@@ -39,15 +40,20 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     flash: (message) => flash(message),
   };
 
+  const bodyWatcher = createBodyWatcher(layoutManager);
+  bodyWatcher.sync(controller.sim);
+
   /* ── top bar ───────────────────────────────────────────────────── */
 
   const topbar = el(root, 'header', { class: 'cr-topbar' });
   const brand = el(topbar, 'div', { class: 'cr-brand' });
-  brand.append(el(topbar, 'b', { text: 'F9 · S18' }), el(topbar, 'span', { text: 'mission control' }));
+  brand.append(el(topbar, 'b', { text: 'F9 · S19' }), el(topbar, 'span', { text: 'mission control' }));
+  topbar.append(brand);
 
   const stat = (label) => {
     const node = el(topbar, 'div', { class: 'cr-stat' });
     node.append(el(topbar, 'span', { text: label }), el(topbar, 'b', { text: '–' }));
+    topbar.append(node);
     return node.lastChild;
   };
   const statT = stat('T+');
@@ -97,6 +103,7 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     class: 'ui-button ui-small', type: 'button', text: 'RESET',
     onClick: () => { layoutManager.reset(); flash('layout reset'); },
   }));
+  topbar.append(cheatBadge, actions);
 
   /* ── docks + float + phone sheet ───────────────────────────────── */
 
@@ -109,7 +116,7 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
   const sheetHead = el(sheet, 'div', { class: 'cr-sheet-head' });
   const sheetTitle = el(sheetHead, 'span', { text: '' });
   const sheetBody = el(sheet, 'div', { class: 'cr-sheet-body' });
-  sheetHead.append(el(sheetHead, 'button', {
+  sheetHead.append(sheetTitle, el(sheetHead, 'button', {
     class: 'ui-button ui-small cr-sheet-close', type: 'button', text: 'CLOSE',
     onClick: () => layoutManager.setActiveSheet(null),
   }));
@@ -155,11 +162,13 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
       }),
       el(tools, 'button', { type: 'button', title: 'Hide', text: '×', onClick: () => layoutManager.setVisible(id, false) }),
     );
+    head.append(tools);
     const body = el(panel, 'div', { class: 'cr-panel-body' });
     const refresh = spec.render(body, ctx);
     if (typeof refresh === 'function') refreshers.set(id, refresh);
     else refreshers.delete(id);
     if (state?.collapsed) panel.classList.add('collapsed');
+    panel.append(head, body);
     return panel;
   }
 
@@ -264,7 +273,11 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     dirty = true;
     flush();
   });
-  const unsubscribeController = controller.subscribe(() => { dirty = true; });
+  const unsubscribeController = controller.subscribe(({ reason } = {}) => {
+    if (reason === 'scenario') bodyWatcher.reset(controller.sim);
+    else bodyWatcher.sync(controller.sim);
+    dirty = true;
+  });
 
   root.append(topbar);
   renderLayout();

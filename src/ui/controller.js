@@ -21,6 +21,12 @@ import { cheatSetAttitude, cheatSetFuel, cheatSetOrbit, cheatTeleportToSite } fr
 import { createWind } from '../world/wind.js';
 import { computeOsculatingOrbit } from '../render/orbit-math.js';
 import { UiError } from './panel-registry.js';
+import {
+  ensureTelemetryChannels,
+  filterTimelineEvents,
+  getBodiesSummary as summariseBodies,
+  readLiveTelemetry,
+} from './telemetry-store.js';
 
 export const TIME_SCALES = Object.freeze([0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100]);
 export const MAX_FRAME_TICKS = 16;
@@ -67,6 +73,9 @@ export function createMissionController({
   let scenarioData = activeScenario.data ?? data;
   let siteRegistry = activeScenario.sites ?? sites;
   let engine = renderEngine;
+  let focusBodyId = activeScenario.body?.id ?? null;
+
+  ensureTelemetryChannels(session, feed);
 
   let paused = true;
   let timeScale = 1;
@@ -369,9 +378,25 @@ export function createMissionController({
 
   function setCameraMode(mode) { return withEngine((e) => e.setCameraMode(mode)); }
   function setViewMode(mode) { return withEngine((e) => e.setViewMode(mode)); }
-  function setFocusBody(bodyId) { return withEngine((e) => e.setFocusBody(bodyId)); }
+  function setFocusBody(bodyId) {
+    if (bodyId === null || bodyId === undefined) {
+      focusBodyId = null;
+      return withEngine((e) => e.setFocusBody(null));
+    }
+    const body = resolveBody(bodyId);
+    focusBodyId = body.id;
+    return withEngine((e) => e.setFocusBody(body.id));
+  }
   function setQuality(preset) { return withEngine((e) => e.setQuality(preset)); }
   function setOverlays(flags) { return withEngine((e) => e.setOverlays(flags)); }
+
+  /** Focus a live body and optionally choose its camera mode (used by the S19 body cards). */
+  function followBody(bodyId, cameraMode = 'chase') {
+    const body = resolveBody(bodyId);
+    setFocusBody(body.id);
+    if (cameraMode !== null && cameraMode !== undefined) setCameraMode(cameraMode);
+    return Object.freeze({ bodyId: body.id, cameraMode: cameraMode ?? null });
+  }
 
   /* ───────────────────────────────────────────────────────────────── cheats & scenarios */
 
@@ -420,6 +445,8 @@ export function createMissionController({
     scenarioLabel = id;
     scenarioData = activeScenario.data ?? scenarioData;
     siteRegistry = activeScenario.sites ?? siteRegistry;
+    focusBodyId = activeScenario.body?.id ?? null;
+    ensureTelemetryChannels(session, feed);
     resetRuntimeState();
     engine?.planetView?.clearTrails?.();
     syncRender();
@@ -465,6 +492,7 @@ export function createMissionController({
       vehicleId: vehicle,
       scenarioId: scenarioLabel,
       activeBodyId: body?.id ?? null,
+      focusBodyId,
       bodyIds: [...sim.state.bodies.keys()],
       altitudeM: body ? norm(body.r) - EARTH.a : 0,
       speedMps: body ? norm(body.v) : 0,
@@ -479,6 +507,40 @@ export function createMissionController({
       apogeeM: elements?.apoapsis?.altitudeM ?? null,
       perigeeM: elements?.periapsis?.altitudeM ?? null,
     };
+  }
+
+  /* ───────────────────────────────────────────────────────────────── S19 telemetry surface */
+
+  function getTelemetryChannels() {
+    return session.recorder.channels;
+  }
+
+  function getTelemetryLatest() {
+    const rows = session.recorder.rows;
+    if (rows.length > 0) return rows[rows.length - 1];
+    return readLiveTelemetry(session);
+  }
+
+  function getBodiesSummary() {
+    return summariseBodies(sim, session, feed);
+  }
+
+  function getEvents(filter = {}) {
+    return filterTimelineEvents(session.events.log.list(), filter);
+  }
+
+  function exportRecorderCSV(options = {}) {
+    return session.recorder.exportCSV(options);
+  }
+
+  function exportRecorderJSON(options = {}) {
+    return session.recorder.exportJSON(options);
+  }
+
+  function clearRecorder() {
+    session.recorder.clear();
+    notify('recorder-clear');
+    return session.recorder;
   }
 
   function subscribe(fn) {
@@ -540,8 +602,17 @@ export function createMissionController({
     setCameraMode,
     setViewMode,
     setFocusBody,
+    followBody,
     setQuality,
     setOverlays,
+    // telemetry / events / export
+    getTelemetryChannels,
+    getTelemetryLatest,
+    getBodiesSummary,
+    getEvents,
+    exportRecorderCSV,
+    exportRecorderJSON,
+    clearRecorder,
     // cheats
     cheatFuel,
     cheatTeleport,

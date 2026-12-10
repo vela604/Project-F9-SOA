@@ -26,6 +26,7 @@ export const fuelingPanel = {
     prop.append(el(totals, 'span', { text: 'Propellant' }), el(totals, 'b', { text: '–' }));
     const dry = el(totals, 'div', { class: 'ui-readout' });
     dry.append(el(totals, 'span', { text: 'Dry mass' }), el(totals, 'b', { text: '–' }));
+    totals.append(wet, prop, dry);
     container.append(totals);
 
     const master = slider(container, {

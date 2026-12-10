@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S18 — Full mission-control UI framework, dockable panels, workspace presets, phone tab-bar and command deck (implemented; targeted suite green)
+**Current step:** S19 — Telemetry, graphs, multi-body cards, event timeline, exports and glossary (implemented; targeted suite green)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -33,7 +33,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S16    Render core                                      done
   S17    Cameras, local & planet view                     done
   S18    Full-control UI framework                        done
-  S19    Telemetry, graphs, body cards                    todo
+  S19    Telemetry, graphs, body cards, timeline, glossary   done
   S20    Fleet pages                                      todo
   S21    Base scenery & sim-minimal                       todo
   S22    Validation & M1 exit                             todo
@@ -136,6 +136,16 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     `src/sim/cheat.js`. `tests/ui/s18.test.mjs` 11/11 headless.
     S17 carryovers: droneships are now part of `groundSiteCandidates()`
     and `velocityArrow.setLength()` scales real Three.js arrows.
+-   **S19:** Mission-control telemetry & analysis suite:
+    `telemetry-store.js` (12 active-body channels over `session.recorder`,
+    finite guards, body cards + watcher, timeline filtering),
+    `graph-math.js` (windowed extraction, deterministic downsampling,
+    flat-line bounds, viewport mapping) and `glossary-data.js`
+    (16 searchable terms). Five new panels (telemetry, graphs, bodies,
+    timeline, glossary), body-watcher auto-open on separation, recorder
+    CSV/JSON export and a glossary search. `tests/ui/s19.test.mjs` 6/6
+    headless (including a tiny DOM-stub `mountControlRoom` regression for
+    the G22 append fixes); S18 stays 11/11.
 -   **S22 deliverable (locked, do not implement before S22):** see
     `### Locked S22 Deliverables` below.
 
@@ -592,6 +602,13 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-10 · S19 · Telemetry, graphs, multi-body cards, timeline & glossary
+
+Did: added `src/ui/telemetry-store.js` (idempotent 12-channel registration on `session.recorder` with active-body resolution, finite guards for pad/hyperbolic states, frozen per-body cards, separation body watcher and category/search timeline filtering), `src/ui/graph-math.js` (windowed series extraction, deterministic downsampling that keeps first/last, flat-line-safe bounds and viewport mapping) and `src/ui/glossary-data.js` (16 aerospace terms + case-insensitive search). Added five panels (`telemetry`, `graphs`, `bodies`, `timeline`, `glossary`) and wired them into `panels/index.js`, all five workspace presets, `dom-shell.js` (body-watcher auto-open) and `theme.css`. The controller now exposes `getTelemetryChannels`/`getTelemetryLatest`/`getBodiesSummary`/`getEvents`/`exportRecorderCSV`/`exportRecorderJSON`/`clearRecorder`/`followBody`; `loadScenario` re-registers channels on the fresh recorder. Recorder CSV/JSON remain the single export source. G22 follow-up: restored every missing DOM `.append()` in `dom-shell.js` and the panels (topbar brand/stats/actions, panel head/tools/body, sheet title, telemetry rows, body metrics, graph pills/swatches, fueling totals, time-scale buttons, view strip, RCS section, timeline filter) and added a headless DOM-stub mount regression.
+Files: `src/ui/{telemetry-store,graph-math,glossary-data,controller,layouts,dom-shell,theme.css}`, `src/ui/panels/{index,telemetry,graphs,bodies,timeline,glossary}.js`, `tests/ui/{s18,s19}.test.mjs`, `ARCHITECTURE_MAP.md`, `PnI/STATE.md`.
+Tests: `node tests/run.mjs s19` 6/6; `node tests/run.mjs s18` 11/11; `npm run check` constants 96 files / 0 problems, boundaries 90 files / 0 problems. Full `npm test` not run per the mobile speed rule. G22 DOM-append fixes + the headless `mountControlRoom` regression are included.
+Next: Gemini review of `[L13]` (G22), then S20 fleet pages / scenery.
 
 ### 2026-12-10 · S18 · Full mission-control UI framework & command deck
 

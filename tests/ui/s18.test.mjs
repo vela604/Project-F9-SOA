@@ -49,7 +49,10 @@ test('S18 panel registry and layout manager preserve dock/float/collapse/visibil
   const registry = makeRegistry();
   const layout = createLayoutManager(registry);
   const ids = layout.list().map((panel) => panel.id);
-  assert.deepEqual(ids.sort(), ['camera-view', 'cheat', 'command-deck', 'environment', 'fueling', 'time']);
+  assert.deepEqual(ids.sort(), [
+    'bodies', 'camera-view', 'cheat', 'command-deck', 'environment', 'fueling',
+    'glossary', 'graphs', 'telemetry', 'time', 'timeline',
+  ]);
   assert.equal(layout.get('command-deck').dock, 'left');
   assert.equal(layout.get('time').dock, 'right');
 
@@ -82,21 +85,26 @@ test('S18 workspace presets expose the expected panel sets', () => {
   const visible = () => layout.list().filter((panel) => panel.visible).map((panel) => panel.id).sort();
 
   layout.applyPreset('ascent');
-  assert.deepEqual(visible(), ['camera-view', 'command-deck', 'fueling', 'time']);
+  assert.deepEqual(visible(), ['camera-view', 'command-deck', 'fueling', 'graphs', 'telemetry', 'time']);
   assert.equal(layout.get('command-deck').dock, 'left');
   assert.equal(layout.get('camera-view').dock, 'right');
 
   layout.applyPreset('staging');
-  assert.deepEqual(visible(), ['camera-view', 'command-deck', 'environment', 'fueling', 'time']);
+  assert.deepEqual(visible(), [
+    'bodies', 'camera-view', 'command-deck', 'environment', 'fueling', 'telemetry', 'time', 'timeline',
+  ]);
 
   layout.applyPreset('landing');
-  assert.deepEqual(visible(), ['camera-view', 'cheat', 'command-deck', 'environment', 'time']);
+  assert.deepEqual(visible(), [
+    'bodies', 'camera-view', 'cheat', 'command-deck', 'environment', 'telemetry', 'time', 'timeline',
+  ]);
 
   layout.applyPreset('orbit');
-  assert.deepEqual(visible(), ['camera-view', 'cheat', 'command-deck', 'time']);
+  assert.deepEqual(visible(), ['camera-view', 'cheat', 'command-deck', 'graphs', 'telemetry', 'time']);
 
   layout.applyPreset('debug');
-  assert.equal(visible().length, 6);
+  assert.equal(visible().length, 11);
+  assert.ok(visible().includes('glossary'), 'debug preset keeps the glossary available');
   assert.deepEqual(WORKSPACE_PRESETS, ['ascent', 'staging', 'landing', 'orbit', 'debug']);
 });
 

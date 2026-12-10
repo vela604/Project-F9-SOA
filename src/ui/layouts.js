@@ -13,21 +13,24 @@ export const LAYOUT_MODES = Object.freeze(['auto', 'desktop', 'phone']);
 
 const PRESET_CONFIG = Object.freeze({
   ascent: {
-    visible: ['command-deck', 'time', 'camera-view', 'fueling'],
+    visible: ['command-deck', 'time', 'camera-view', 'fueling', 'telemetry', 'graphs'],
     docks: { 'command-deck': 'left', fueling: 'left', time: 'right', 'camera-view': 'right' },
   },
   staging: {
-    visible: ['command-deck', 'time', 'camera-view', 'fueling', 'environment'],
+    visible: ['command-deck', 'time', 'camera-view', 'fueling', 'environment', 'telemetry', 'bodies', 'timeline'],
   },
   landing: {
-    visible: ['command-deck', 'time', 'camera-view', 'environment', 'cheat'],
+    visible: ['command-deck', 'time', 'camera-view', 'environment', 'cheat', 'telemetry', 'bodies', 'timeline'],
   },
   orbit: {
-    visible: ['time', 'camera-view', 'command-deck', 'cheat'],
+    visible: ['time', 'camera-view', 'command-deck', 'cheat', 'telemetry', 'graphs'],
     docks: { time: 'right', 'camera-view': 'right', 'command-deck': 'left', cheat: 'left' },
   },
   debug: {
-    visible: ['command-deck', 'fueling', 'environment', 'time', 'camera-view', 'cheat'],
+    visible: [
+      'command-deck', 'fueling', 'environment', 'time', 'camera-view', 'cheat',
+      'telemetry', 'graphs', 'bodies', 'timeline', 'glossary',
+    ],
     overlays: {
       comMarker: true, bodyAxes: true, velocityVector: true, thrustVector: true, aeroVector: true, wireframe: false,
     },

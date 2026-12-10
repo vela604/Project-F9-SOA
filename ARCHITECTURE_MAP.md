@@ -1,8 +1,8 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `93d86c3` + S17 + S18 ("full mission-control UI framework, dockable panels, workspace presets and command deck").
+**Snapshot:** branch `project-z`, commit `63dec98` ("S19 telemetry, graphs, multi-body cards, event timeline, exports and glossary + G22 DOM fixes").
 **Mirror:** regenerated with `npm run bridge:sync` (see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
-**Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s17 && node tests/run.mjs s18` all green (S17 5/5, S18 11/11), `npm run check` constants 88 files / 0 problems, boundaries 82 files / 0 problems. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
+**Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s18 && node tests/run.mjs s19` all green (S18 11/11, S19 6/6), `npm run check` constants 96 files / 0 problems, boundaries 90 files / 0 problems. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
 
 This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
 
@@ -71,9 +71,10 @@ Project-F9-SOA/
 │   ├── render/                    S16–S17 view layer: floating origin, quality presets, procedural
 │   │                              vehicle meshes, plumes, Earth/sky, debug overlays, nine-camera
 │   │                              rig, local/planet view, osculating orbit math, engine
-│   ├── ui/                        S18 mission-control UI: headless panel registry, layout manager
-│   │                              (five workspace presets, phone mode, JSON), command router,
-│   │                              six panels, dark theme and responsive DOM shell
+│   ├── ui/                        S18–S19 mission-control UI: headless panel registry, layout
+│   │                              manager (five presets, phone mode, JSON), command router,
+│   │                              telemetry/graph/glossary core, eleven panels, dark theme,
+│   │                              responsive DOM shell
 │   └── sim/                      state, fixed-tick core, aero binding, bus, events, recorder,
 │                                     S12 flight session, headless runner, S14 landing hardware
 │                                     (contact.js, hardware.js)
@@ -261,15 +262,18 @@ Node-only file I/O is confined to `src/sim/runner-node.js`, `src/world/sites-nod
 | `debug-overlays.js` | Six toggles (COM, body axes, velocity, thrust, aero, wireframe) with colour-coded arrows/markers. |
 | `scene.js` | `createRenderEngine`: `WebGLRenderer` with a logarithmic depth buffer, `Scene`, `PerspectiveCamera`, floating origin, vehicle/plume/earth/overlay managers, the S17 camera rig and planet view. `sync`/`setFocusBody`/`setQuality`/`setOverlays`/`setCameraMode`/`setViewMode`/`getOrbitElements`/`resize`/`getStats`/`dispose`; the S16 surface stays backward compatible. |
 
-### `src/ui` (S18 mission-control layer)
+### `src/ui` (S18–S19 mission-control layer)
 
 | File | Responsibility |
 | --- | --- |
 | `panel-registry.js` | Headless, frozen registry: `DOCK_ZONES` (`left`/`right`/`bottom`/`float`), `createPanelRegistry` with `register`/`get`/`has`/`list`/`byCategory`/`createInitialLayout`, spec validation and typed `UiError` (shared by layouts/controller). No DOM. |
 | `layouts.js` | `LAYOUT_VERSION=1`; dock/float/collapse/visibility/reorder state, five workspace presets (`ascent`, `staging`, `landing`, `orbit`, `debug`) with `PRESET_CONFIG` overlay flags, phone auto mode via `setViewportWidth`/`setLayoutMode`, `activeSheet`, versioned JSON `exportJson`/`importJson`, optional storage persistence and `subscribe`. No DOM. |
-| `controller.js` | `createMissionController`: the UI's only door into the sim. Command-deck actions (throttle/ignite/shutdown/gimbal/clamps/staging/fairing/legs/grid fins/RCS) all enqueue typed `session.bus` commands with `source: 'manual'`; `TIME_SCALES`, master/per-tank fueling, environment (wind + ISA offset), play/pause/step/`advanceFrame`/`runFastForward`, `quicksave`/`quickload`, camera/view/quality delegation, auditable cheats and `loadScenario`; `getUiState`/`subscribe` are read-only. No DOM. |
-| `dom-shell.js` | `mountControlRoom`: top mission bar, docked/floating panels, phone tab-bar + bottom sheet, preset/export/import/reset controls and a throttled HUD refresh. The only module that mounts DOM nodes. |
-| `theme.css` | Dark, dense, phone-first control-room styling (docks, panels, controls, tab-bar, sheet, safe-area insets). |
+| `controller.js` | `createMissionController`: the UI's only door into the sim. Command-deck actions (throttle/ignite/shutdown/gimbal/clamps/staging/fairing/legs/grid fins/RCS) all enqueue typed `session.bus` commands with `source: 'manual'`; `TIME_SCALES`, master/per-tank fueling, environment (wind + ISA offset), play/pause/step/`advanceFrame`/`runFastForward`, `quicksave`/`quickload`, camera/view/quality delegation, auditable cheats, `loadScenario` and the S19 telemetry/event/export surface (`getTelemetryChannels`, `getTelemetryLatest`, `getBodiesSummary`, `getEvents`, `exportRecorderCSV/JSON`, `clearRecorder`, `followBody`). Read paths never mutate sim state. No DOM. |
+| `telemetry-store.js` | S19 single source of truth over `session.recorder`: idempotent 12-channel registration with active-body resolution, `NaN`/`Infinity` guards, `formatMetric`, frozen per-body cards, live-row reader, `createBodyWatcher` (auto-opens `bodies` on separation) and category/search timeline filtering. No DOM. |
+| `graph-math.js` | S19 pure graph math: `extractSeries` (window + deterministic stride downsample keeping first/last), `computeSeriesBounds` (finite min/max with flat-line guard) and `mapPointsToViewport`. No DOM. |
+| `glossary-data.js` | S19 `GLOSSARY_ENTRIES` (16 frozen aerospace terms) and case-insensitive `searchGlossary`. No DOM. |
+| `dom-shell.js` | `mountControlRoom`: top mission bar, docked/floating panels, phone tab-bar + bottom sheet, preset/export/import/reset controls, S19 body-watcher auto-open and a throttled HUD refresh. The only module that mounts DOM nodes. |
+| `theme.css` | Dark, dense, phone-first control-room styling (docks, panels, controls, tab-bar, sheet, telemetry grids, graph canvas, body cards, timeline badges, glossary, safe-area insets). |
 | `panels/dom.js` | Tiny DOM control helpers (`el`, `section`, `button`, `slider`, `select`, `checkbox`, `badge`), resolved through `container.ownerDocument` so panel modules stay importable in Node. |
 | `panels/command-deck.js` | Engine target/throttle, ignite/shutdown, gimbal, arm-gated stage/fairing separation, leg deploy, grid-fin collective and RCS. |
 | `panels/fueling.js` | Master load plus one slider per tank, with wet/propellant/dry mass totals. |
@@ -277,7 +281,12 @@ Node-only file I/O is confined to `src/sim/runner-node.js`, `src/world/sites-nod
 | `panels/time-controls.js` | Clock, play/pause, single-tick step, ten time-scale buttons, event-stopped fast-forward and quicksave/quickload JSON. |
 | `panels/camera-view.js` | Nine camera modes, local/planet view, focus body, quality preset/knobs and the six debug overlays. |
 | `panels/cheat-scenario.js` | Vehicle/scenario switch, teleport, circular/elliptic orbit set and instant fuel — all routed through `src/sim/cheat.js`. |
-| `panels/index.js` | `DEFAULT_PANELS` and `registerDefaultPanels(registry)`. |
+| `panels/telemetry.js` | S19 Flight/Orbit/Vehicle readouts from recorder channels via `formatMetric`. |
+| `panels/graphs.js` | S19 multi-channel canvas plot with channel pills, All/30/60/180 s windows and a latest-value legend. |
+| `panels/bodies.js` | S19 live per-body cards (role, altitude, speed, mass, propellant, contact, orbit) plus Focus/Follow/Onboard camera actions. |
+| `panels/timeline.js` | S19 category-filtered event log with `T+` badges and recorder CSV/CSV+units/JSON export + clear. |
+| `panels/glossary.js` | S19 searchable aerospace glossary. |
+| `panels/index.js` | `DEFAULT_PANELS` (11 panels) and `registerDefaultPanels(registry)`. |
 
 ### `tools`
 
@@ -320,6 +329,14 @@ articulation, master-fuel mass update, event-stopped fast-forward feeding planet
 quicksave→quickload hash identity, audited cheats + scenario reload clearing `cheated`, and the two
 S17 carryovers (droneship ground sites, `velocityArrow.setLength`). It runs fully headless (UI core
 has no DOM).
+`tests/ui/s19.test.mjs` adds the S19 suite (6 tests): idempotent 12-channel recorder registration with
+finite guards on pad/orbit/hyperbolic states and byte-identical CSV/JSON latest-row values,
+graph windowing/downsampling/flat-line bounds/viewport mapping, body cards + watcher auto-opening the
+bodies panel on separation (with `followBody` focus/camera), timeline category/search filtering and
+LF CSV export, and 16+ glossary terms with search plus safe metric formatting. A sixth test mounts
+`mountControlRoom` against a tiny headless DOM stub and asserts the topbar, all 11 panels
+(head/tools/body), telemetry rows, body-card metrics, graph pills and the phone sheet title are
+really attached (the G22 regression guard). The pure core stays fully headless.
 
 ---
 
@@ -477,12 +494,13 @@ Done and verified:
 | S16 | Three.js render core (`src/render/*`): double-precision floating origin, quality presets, data-driven procedural rocket meshes with staged multi-body spawning, pressure-aware plumes and RCS puffs, WGS84 Earth + GLSL atmosphere + seeded stars + ephemeris Sun/Moon + local ground patch, engineering overlays, and a master engine. Three.js is injected, never imported, so 6 acceptance tests run headless against a stub. `web/s16-preview.html` is an interactive verification page. S15 carryovers applied: scenario aero binding and free root-anchor teleport. L8/G19–G21 fixes: Earth placed through the floating origin, plume/nozzle axes, staging plume reattachment, radial grid fins, gimbal axes and live quality propagation. |
 | S17 | Cameras and planet view: `orbit-math.js` (pure Float64 osculating two-body Kepler solver, ellipse/hyperbola sampling, radial guard, Ap/Pe and atmosphere/ground intersections), `cameras.js` (nine modes with local/planet zoom envelopes and pointer/wheel controls) and `planet-view.js` (local/planet visibility, per-body orbit lines, focus markers, bounded ECI trails, fast-forward `recordSample`, distance-scaled velocity arrow). `scene.js` wires both while keeping the S16 API. 5 acceptance tests in `tests/render/s17.test.mjs` against the shared zero-dep `tests/render/three-stub.mjs`; S16 stays 6/6. |
 | S18 | Full mission-control UI: `panel-registry.js` (typed `UiError`, validated panel specs), `layouts.js` (dock/float/collapse/visibility/reorder, five workspace presets, phone mode + sheet, versioned JSON, storage), `controller.js` (bus-routed command deck, fueling, environment, time/fast-forward, quicksave/quickload, camera/quality, audited cheats, scenario switching), six panels, dark `theme.css`, responsive `dom-shell.js` and `web/sim-full.html`. Manual commands are `source: 'manual'`; cheats only via `src/sim/cheat.js`. 11 headless tests in `tests/ui/s18.test.mjs`. S17 carryovers: droneship ground sites and `velocityArrow.setLength`. |
+| S19 | Telemetry & analysis suite: `telemetry-store.js` (12 recorder channels with active-body resolution and finite guards, body cards/watcher, timeline filters), `graph-math.js` (window/downsample/bounds/viewport), `glossary-data.js` (16 terms), five panels (telemetry, graphs, bodies, timeline, glossary), controller telemetry/export surface, body-watcher auto-open and recorder CSV/JSON exports. 6 headless tests in `tests/ui/s19.test.mjs` (including the G22 DOM mount regression); S18 stays 11/11. |
 
 Next:
 
 | Step | Scope (not yet implemented) |
 | --- | --- |
-| S19–S22 | Telemetry/graphs/multi-body cards/event timeline, fleet pages, scenery, S22 validation and the locked 1:1 photorealistic overhaul. |
+| S20–S22 | Fleet pages, scenery, S22 validation and the locked 1:1 photorealistic overhaul. |
 
 The S11 hooks (`commands`, `actuators`, `feed`, `events`, `recorder`) are now populated by
 `src/sim/session.js` when a flight session is created; without a session they remain empty injection
@@ -564,6 +582,13 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
   not a full touch gesture language. `dom-shell.js` is the only DOM boundary; the core
   (`panel-registry`, `layouts`, `controller`) stays Node-testable. `web/sim-full.html` is a
   verification page and, like `s16-preview.html`, is not mirrored to the bridge.
+- S19 analysis limits: telemetry is sampled on the recorder grid (default 10 Hz), so the HUD shows
+  the newest sampled row between ticks; body cards and graphs read the same recorder/bodies, never a
+  separate store. Per-body propellant is attributed by stage domain from the single vehicle feed, so
+  simultaneous bodies sharing one domain split that pool conceptually rather than modelling separate
+  plumbing. `accelG` is an inertial velocity-difference estimate (no force accumulator is exposed),
+  graphs normalise each channel independently, and the glossary/timeline are UI read models. Export
+  is recorder CSV/JSON only; no binary or cloud telemetry sink exists.
 - G12–G14 at this snapshot: a promoted `shroudedAeroSurface` is the same primitive geometry that was
   built while the part was enclosed (no claim is made about how the real skirt/adapter is loaded at
   angle of attack); engine throttle is commanded from `burns[].consumeFraction` but the engine model
@@ -622,3 +647,9 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
     are read-only, that the headless core has no DOM dependency while `dom-shell.js` has no physics,
     that layout JSON is version-checked, and that `loadScenario` fully resets runtime state
     (paused, time scale, wind/ISA, `cheated`).
+16. **S19 telemetry & analysis** (`src/ui/{telemetry-store,graph-math,glossary-data}.js` and the five
+    panels): that every channel and export still reads `session.recorder` (no duplicate store), that
+    all getters are finite-guarded on pad/radial/hyperbolic states, that channel registration is
+    idempotent and re-runs on a fresh `loadScenario` recorder, that graph downsampling keeps first and
+    last samples and bounds never divide by zero, that body cards/watcher auto-open on separation, and
+    that CSV/JSON headers and latest-row values match `getTelemetryChannels`/`getTelemetryLatest`.
