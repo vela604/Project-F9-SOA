@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>F9 · S21 Minimal Launch</title>
+  <link rel="stylesheet" href="../src/ui/minimal.css" />
+  <style>
+    html, body { height: 100%; margin: 0; background: #05070a; }
+  </style>
+</head>
+<body>
+  <canvas id="view" class="minimal-canvas"></canvas>
+  <div id="ui"></div>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createScenario } from '../src/sim/scenarios.js';
+    import { createSitesRegistry } from '../src/world/sites.js';
+    import { createEphemeris } from '../src/world/ephemeris.js';
+    import { createRenderEngine } from '../src/render/scene.js';
+    import { createMissionController } from '../src/ui/controller.js';
+    import { mountMinimalShell } from '../src/ui/minimal-shell.js';
+    import { loadLaunchHandoff, createControllerFromHandoff } from '../src/ui/fleet/mission-store.js';
+
+    const canvas = document.getElementById('view');
+    const root = document.getElementById('ui');
+
+    async function readJson(url) {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+      return response.json();
+    }
+
+    const safeStorage = {
+      getItem(key) { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
+      setItem(key, value) { try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ } },
+    };
+
+    const [vehicles, structuresFile, sitesFile] = await Promise.all([
+      readJson('../data/vehicles/f9-vehicles.json'),
+      readJson('../data/parts/f9b5-structures.json'),
+      readJson('../data/sites.json'),
+    ]);
+    const data = { vehicles, structures: structuresFile.parts };
+    const sites = createSitesRegistry(sitesFile);
+    const ephemeris = createEphemeris();
+
+    let engine;
+    try {
+      engine = createRenderEngine({
+        THREE,
+        canvas,
+        quality: 'high',
+        ephemeris,
+        sites,
+        sceneryOptions: { enabled: true, showoffVehicles: true, cullAltitudeM: 150000 },
+      });
+    } catch (error) {
+      document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;inset:60px 10px auto;z-index:99;color:#ff8787;white-space:pre-wrap">${String(error?.message ?? error)}</pre>`);
+      throw error;
+    }
+
+    const launch = new URLSearchParams(location.search).get('launch');
+    let controller, scenario, missionTitle;
+
+    if (launch === '1') {
+      const handoff = loadLaunchHandoff(safeStorage);
+      controller = createControllerFromHandoff(handoff, { sites, renderEngine: engine });
+      missionTitle = `FALCON 9 · ${String(handoff.missionName ?? 'LAUNCH').toUpperCase()}`;
+    } else {
+      scenario = createScenario('pad-ready', { data, sites, vehicleId: 'f9b5' });
+      controller = createMissionController({ scenario, data, sites, renderEngine: engine });
+      missionTitle = 'FALCON 9 · LAUNCH';
+    }
+
+    engine.setCameraMode('cinematic');
+    engine.setFocusBody(controller.session.activeBodyId ?? scenario?.body?.id ?? null);
+    engine.sync(controller.sim, controller.session);
+
+    const shell = mountMinimalShell({
+      root,
+      controller,
+      renderEngine: engine,
+      initialMissionTitle: missionTitle,
+    });
+
+    const resize = () => {
+      engine.resize(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight);
+    };
+    window.addEventListener('resize', resize);
+    resize();
+
+    let last = performance.now();
+    function frame(now) {
+      const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
+      last = now;
+      controller.advanceFrame(dt, { sync: false });
+      engine.sync(controller.sim, controller.session);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+
+    window.simMinimal = { THREE, engine, controller, shell, scenario };
+  </script>
+</body>
+</html>

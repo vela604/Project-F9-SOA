@@ -33,6 +33,40 @@ function humanize(value) {
 }
 
 /**
+ * Read current form values. `<select>` inputs (enum/ref parameters) keep their string ids; only
+ * numeric inputs are coerced so a catalog id such as `al-li-2195` never becomes `NaN`.
+ */
+function readFormValues(inputs) {
+  const values = {};
+  for (const [key, input] of inputs) {
+    if (input.type === 'checkbox') values[key] = input.checked;
+    else if (input.tagName === 'SELECT') values[key] = input.value === '' ? undefined : input.value;
+    else values[key] = input.value === '' ? undefined : Number(input.value);
+  }
+  return values;
+}
+
+/**
+ * Clone a part definition's schema and refresh each spec's `default` with the validated SI value.
+ * Schema specs are never replaced by bare numbers: `{ ...spec, default }` keeps type/unit/min/max.
+ */
+function withUpdatedDefaults(definition, values) {
+  const raw = definition.params;
+  const params = {};
+  if (raw && Array.isArray(raw.keys) && raw.params) {
+    for (const key of raw.keys) {
+      const spec = raw.params[key];
+      params[key] = { ...spec, default: Object.hasOwn(values, key) ? values[key] : spec.default };
+    }
+    return { ...definition, params: { params, keys: [...raw.keys] } };
+  }
+  for (const [key, spec] of Object.entries(raw ?? {})) {
+    params[key] = { ...spec, default: Object.hasOwn(values, key) ? values[key] : spec.default };
+  }
+  return { ...definition, params };
+}
+
+/**
  * Mount the Fleet page into `root`.
  * @param {object} options
  * @param {Element} options.root  container element
@@ -89,6 +123,9 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
   });
   const controlRoomLink = appendEl(navActions, 'a', {
     class: 'ui-button ui-small', href: 'sim-full.html', text: 'Control Room →',
+  });
+  const minimalLink = appendEl(navActions, 'a', {
+    class: 'ui-button ui-small', href: 'sim-minimal.html', text: 'Minimal →',
   });
 
   exportBtn.addEventListener('click', () => {
@@ -176,7 +213,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
         appendEl(row, 'span', { class: 'fleet-muted', text: `· ${def.kind ?? 'structure'}` });
         row.addEventListener('click', () => {
           selectedPartId = id;
-          renderPartsSlide();
+          renderSlide('parts');
         });
       }
     }
@@ -203,7 +240,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
         store.savePart({ ...source, id: newId, name: newName ?? newId });
         selectedPartId = newId;
         flash('part created', 'accent');
-        renderPartsSlide();
+        renderSlide('parts');
       } catch (error) {
         flash(`create failed: ${error.message}`, 'danger');
       }
@@ -261,47 +298,38 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
       const errOut = appendEl(right, 'div', { class: 'fleet-error' });
 
       saveBtn.addEventListener('click', () => {
-        const rawValues = {};
-        for (const [key, input] of inputs) {
-          if (input.type === 'checkbox') rawValues[key] = input.checked;
-          else rawValues[key] = input.value === '' ? undefined : Number(input.value);
-        }
+        const rawValues = readFormValues(inputs);
         try {
           const result = validatePartParams(def, rawValues, { useDisplayUnits: true });
           if (!result.ok) {
             errOut.textContent = result.errors.map((e) => e.message).join(' · ');
             return;
           }
-          const next = { ...def, id: def.id, params: { ...def.params, ...result.values } };
-          store.savePart(next);
+          store.savePart(withUpdatedDefaults(def, result.values));
           errOut.textContent = '';
           flash('part saved', 'accent');
-          renderPartsSlide();
+          renderSlide('parts');
         } catch (error) {
           errOut.textContent = String(error?.message ?? error);
         }
       });
 
       resetBtn.addEventListener('click', () => {
-        renderPartsSlide();
+        renderSlide('parts');
       });
 
       delBtn.addEventListener('click', () => {
         store.resetPart(selectedPartId);
         selectedPartId = null;
         flash('part deleted', 'danger');
-        renderPartsSlide();
+        renderSlide('parts');
       });
 
       /* preview */
       const preview = appendEl(right, 'div', { class: 'fleet-preview' });
       appendEl(preview, 'b', { text: 'Mass Preview' });
       try {
-        const rawValues = {};
-        for (const [key, input] of inputs) {
-          if (input.type === 'checkbox') rawValues[key] = input.checked;
-          else rawValues[key] = input.value === '' ? undefined : Number(input.value);
-        }
+        const rawValues = readFormValues(inputs);
         const pv = previewPartMass(def, rawValues);
         if (pv.ok) {
           appendEl(preview, 'div', { text: `mass: ${humanize(pv.massKg)} kg` });
@@ -348,7 +376,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
     vehicleSelect.addEventListener('change', () => {
       selectedVehicleId = vehicleSelect.value;
       selectedItemId = null;
-      renderStackSlide();
+      renderSlide('stack');
     });
 
     const cloneBtn = appendEl(left, 'button', {
@@ -362,7 +390,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
         store.cloneVehicle(selectedVehicleId, newId, newName);
         selectedVehicleId = newId;
         flash('vehicle cloned', 'accent');
-        renderStackSlide();
+        renderSlide('stack');
       } catch (error) {
         flash(`clone failed: ${error.message}`, 'danger');
       }
@@ -405,7 +433,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
         const next = mutateStack(store.getVehicle(selectedVehicleId), action);
         store.saveVehicle(next);
         flash('stack updated', 'accent');
-        renderStackSlide();
+        renderSlide('stack');
       } catch (error) {
         flash(`stack error: ${error.message}`, 'danger');
       }
@@ -485,7 +513,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
     appendEl(row, 'span', { class: 'fleet-muted', text: ` · ${node.partKind} · ${node.stage ?? '–'}` });
     row.addEventListener('click', () => {
       selectedItemId = node.id;
-      renderStackSlide();
+      renderSlide('stack');
     });
     if (node.attachments.length > 0) {
       const sub = appendEl(row, 'div', { class: 'fleet-stack-sub' });
@@ -518,7 +546,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
       appendEl(row, 'span', { class: 'fleet-muted', text: `· ${humanize(spec.massKg)} kg · ${humanize(spec.radiusM)} m r · ${humanize(spec.lengthM)} m l` });
       row.addEventListener('click', () => {
         selectedPayloadId = id;
-        renderPayloadsSlide();
+        renderSlide('payloads');
       });
     }
 
@@ -527,7 +555,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
     });
     newBtn.addEventListener('click', () => {
       selectedPayloadId = null;
-      renderPayloadsSlide();
+      renderSlide('payloads');
     });
 
     if (selectedPayloadId) {
@@ -568,7 +596,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
             description: descIn.value,
           });
           flash('payload saved', 'accent');
-          renderPayloadsSlide();
+          renderSlide('payloads');
         } catch (error) {
           flash(`save failed: ${error.message}`, 'danger');
         }
@@ -578,7 +606,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
         store.deletePayload(selectedPayloadId);
         selectedPayloadId = null;
         flash('payload deleted', 'danger');
-        renderPayloadsSlide();
+        renderSlide('payloads');
       });
     } else {
       appendEl(right, 'div', { class: 'fleet-muted', text: 'select a payload to edit, or click New Payload' });
@@ -608,7 +636,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
       appendEl(row, 'span', { class: 'fleet-muted', text: ` · ${spec.vehicleId} → ${spec.siteId}` });
       row.addEventListener('click', () => {
         selectedMissionId = id;
-        renderMissionsSlide();
+        renderSlide('missions');
       });
     }
 
@@ -617,7 +645,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
     });
     newBtn.addEventListener('click', () => {
       selectedMissionId = null;
-      renderMissionsSlide();
+      renderSlide('missions');
     });
 
     if (selectedMissionId) {
@@ -697,7 +725,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
             },
           });
           flash('mission saved', 'accent');
-          renderMissionsSlide();
+          renderSlide('missions');
         } catch (error) {
           flash(`save failed: ${error.message}`, 'danger');
         }
@@ -707,7 +735,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
         store.deleteMission(selectedMissionId);
         selectedMissionId = null;
         flash('mission deleted', 'danger');
-        renderMissionsSlide();
+        renderSlide('missions');
       });
 
       /* Fly This */

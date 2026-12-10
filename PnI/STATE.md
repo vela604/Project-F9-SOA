@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S20 — Fleet pages: parts editor, stack builder, payloads, missions & "Fly This" (implemented; targeted suite green)
+**Current step:** S21 — Base scenery & SpaceX-minimal pro launching page (implemented; targeted suite green)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -35,7 +35,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S18    Full-control UI framework                        done
   S19    Telemetry, graphs, body cards, timeline, glossary   done
   S20    Fleet pages                                      done
-  S21    Base scenery & sim-minimal                       todo
+  S21    Base scenery & sim-minimal                      done
   S22    Validation & M1 exit                             todo
 
 Status values: `todo` · `in-progress` · `done` · `blocked`.
@@ -158,6 +158,24 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     point (plus a `Fleet` link in the mission-control top bar).
     `tests/ui/s20.test.mjs` 9/9 headless, including a DOM-stub
     `mountFleetPage` regression; S18 stays 11/11 and S19 6/6.
+-   **S21:** Base scenery & SpaceX-minimal page:
+    `src/render/scenery.js` (data-driven launch pads with
+    apron/pedestal/strongback/4 masts/tank farm/toggleable showoff
+    Falcon, landing zones with painted target rings + X + floodlights,
+    heading-aligned droneships with deck target/containers/blast shield;
+    floating-origin placement, site-heading orientation and 150 km
+    altitude culling) wired into `scene.js` (`scenery`,
+    `setSceneryOptions`/`getSceneryOptions`, `scenerySites` in stats);
+    `src/ui/minimal-shell.js` + `src/ui/minimal.css` +
+    `web/sim-minimal.html` (full-bleed broadcast page: one-click Launch,
+    seven cameras, quality, Local/Planet, scenery/showoff toggles, HUD
+    collapse + restore, SPEED/ALTITUDE/T±clock/phase and six milestone
+    pills; `?launch=1` handoff) and `Minimal` links in the control room
+    and fleet pages. S20 carryover fixes: row clicks re-render through
+    `renderSlide(...)` (no duplicate panels), `<select>` catalog ids stay
+    strings and Save Part clones schema specs instead of overwriting
+    them. `tests/render/s21.test.mjs` 5/5 headless; S16 6/6, S17 5/5,
+    S20 9/9 stay green.
 -   **S22 deliverable (locked, do not implement before S22):** see
     `### Locked S22 Deliverables` below.
 
@@ -614,6 +632,13 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-11 · S21 · Base scenery & SpaceX-minimal pro launching page
+
+Did: added `src/render/scenery.js` — data-driven base scenery for every site in `data/sites.json` (no hardcoded ids): launch pads (38 m apron, pedestal + flame trench, 66 m strongback, 4×78 m lightning masts, LOX/RP-1 tank farm and a toggleable static showoff Falcon), landing zones (45 m pad, painted 34 m target ring, central X, four floodlights) and droneships (91×52×4.5 m barge, four hazard deck strips, deck target ring + X, four corner containers, aft blast shield) — placed through the floating origin, oriented from the site ENU basis + heading (local X = East′, Y = Up′, Z = -North′), culled above 150 km and disposed cleanly. Wired it into `src/render/scene.js` (`scenery`, `setSceneryOptions`/`getSceneryOptions`, `scenerySites` in `getStats`, quality propagation, dispose). Added `src/ui/minimal-shell.js`, `src/ui/minimal.css` and `web/sim-minimal.html`: the full-bleed SpaceX-broadcast page with a brand strip, a compact control pill (play/pause, one-click Launch → ignite + clamp release, stage separation, legs, seven cameras, Local/Planet, quality, scenery/showoff toggles, HUD collapse + floating restore, Control Room/Fleet links) and the bottom telemetry bar (SPEED km/h + m/s, ALTITUDE km + m, T+/T- clock, phase pill, six milestone pills lit from the event log). `sim-minimal.html` supports the `?launch=1` fleet handoff. Added `Minimal` links to `dom-shell.js` and `fleet-shell.js`. Applied the three S20 carryovers: handlers re-render via `renderSlide(...)` so panels never duplicate, `<select>` catalog ids are preserved as strings, and Save Part clones schema specs while only updating `default`.
+Files: `src/render/{scenery,scene}.js`, `src/ui/{minimal-shell,minimal.css,dom-shell}.js`, `src/ui/fleet/fleet-shell.js`, `web/sim-minimal.html`, `tests/render/s21.test.mjs`, `ARCHITECTURE_MAP.md`, `PnI/STATE.md`.
+Tests: `node tests/run.mjs s21` 5/5; final chained s16 6/6 + s17 5/5 + s20 9/9 + s21 5/5; `npm run check` constants 102 files / 0 problems, boundaries 96 files / 0 problems; `npm run bridge:sync` 186 mirrored files. Full `npm test` not run per the mobile speed rule. Not committed until Gemini clears `[L15]`.
+Next: Gemini review of `[L15]`, then S22 validation & M1 exit.
 
 ### 2026-12-10 · S20 · Fleet pages: parts editor, stack builder, payloads, missions & "Fly This"
 

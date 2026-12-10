@@ -1,8 +1,8 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `999cf63` ("S20 fleet pages") + `dfdc856` ("S20 cleanup: unified `FleetError`, data-driven fleet store, DOM mount regression, docs").
-**Mirror:** regenerated with `npm run bridge:sync` (182 mirrored files; see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
-**Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s19 && node tests/run.mjs s20` all green (S19 6/6, S20 9/9), `npm run check` constants 100 files / 0 problems, boundaries 94 files / 0 problems. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
+**Snapshot:** branch `project-z`, commit `2f18b1a` ("S20 docs pin") + the S21 working tree (base scenery + SpaceX-minimal page; uncommitted until `[L15]` clears).
+**Mirror:** regenerated with `npm run bridge:sync` (186 mirrored files; see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
+**Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s16 && node tests/run.mjs s17 && node tests/run.mjs s20 && node tests/run.mjs s21` all green (S16 6/6, S17 5/5, S20 9/9, S21 5/5), `npm run check` constants 102 files / 0 problems, boundaries 96 files / 0 problems. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
 
 This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
 
@@ -70,11 +70,12 @@ Project-F9-SOA/
 │   │                              vehicle aero, report
 │   ├── render/                    S16–S17 view layer: floating origin, quality presets, procedural
 │   │                              vehicle meshes, plumes, Earth/sky, debug overlays, nine-camera
-│   │                              rig, local/planet view, osculating orbit math, engine
+│   │                              rig, local/planet view, osculating orbit math, engine, and the
+│   │                              S21 data-driven base scenery (pads, landing zones, droneships)
 │   ├── ui/                        S18–S19 mission-control UI: headless panel registry, layout
 │   │                              manager (five presets, phone mode, JSON), command router,
 │   │                              telemetry/graph/glossary core, eleven panels, dark theme,
-│   │                              responsive DOM shell
+│   │                              responsive DOM shell, S21 SpaceX-minimal broadcast shell
 │   │                              └── fleet/               S20 fleet pages: parts editor, stack
 │   │                                                  builder, payloads, missions, launch handoff
 │   └── sim/                      state, fixed-tick core, aero binding, bus, events, recorder,
@@ -87,6 +88,7 @@ Project-F9-SOA/
 ├── web/
 │   ├── s16-preview.html           standalone Three.js verification page (`npm run serve`)
 │   ├── fleet.html                 S20 fleet workspace: parts / stack / payloads / missions
+│   ├── sim-minimal.html           S21 SpaceX-minimal broadcast launch page (`?launch=1` handoff)
 │   └── sim-full.html              S18 mission-control page: loads the six panels + engine
 ├── tests/                         mirror of src structure + shared harness/helpers
 ├── tools/                         checkers, integrator measurement, static server, lexer
@@ -147,7 +149,11 @@ Key concrete edges:
 - `ui/*` (S18) is the outermost layer: it may import `config`, `math`, `frames`, `world`, `parts`,
   `vehicle`, `sim`, `render` and other `ui` files. Nothing imports `ui`, and the headless core
   (`panel-registry.js`, `layouts.js`, `controller.js`) has no DOM/window dependency — only
-  `dom-shell.js` and the panel render functions touch the document, and only at call time.
+  `dom-shell.js`, the panel render functions, `fleet-shell.js` and `minimal-shell.js` touch the
+  document, and only at call time.
+- `render/scenery.js` (S21) is part of the render layer: it may import `frames` and `sim/events`
+  (for `measureBody`) and receives `THREE` by injection. It is read-only on `sim.state` and never
+  imports `ui`; `check-boundaries` enforces both directions.
 
 Node-only file I/O is confined to `src/sim/runner-node.js`, `src/world/sites-node.js` and `tools/`.
 
@@ -263,7 +269,8 @@ Node-only file I/O is confined to `src/sim/runner-node.js`, `src/world/sites-nod
 | `plume.js` | Additive two-layer engine plumes (hot core + expanding outer cone) driven by `massFlowFraction × deliveredFraction` and ambient pressure, deterministic tick flicker, plus RCS cold-gas puffs. |
 | `earth-sky.js` | WGS84 Earth sphere, GLSL Fresnel atmosphere, seeded starfield, ephemeris Sun/Moon, sun/hemisphere/ambient lights, and a near-ground ocean/pad patch aligned with the local geodetic up. |
 | `debug-overlays.js` | Six toggles (COM, body axes, velocity, thrust, aero, wireframe) with colour-coded arrows/markers. |
-| `scene.js` | `createRenderEngine`: `WebGLRenderer` with a logarithmic depth buffer, `Scene`, `PerspectiveCamera`, floating origin, vehicle/plume/earth/overlay managers, the S17 camera rig and planet view. `sync`/`setFocusBody`/`setQuality`/`setOverlays`/`setCameraMode`/`setViewMode`/`getOrbitElements`/`resize`/`getStats`/`dispose`; the S16 surface stays backward compatible. |
+| `scene.js` | `createRenderEngine`: `WebGLRenderer` with a logarithmic depth buffer, `Scene`, `PerspectiveCamera`, floating origin, vehicle/plume/earth/overlay managers, the S17 camera rig, planet view and the S21 scenery manager. `sync`/`setFocusBody`/`setQuality`/`setOverlays`/`setCameraMode`/`setViewMode`/`getOrbitElements`/`setSceneryOptions`/`getSceneryOptions`/`resize`/`getStats`/`dispose`; the S16/S17 surface stays backward compatible. |
+| `scenery.js` | S21 data-driven base scenery: walks `sites.sites` and builds each site by `site.type` — launch pads (38 m apron, pedestal + flame trench, 66 m strongback, 4×78 m lightning masts, tank farm, toggleable showoff Falcon), landing zones (45 m pad, painted 34 m ring, central X, 4 floodlights) and droneships (91×52×4.5 m barge, hazard deck strips, deck target ring + X, 4 containers, blast shield). Groups are placed through the floating origin, oriented by the site ENU basis + heading (local X = East′, Y = Up′, Z = -North′) and culled above `cullAltitudeM`. `update`/`setOptions`/`getOptions`/`setQuality`/`getSiteGroup`/`listSiteIds`/`dispose`. Injected `THREE`, read-only on `sim.state`. |
 
 ### `src/ui` (S18–S19 mission-control layer)
 
@@ -300,6 +307,13 @@ Node-only file I/O is confined to `src/sim/runner-node.js`, `src/world/sites-nod
 | `mission-store.js` | S20 fleet catalogue: `createFleetStore` (custom parts, vehicles, payloads and missions over the shipped `baseData`), `listStructures`/`listVehicles`/`getTemplates` (shipped catalogue + custom overrides), `resolveVehicleData` (merges custom data for the sim), `buildLaunchHandoff`/`saveLaunchHandoff` (versioned `f9soa.launch.v1` bundle), `loadLaunchHandoff`/`createControllerFromHandoff` (the `?launch=1` entry point) and JSON export/import. No DOM. |
 | `fleet-shell.js` | S20 DOM shell: `mountFleetPage` renders the four slides — Parts Editor, Stack Builder, Payloads, Missions — plus the nav bar (slide tabs, Export/Import JSON), flash messages and the "Fly This" launch button. Returns `{ root, setSlide, destroy, currentSlide }`. It is the only S20 module that touches the DOM. |
 | `fleet.css` | Fleet page styling: nav/tabs, two-column panels, part forms, stack tree, payload/mission cards and the flash banner. |
+
+### `src/ui` S21 additions
+
+| File | Responsibility |
+| --- | --- |
+| `minimal-shell.js` | S21 `mountMinimalShell({ root, controller, renderEngine, initialMissionTitle })`: the full-bleed SpaceX-broadcast launch page. Top-left brand strip (mission title, vehicle badge, hidden CHEATED badge), top-right control pill (play/pause, one-click Launch → `ignite` + `releaseClamps`, stage separation, legs, seven camera modes, Local/Planet, four quality presets, scenery/showoff toggles, HUD collapse, links to Control Room and Fleet) and the bottom telemetry bar (SPEED km/h + m/s, ALTITUDE km + m, T+/T- clock, phase pill, six milestone pills lit from `session.events`). All flight actions route through the controller as manual bus commands. Returns `{ refresh, setHudVisible, isHudVisible, destroy }`. |
+| `minimal.css` | S21 broadcast theme: obsidian glass overlays (`rgba(8,11,16,0.72)` + `backdrop-filter`), 1px hairlines, tabular-mono readouts, a single cyan accent, a floating HUD restore button and phone-first responsive stacking. |
 
 ### `tools`
 
@@ -357,6 +371,14 @@ payloads, missions, JSON export/import), the versioned launch handoff (`f9soa.la
 `sim-full.html?launch=1` → `createControllerFromHandoff`) and a headless DOM-stub mount regression
 that asserts all four slides, their panel bodies, the schema form inputs, the stack tree, the payload
 and mission cards and the "Fly This" handler are really attached.
+`tests/render/s21.test.mjs` adds the S21 suite (5 tests): data-driven scenery construction for every
+site (pads with strongback/masts/tank farm/showoff, landing-zone target rings/X/floodlights,
+droneship hull/hazard strips/containers/blast shield), floating-origin placement + heading alignment +
+altitude culling through `engine.sync`/`setSceneryOptions`/`dispose`, the minimal broadcast shell
+mounted against the fake DOM (brand/controls/telemetry bar, manual Launch commands, quality/camera/
+scenery/showoff/HUD switches), the S20 carryover regression (no duplicate slide panels, `<select>`
+catalog ids survive Save Part), and governance (scenery injects `THREE`, never imports `ui`, never
+writes `sim.state`; the three `web/` pages link to one another).
 
 ---
 
@@ -516,12 +538,13 @@ Done and verified:
 | S18 | Full mission-control UI: `panel-registry.js` (typed `UiError`, validated panel specs), `layouts.js` (dock/float/collapse/visibility/reorder, five workspace presets, phone mode + sheet, versioned JSON, storage), `controller.js` (bus-routed command deck, fueling, environment, time/fast-forward, quicksave/quickload, camera/quality, audited cheats, scenario switching), six panels, dark `theme.css`, responsive `dom-shell.js` and `web/sim-full.html`. Manual commands are `source: 'manual'`; cheats only via `src/sim/cheat.js`. 11 headless tests in `tests/ui/s18.test.mjs`. S17 carryovers: droneship ground sites and `velocityArrow.setLength`. |
 | S19 | Telemetry & analysis suite: `telemetry-store.js` (12 recorder channels with active-body resolution and finite guards, body cards/watcher, timeline filters), `graph-math.js` (window/downsample/bounds/viewport), `glossary-data.js` (16 terms), five panels (telemetry, graphs, bodies, timeline, glossary), controller telemetry/export surface, body-watcher auto-open and recorder CSV/JSON exports. 6 headless tests in `tests/ui/s19.test.mjs` (including the G22 DOM mount regression); S18 stays 11/11. |
 | S20 | Fleet pages: `src/ui/fleet/part-editor.js` (schema-driven fields, validation, live mass/COM preview, shared `FleetError`), `stack-editor.js` (stack tree, immutable mutations, payload injection, live mass/TWR/Δv evaluation), `mission-store.js` (custom parts/vehicles/payloads/missions, JSON export/import, versioned `f9soa.launch.v1` handoff and `createControllerFromHandoff`), `fleet-shell.js` (four-slide DOM shell: Parts Editor, Stack Builder, Payloads, Missions + "Fly This"), `fleet.css`, `web/fleet.html` and the `sim-full.html?launch=1` entry point. 9 headless tests in `tests/ui/s20.test.mjs`; S18 stays 11/11 and S19 6/6. |
+| S21 | Base scenery & SpaceX-minimal page: `src/render/scenery.js` (data-driven launch pads with strongback/masts/tank farm/showoff, landing zones with painted target rings, heading-aligned droneships, floating-origin placement and altitude culling) wired into `scene.js`; `src/ui/minimal-shell.js` + `src/ui/minimal.css` + `web/sim-minimal.html` (full-bleed broadcast page: one-click Launch, camera/quality/scenery/HUD controls, SPEED/ALTITUDE/clock/milestone bar, `?launch=1` fleet handoff); `Minimal` links in the control room and fleet pages; S20 carryover fixes (no duplicate slide panels, string select ids, schema-safe Save Part). 5 headless tests in `tests/render/s21.test.mjs`. |
 
 Next:
 
 | Step | Scope (not yet implemented) |
 | --- | --- |
-| S21–S22 | Base scenery & sim-minimal, S22 validation and the locked 1:1 photorealistic overhaul. |
+| S22 | Validation & M1 exit, including the locked 1:1 photorealistic Falcon 9 + Earth overhaul. |
 
 The S11 hooks (`commands`, `actuators`, `feed`, `events`, `recorder`) are now populated by
 `src/sim/session.js` when a flight session is created; without a session they remain empty injection
@@ -629,6 +652,16 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
   storage key: it does not start a mission in place, and the receiving page rebuilds the scenario
   rather than restoring a live flight session. `web/fleet.html` is a verification page and, like
   `s16-preview.html` and `sim-full.html`, is not mirrored to the bridge.
+- S21 scenery & minimal-page limits: scenery is art-directed, data-driven geometry, not a surveyed
+  site model — apron/strongback/mast dimensions are representative, and droneships use the 91×52 m
+  deck defaults because `data/sites.json` carries no per-ship deck dimensions yet. `showoffVehicles`
+  draws a lightweight static Falcon silhouette, not a built physics-capable vehicle. Heading alignment
+  uses `THREE.Matrix4.makeBasis` in a real browser and a pure Up-alignment quaternion when `Matrix4`
+  is unavailable (the headless stub), so tests prove placement/heading data and the Up basis, not the
+  exact in-browser heading quaternion. Scenery is culled above 150 km; cloud/debris layers and distant
+  terrain are out of scope. The minimal shell reads telemetry at the recorder grid (~10 Hz) and
+  formats it for the bar; milestone pills are event-log lights, not a mission-phase model.
+  `web/sim-minimal.html` is a verification page and, like the other `web/` pages, is not mirrored.
 
 ---
 
@@ -692,3 +725,10 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
     handoff payload is the same data the sim rebuilds from (no second source of truth), that the
     shared `FleetError` is the single error type across the fleet layer, and that `fleet-shell.js` is
     the only DOM boundary in the fleet layer.
+18. **S21 scenery & minimal page** (`src/render/scenery.js`, `src/ui/minimal-shell.js`): that the
+    site ENU basis + heading rotation is right-handed and flush with the WGS84 surface, that site
+    placement goes through the floating origin (no Float32 jitter), that altitude culling cannot
+    leave a stale visible group, that `setOptions` visibility is applied without rebuilding geometry,
+    that scenery never writes `sim.state`, that every minimal-shell flight action routes through
+    `controller` as a manual bus command (never a direct body/engine write), and that the `?launch=1`
+    handoff path on `sim-minimal.html` uses the same controller/scenario rebuild as `sim-full.html`.

@@ -1,0 +1,304 @@
+/**
+ * S21 SpaceX-minimal broadcast theme.
+ *
+ * Full-bleed 3D canvas, obsidian glass overlays, crisp hairlines, tabular-mono readouts and a
+ * single cyan accent. Designed phone-first: the control pill wraps and the bottom bar stacks.
+ */
+
+.minimal-root {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  background: #05070a;
+  color: #f4f7fa;
+  font-family: "Inter", "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+  pointer-events: none;
+}
+
+.minimal-canvas {
+  position: fixed;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.minimal-root canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.minimal-hud {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+
+.minimal-restore {
+  position: absolute;
+  right: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: #38d9a9;
+  background: rgba(8, 11, 16, 0.72);
+  border: 1px solid rgba(56, 217, 169, 0.55);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.minimal-restore[hidden] {
+  display: none;
+}
+
+.minimal-hud-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── top row ──────────────────────────────────────────────────────── */
+
+.minimal-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: max(14px, env(safe-area-inset-top)) 16px 0;
+}
+
+.minimal-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(8, 11, 16, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.minimal-title {
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  font-weight: 600;
+}
+
+.minimal-badge {
+  font-family: "JetBrains Mono", "SFMono-Regular", ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #cfd8e3;
+}
+
+.minimal-badge-warn {
+  border-color: rgba(255, 92, 92, 0.5);
+  color: #ff8f8f;
+  background: rgba(255, 92, 92, 0.12);
+}
+
+.minimal-badge[hidden] {
+  display: none;
+}
+
+.minimal-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: min(760px, 72vw);
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(8, 11, 16, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.minimal-btn,
+.minimal-select {
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  padding: 7px 10px;
+  border-radius: 8px;
+  color: #e7edf5;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.minimal-btn:hover,
+.minimal-select:hover {
+  border-color: rgba(56, 217, 169, 0.55);
+}
+
+.minimal-btn.active {
+  border-color: rgba(56, 217, 169, 0.8);
+  color: #38d9a9;
+  background: rgba(56, 217, 169, 0.1);
+}
+
+.minimal-btn-launch {
+  border-color: rgba(56, 217, 169, 0.55);
+  color: #38d9a9;
+  font-weight: 600;
+}
+
+.minimal-select {
+  padding: 6px 8px;
+}
+
+.minimal-link {
+  opacity: 0.8;
+}
+
+.minimal-status {
+  position: absolute;
+  top: calc(max(14px, env(safe-area-inset-top)) + 58px);
+  left: 16px;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: #9fb0c3;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+}
+
+/* ── bottom broadcast bar ─────────────────────────────────────────── */
+
+.minimal-bottom {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto minmax(220px, 1.2fr);
+  align-items: end;
+  gap: 18px;
+  padding: 14px 18px max(14px, env(safe-area-inset-bottom));
+  background: linear-gradient(to top, rgba(5, 7, 10, 0.88), rgba(5, 7, 10, 0));
+}
+
+.minimal-gauge {
+  display: flex;
+  gap: 22px;
+}
+
+.minimal-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-label {
+  width: 100%;
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  color: #93a4b8;
+}
+
+.minimal-value {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-unit {
+  font-size: 11px;
+  color: #9fb0c3;
+}
+
+.minimal-sub {
+  width: 100%;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  color: #7f90a4;
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-clock {
+  text-align: center;
+}
+
+.minimal-time {
+  display: block;
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+}
+
+.minimal-phase {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: #38d9a9;
+}
+
+.minimal-milestones {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.minimal-milestone {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  padding: 5px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #7f90a4;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.minimal-milestone.lit {
+  border-color: rgba(56, 217, 169, 0.7);
+  color: #38d9a9;
+  background: rgba(56, 217, 169, 0.1);
+}
+
+/* ── responsive ───────────────────────────────────────────────────── */
+
+@media (max-width: 760px) {
+  .minimal-top {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .minimal-controls {
+    max-width: none;
+  }
+  .minimal-bottom {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .minimal-clock {
+    text-align: left;
+  }
+  .minimal-milestones {
+    justify-content: flex-start;
+  }
+  .minimal-value {
+    font-size: 24px;
+  }
+}

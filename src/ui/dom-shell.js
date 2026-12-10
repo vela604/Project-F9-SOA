@@ -106,6 +106,9 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
   actions.append(el(topbar, 'a', {
     class: 'ui-button ui-small', href: 'fleet.html', text: 'Fleet',
   }));
+  actions.append(el(topbar, 'a', {
+    class: 'ui-button ui-small', href: 'sim-minimal.html', text: 'Minimal',
+  }));
   topbar.append(cheatBadge, actions);
 
   /* ── docks + float + phone sheet ───────────────────────────────── */

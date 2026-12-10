@@ -22,6 +22,7 @@ import { createEarthSky } from './earth-sky.js';
 import { createDebugOverlays } from './debug-overlays.js';
 import { createCameraRig } from './cameras.js';
 import { createPlanetView } from './planet-view.js';
+import { createSceneryManager } from './scenery.js';
 
 const CAMERA_FOV_DEG = 55;
 const CAMERA_NEAR_M = 0.2;
@@ -43,8 +44,9 @@ function pixelRatio() {
  * @param {object|null} [options.ephemeris]
  * @param {object|null} [options.sites]
  * @param {string|null} [options.earthTextureUrl]
+ * @param {object} [options.sceneryOptions] S21 scenery toggles (pads/landingZones/droneships/showoffVehicles/cullAltitudeM)
  */
-export function createRenderEngine({ THREE, canvas = null, quality = 'medium', overlays = {}, ephemeris = null, sites = null, earthTextureUrl = null } = {}) {
+export function createRenderEngine({ THREE, canvas = null, quality = 'medium', overlays = {}, ephemeris = null, sites = null, earthTextureUrl = null, sceneryOptions = {} } = {}) {
   if (!THREE) throw new TypeError('createRenderEngine: THREE must be injected');
   if (typeof THREE.WebGLRenderer !== 'function') throw new TypeError('createRenderEngine: the injected THREE has no WebGLRenderer');
 
@@ -81,6 +83,8 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
 
   const cameraRig = createCameraRig({ camera, origin, sites, canvas });
   const planetView = createPlanetView({ THREE, scene });
+  const scenery = createSceneryManager({ THREE, scene, sites, options: sceneryOptions });
+  scenery.setQuality(qualityState);
   const cameraState = cameraRig.state;
   let focusBodyId = null;
   let lastStats = { bodiesRendered: 0, meshCount: 0 };
@@ -120,6 +124,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     lastStats = vehicles.sync(sim, session, origin);
     plumes.sync(sim, session, vehicles);
     earthSky.update(sim, body, origin);
+    scenery.update(sim, body, origin);
     overlaysMgr.update({ body, session, origin });
     cameraRig.update(sim, body);
     planetView.update(sim, body, origin, cameraRig.distance);
@@ -137,6 +142,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     applyRendererQuality();
     earthSky.setQuality(qualityState);
     plumes.setQuality(qualityState);
+    scenery.setQuality(qualityState);
     vehicles.setWireframe(Boolean(overlaysMgr.flags.wireframe));
     return qualityState;
   }
@@ -178,6 +184,14 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     return planetView.getOrbitElements(bodyId);
   }
 
+  function setSceneryOptions(patch) {
+    return scenery.setOptions(patch);
+  }
+
+  function getSceneryOptions() {
+    return scenery.getOptions();
+  }
+
   function getStats() {
     const norm = Math.hypot(origin.origin[0], origin.origin[1], origin.origin[2]);
     const orbit = focusBodyId ? planetView.getOrbitElements(focusBodyId) : null;
@@ -190,12 +204,14 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
       cameraMode: cameraRig.mode,
       viewMode: planetView.viewMode,
       orbitKind: orbit?.kind ?? null,
+      scenerySites: scenery.listSiteIds().length,
     };
   }
 
   function dispose() {
     cameraRig.dispose();
     planetView.dispose();
+    scenery.dispose();
     overlaysMgr.dispose();
     plumes.dispose();
     vehicles.disposeAll();
@@ -214,6 +230,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     overlays: overlaysMgr,
     cameraRig,
     planetView,
+    scenery,
     get quality() { return qualityState; },
     cameraState,
     sync,
@@ -225,6 +242,8 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     setViewMode,
     getViewMode,
     getOrbitElements,
+    setSceneryOptions,
+    getSceneryOptions,
     resize,
     getStats,
     dispose,
