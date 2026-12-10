@@ -7,8 +7,8 @@
  */
 
 import { el } from '../panels/dom.js';
-import { buildSchemaFields, validatePartParams, previewPartMass } from '../fleet/part-editor.js';
-import { listStackTree, mutateStack, injectPayloadIntoVehicle, evaluateVehicleStack } from '../fleet/stack-editor.js';
+import { buildSchemaFields, validatePartParams, previewPartMass } from './part-editor.js';
+import { listStackTree, mutateStack, injectPayloadIntoVehicle, evaluateVehicleStack } from './stack-editor.js';
 
 const SLIDES = Object.freeze(['parts', 'stack', 'payloads', 'missions']);
 const SLIDE_LABELS = Object.freeze({
@@ -43,7 +43,16 @@ function humanize(value) {
 export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
   const doc = root.ownerDocument ?? globalThis.document;
   root.replaceChildren();
-  root.className = 'fleet-root';
+  root.classList.add('fleet-root');
+
+  /** Prompt for a value without assuming a browser global exists (headless safe). */
+  function ask(message, fallback = null) {
+    const promptFn = doc?.defaultView?.prompt ?? globalThis.prompt;
+    if (typeof promptFn !== 'function') return fallback;
+    const answer = promptFn.call(doc?.defaultView ?? globalThis, message, fallback ?? undefined);
+    if (answer === null || answer === undefined || answer === '') return fallback;
+    return String(answer);
+  }
 
   let currentSlide = 'parts';
 
@@ -87,19 +96,19 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
       const json = store.exportFleetJson();
       download(doc, 'f9-fleet.json', json, 'application/json');
     } catch (error) {
-      flash(doc, `export failed: ${error.message}`, 'danger');
+      flash(`export failed: ${error.message}`, 'danger');
     }
   });
 
   importBtn.addEventListener('click', () => {
-    const json = prompt?.('Paste fleet JSON');
+    const json = ask('Paste fleet JSON');
     if (!json) return;
     try {
       store.importFleetJson(json);
-      flash(doc, 'fleet imported', 'accent');
+      flash('fleet imported', 'accent');
       renderSlide(currentSlide);
     } catch (error) {
-      flash(doc, `import failed: ${error.message}`, 'danger');
+      flash(`import failed: ${error.message}`, 'danger');
     }
   });
 
@@ -143,7 +152,6 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
   let selectedPartId = null;
 
   function renderPartsSlide() {
-    console.log('DEBUG renderPartsSlide: parts count =', store.listParts().size);
     const box = appendEl(slideContainer, 'div', { class: 'fleet-panel fleet-parts' });
 
     const head = appendEl(box, 'div', { class: 'fleet-panel-head' });
@@ -176,9 +184,29 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
     const newBtn = appendEl(left, 'button', {
       class: 'ui-button ui-small ui-primary', type: 'button', text: 'New Part',
     });
+    const structureSelect = appendEl(left, 'select', { class: 'fleet-structure-select' });
+    const structureIds = [...store.listStructures().keys()];
+    for (const sid of structureIds) {
+      appendEl(structureSelect, 'option', { value: sid, text: sid });
+    }
     newBtn.addEventListener('click', () => {
-      selectedPartId = null;
-      renderPartsSlide();
+      const sourceId = structureSelect.value || structureIds[0];
+      if (!sourceId) {
+        flash('no structure definitions available', 'danger');
+        return;
+      }
+      const source = store.listStructures().get(sourceId);
+      const newId = ask('New part id');
+      if (!newId) return;
+      const newName = ask('New part name', newId);
+      try {
+        store.savePart({ ...source, id: newId, name: newName ?? newId });
+        selectedPartId = newId;
+        flash('part created', 'accent');
+        renderPartsSlide();
+      } catch (error) {
+        flash(`create failed: ${error.message}`, 'danger');
+      }
     });
 
     /* form */
@@ -247,7 +275,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
           const next = { ...def, id: def.id, params: { ...def.params, ...result.values } };
           store.savePart(next);
           errOut.textContent = '';
-          flash(doc, 'part saved', 'accent');
+          flash('part saved', 'accent');
           renderPartsSlide();
         } catch (error) {
           errOut.textContent = String(error?.message ?? error);
@@ -261,7 +289,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
       delBtn.addEventListener('click', () => {
         store.resetPart(selectedPartId);
         selectedPartId = null;
-        flash(doc, 'part deleted', 'danger');
+        flash('part deleted', 'danger');
         renderPartsSlide();
       });
 
@@ -291,35 +319,35 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
 
   /* ── Slide 2: Stack Builder ────────────────────────────────────── */
 
-  let selectedVehicleId = 'f9b5';
+  let selectedVehicleId = null;
+  let selectedItemId = null;
 
   function renderStackSlide() {
     const box = appendEl(slideContainer, 'div', { class: 'fleet-panel fleet-stack' });
 
     const head = appendEl(box, 'div', { class: 'fleet-panel-head' });
     appendEl(head, 'b', { text: 'Stack Builder' });
+    appendEl(head, 'span', { class: 'fleet-muted', text: 'tree editor · live mass / TWR / Δv' });
 
     const body = appendEl(box, 'div', { class: 'fleet-panel-body' });
 
     const left = appendEl(body, 'div', { class: 'fleet-col fleet-col-stack-tree' });
     const right = appendEl(body, 'div', { class: 'fleet-col fleet-col-stack-summary' });
 
-    /* vehicle selector */
+    /* vehicle selector — every vehicle comes from the fleet store, no hardcoded ids */
     appendEl(left, 'b', { text: 'Vehicle' });
-    const vehicleSelect = appendEl(left, 'select');
-    const allVehicles = new Map();
-    const baseVehicles = store.listVehicles();
-    // Also show built-in vehicles from store's base data by listing custom only; show f9b5/fh/legacy options
-    for (const vid of ['f9b5', 'fh', 'legacy', ...store.listVehicles().keys()]) {
-      if (allVehicles.has(vid)) continue;
-      allVehicles.set(vid, vid);
+    const vehicles = store.listVehicles();
+    if (selectedVehicleId === null || !vehicles.has(selectedVehicleId)) {
+      selectedVehicleId = vehicles.keys().next().value ?? null;
     }
-    for (const vid of allVehicles.keys()) {
-      const option = appendEl(vehicleSelect, 'option', { value: vid, text: vid });
+    const vehicleSelect = appendEl(left, 'select');
+    for (const [vid, def] of vehicles) {
+      const option = appendEl(vehicleSelect, 'option', { value: vid, text: def.name ?? vid });
       if (vid === selectedVehicleId) option.selected = true;
     }
     vehicleSelect.addEventListener('change', () => {
       selectedVehicleId = vehicleSelect.value;
+      selectedItemId = null;
       renderStackSlide();
     });
 
@@ -327,16 +355,16 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
       class: 'ui-button ui-small', type: 'button', text: 'Clone Vehicle',
     });
     cloneBtn.addEventListener('click', () => {
-      const newId = prompt?.('New vehicle id');
+      const newId = ask('New vehicle id');
       if (!newId) return;
-      const newName = prompt?.('New vehicle name', newId);
+      const newName = ask('New vehicle name', newId);
       try {
         store.cloneVehicle(selectedVehicleId, newId, newName);
         selectedVehicleId = newId;
-        flash(doc, 'vehicle cloned', 'accent');
+        flash('vehicle cloned', 'accent');
         renderStackSlide();
       } catch (error) {
-        flash(doc, `clone failed: ${error.message}`, 'danger');
+        flash(`clone failed: ${error.message}`, 'danger');
       }
     });
 
@@ -344,7 +372,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
     appendEl(left, 'b', { text: 'Stack Tree' });
     const treeWrap = appendEl(left, 'div', { class: 'fleet-stack-tree' });
     try {
-      const tree = listStackTree(store.getVehicle(selectedVehicleId), {});
+      const tree = listStackTree(store.getVehicle(selectedVehicleId), store.getTemplates());
       for (const node of tree) {
         renderStackNode(treeWrap, node, 0);
       }
@@ -354,8 +382,13 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
 
     /* item controls */
     const controls = appendEl(left, 'div', { class: 'fleet-stack-controls' });
+    const structureSelect = appendEl(controls, 'select', { class: 'fleet-structure-select' });
+    const structureIds = [...store.listStructures().keys()];
+    for (const sid of structureIds) {
+      appendEl(structureSelect, 'option', { value: sid, text: sid });
+    }
     const addBtn = appendEl(controls, 'button', {
-      class: 'ui-button ui-small', type: 'button', text: 'Add Structure/Body',
+      class: 'ui-button ui-small', type: 'button', text: 'Add Structure',
     });
     const remBtn = appendEl(controls, 'button', {
       class: 'ui-button ui-small ui-danger', type: 'button', text: 'Remove Item',
@@ -367,60 +400,93 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
       class: 'ui-button ui-small', type: 'button', text: 'Move Down',
     });
 
-    let selectedItemId = null;
-    addBtn.addEventListener('click', () => {
-      const id = prompt?.('item id');
-      if (!id) return;
-      const stage = prompt?.('stage (e.g. s1)', 's1');
-      if (!stage) return;
+    const applyStackAction = (action) => {
       try {
-        const next = mutateStack(store.getVehicle(selectedVehicleId), {
-          type: 'add-item',
-          item: { id, name: id, part: { structure: 'f9b5-interstage' }, stage },
-        });
+        const next = mutateStack(store.getVehicle(selectedVehicleId), action);
         store.saveVehicle(next);
-        selectedItemId = id;
-        flash(doc, 'item added', 'accent');
+        flash('stack updated', 'accent');
         renderStackSlide();
       } catch (error) {
-        flash(doc, `add failed: ${error.message}`, 'danger');
+        flash(`stack error: ${error.message}`, 'danger');
       }
+    };
+
+    addBtn.addEventListener('click', () => {
+      const id = ask('item id');
+      if (!id) return;
+      const stage = ask('stage (e.g. s1)', 's1');
+      if (!stage) return;
+      const structureId = structureSelect.value || structureIds[0];
+      if (!structureId) {
+        flash('no structure definitions available', 'danger');
+        return;
+      }
+      applyStackAction({
+        type: 'add-item',
+        item: { id, name: id, part: { structure: structureId }, stage },
+      });
+      selectedItemId = id;
     });
 
-    /* summary */
+    remBtn.addEventListener('click', () => {
+      if (!selectedItemId) {
+        flash('select a stack item first', 'danger');
+        return;
+      }
+      applyStackAction({ type: 'remove-item', itemId: selectedItemId });
+      selectedItemId = null;
+    });
+
+    upBtn.addEventListener('click', () => {
+      if (!selectedItemId) {
+        flash('select a stack item first', 'danger');
+        return;
+      }
+      applyStackAction({ type: 'move-item', itemId: selectedItemId, direction: 'up' });
+    });
+
+    downBtn.addEventListener('click', () => {
+      if (!selectedItemId) {
+        flash('select a stack item first', 'danger');
+        return;
+      }
+      applyStackAction({ type: 'move-item', itemId: selectedItemId, direction: 'down' });
+    });
+
+    /* live summary */
     appendEl(right, 'b', { text: 'Vehicle Summary' });
     const summaryWrap = appendEl(right, 'div', { class: 'fleet-summary' });
+    let evaluation = null;
     try {
-      const baseData = { structures: [], vehicles: [] };
-      // We can't easily rebuild full data here from store alone; show static placeholder
-      appendEl(summaryWrap, 'div', { text: `vehicle: ${selectedVehicleId}` });
-      appendEl(summaryWrap, 'div', { class: 'fleet-muted', text: 'open full data view for live report' });
+      evaluation = evaluateVehicleStack(store.resolveVehicleData(selectedVehicleId), selectedVehicleId);
     } catch (error) {
-      appendEl(summaryWrap, 'div', { class: 'fleet-muted', text: `summary error: ${error.message}` });
+      appendEl(summaryWrap, 'div', { class: 'fleet-muted', text: `stack error: ${error.message}` });
     }
-
-    const evalBtn = appendEl(right, 'button', {
-      class: 'ui-button ui-small ui-primary', type: 'button', text: 'Evaluate Stack',
-    });
-    const evalOut = appendEl(right, 'div', { class: 'fleet-eval' });
-    evalBtn.addEventListener('click', () => {
-      try {
-        // Need full base data for evaluation; show placeholder
-        evalOut.textContent = 'use fleet store with base data for live evaluation';
-      } catch (error) {
-        evalOut.textContent = `eval error: ${error.message}`;
-      }
-    });
+    if (evaluation?.ok) {
+      const s = evaluation.summary;
+      appendEl(summaryWrap, 'div', { text: `vehicle: ${s.name ?? s.id}` });
+      appendEl(summaryWrap, 'div', { text: `parts: ${s.partCount}` });
+      appendEl(summaryWrap, 'div', { text: `height: ${humanize(s.heightM)} m` });
+      appendEl(summaryWrap, 'div', { text: `mass: ${humanize(s.massKg)} kg` });
+      appendEl(summaryWrap, 'div', { text: `TWR (SL): ${s.twrSl === null ? '–' : humanize(s.twrSl)}` });
+      appendEl(summaryWrap, 'div', { text: `Δv (vac): ${humanize(s.totalDvVacMps)} m/s` });
+    } else if (evaluation) {
+      appendEl(summaryWrap, 'div', { class: 'fleet-muted', text: `stack error: ${evaluation.errors.join('; ')}` });
+    }
   }
 
   function renderStackNode(parent, node, depth) {
     const indent = depth * 14;
     const row = appendEl(parent, 'div', {
-      class: 'fleet-stack-node',
+      class: `fleet-stack-node${selectedItemId === node.id ? ' selected' : ''}`,
       style: `padding-left:${indent}px`,
     });
     appendEl(row, 'b', { text: node.name ?? node.id });
     appendEl(row, 'span', { class: 'fleet-muted', text: ` · ${node.partKind} · ${node.stage ?? '–'}` });
+    row.addEventListener('click', () => {
+      selectedItemId = node.id;
+      renderStackSlide();
+    });
     if (node.attachments.length > 0) {
       const sub = appendEl(row, 'div', { class: 'fleet-stack-sub' });
       for (const child of node.attachments) {
@@ -501,17 +567,17 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
             lengthM: Number(lengthIn.value) || 0,
             description: descIn.value,
           });
-          flash(doc, 'payload saved', 'accent');
+          flash('payload saved', 'accent');
           renderPayloadsSlide();
         } catch (error) {
-          flash(doc, `save failed: ${error.message}`, 'danger');
+          flash(`save failed: ${error.message}`, 'danger');
         }
       });
 
       delBtn.addEventListener('click', () => {
         store.deletePayload(selectedPayloadId);
         selectedPayloadId = null;
-        flash(doc, 'payload deleted', 'danger');
+        flash('payload deleted', 'danger');
         renderPayloadsSlide();
       });
     } else {
@@ -558,7 +624,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
       const spec = store.getMission(selectedMissionId);
       const form = appendEl(right, 'div', { class: 'fleet-form' });
 
-      const vehicleOpts = [...store.listVehicles().keys(), 'f9b5', 'fh', 'legacy'];
+      const vehicleOpts = [...store.listVehicles().keys()];
       const payloadOpts = [...store.listPayloads().keys()];
 
       appendEl(form, 'label', { text: 'Name' });
@@ -630,23 +696,23 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
               eccentricity: Number(eccIn.value) || 0,
             },
           });
-          flash(doc, 'mission saved', 'accent');
+          flash('mission saved', 'accent');
           renderMissionsSlide();
         } catch (error) {
-          flash(doc, `save failed: ${error.message}`, 'danger');
+          flash(`save failed: ${error.message}`, 'danger');
         }
       });
 
       delBtn.addEventListener('click', () => {
         store.deleteMission(selectedMissionId);
         selectedMissionId = null;
-        flash(doc, 'mission deleted', 'danger');
+        flash('mission deleted', 'danger');
         renderMissionsSlide();
       });
 
       /* Fly This */
       const flyBtn = appendEl(form, 'button', {
-        class: 'ui-button ui-small ui-danger', type: 'button', text: '🚀 FLY THIS',
+        class: 'ui-button ui-small ui-danger', type: 'button', text: '🚀 Fly This',
       });
       flyBtn.addEventListener('click', () => {
         try {
@@ -657,7 +723,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
             globalThis.location.href = result.url;
           }
         } catch (error) {
-          flash(doc, `launch failed: ${error.message}`, 'danger');
+          flash(`launch failed: ${error.message}`, 'danger');
         }
       });
     } else {
@@ -679,6 +745,10 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
         }
         renderSlide(slide);
       }
+    },
+    destroy: () => {
+      root.replaceChildren();
+      root.classList.remove('fleet-root');
     },
     get currentSlide() { return currentSlide; },
   });

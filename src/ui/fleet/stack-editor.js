@@ -11,14 +11,10 @@ import {
   buildVehicle,
 } from '../../vehicle/stack-builder.js';
 import { summariseVehicle } from '../../vehicle/vehicle-report.js';
+import { FleetError } from './part-editor.js';
 
-export class FleetError extends Error {
-  constructor(code, message) {
-    super(`${code}: ${message}`);
-    this.name = 'FleetError';
-    this.code = code;
-  }
-}
+/** The fleet error type is shared with the parts editor so every UI layer reports the same shape. */
+export { FleetError };
 
 const fail = (code, message) => {
   throw new FleetError(code, message);

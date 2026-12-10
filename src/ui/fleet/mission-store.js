@@ -7,12 +7,12 @@
  * `createControllerFromHandoff`.
  */
 
-import { validatePartParams, FleetError } from '../fleet/part-editor.js';
+import { validatePartParams, FleetError } from './part-editor.js';
 import {
   cloneVehicleData,
   injectPayloadIntoVehicle,
   evaluateVehicleStack,
-} from '../fleet/stack-editor.js';
+} from './stack-editor.js';
 import { createScenario } from '../../sim/scenarios.js';
 import { createMissionController } from '../../ui/controller.js';
 
@@ -132,6 +132,14 @@ export function createFleetStore({
     return freezeMap(customParts);
   }
 
+  /** Every known structure definition: the shipped catalogue plus custom parts. */
+  function listStructures() {
+    const merged = new Map();
+    for (const def of base.structures) merged.set(def.id, def);
+    for (const [id, def] of customParts) merged.set(id, def);
+    return freezeMap(merged);
+  }
+
   function getPart(id) {
     const def = customParts.get(id);
     if (!def) fail('unknown_part', `getPart: no custom part "${String(id)}"`);
@@ -157,21 +165,32 @@ export function createFleetStore({
 
   /* ──────── vehicles ──────── */
 
+  /** Every known vehicle: the shipped catalogue, overridden by any custom copy. */
   function listVehicles() {
-    return freezeMap(customVehicles);
+    const merged = new Map();
+    for (const def of base.vehicles) merged.set(def.id, def);
+    for (const [id, def] of customVehicles) merged.set(id, def);
+    return freezeMap(merged);
   }
 
   function getVehicle(id) {
-    const def = customVehicles.get(id);
-    if (!def) fail('unknown_stack', `getVehicle: no custom vehicle "${String(id)}"`);
+    const def = customVehicles.get(id) ?? base.vehicles.find((v) => v.id === id);
+    if (!def) fail('unknown_stack', `getVehicle: no vehicle "${String(id)}"`);
     return def;
   }
 
+  /** The reusable stack templates the shipped vehicles are built from. */
+  function getTemplates() {
+    return Object.freeze({ ...baseTemplates });
+  }
+
   function cloneVehicle(sourceId, newId, newName) {
-    const source = customVehicles.get(sourceId);
+    const source = customVehicles.get(sourceId) ?? base.vehicles.find((v) => v.id === sourceId);
     if (!source) fail('unknown_stack', `cloneVehicle: no source vehicle "${String(sourceId)}"`);
     if (typeof newId !== 'string' || newId.length === 0) fail('bad_schema', 'cloneVehicle: newId must be a non-empty string');
-    if (customVehicles.has(newId)) fail('bad_schema', `cloneVehicle: vehicle "${newId}" already exists`);
+    if (customVehicles.has(newId) || base.vehicles.some((v) => v.id === newId)) {
+      fail('bad_schema', `cloneVehicle: vehicle "${newId}" already exists`);
+    }
     const cloned = { ...source, id: newId, name: newName ?? source.name };
     customVehicles.set(newId, Object.freeze(cloned));
     return cloned;
@@ -356,8 +375,8 @@ export function createFleetStore({
   }
 
   return Object.freeze({
-    listParts, getPart, savePart, resetPart,
-    listVehicles, getVehicle, cloneVehicle, saveVehicle, deleteVehicle,
+    listParts, listStructures, getPart, savePart, resetPart,
+    listVehicles, getVehicle, getTemplates, cloneVehicle, saveVehicle, deleteVehicle,
     listPayloads, getPayload, savePayload, deletePayload,
     listMissions, getMission, saveMission, deleteMission,
     resolveVehicleData,

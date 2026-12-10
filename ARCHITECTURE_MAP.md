@@ -75,6 +75,8 @@ Project-F9-SOA/
 │   │                              manager (five presets, phone mode, JSON), command router,
 │   │                              telemetry/graph/glossary core, eleven panels, dark theme,
 │   │                              responsive DOM shell
+│   │                              └── fleet/               S20 fleet pages: parts editor, stack
+│   │                                                  builder, payloads, missions, launch handoff
 │   └── sim/                      state, fixed-tick core, aero binding, bus, events, recorder,
 │                                     S12 flight session, headless runner, S14 landing hardware
 │                                     (contact.js, hardware.js)
@@ -84,6 +86,7 @@ Project-F9-SOA/
 │   └── vehicles/f9-vehicles.json  F9B5, FH, legacy vehicle stacks
 ├── web/
 │   ├── s16-preview.html           standalone Three.js verification page (`npm run serve`)
+│   ├── fleet.html                 S20 fleet workspace: parts / stack / payloads / missions
 │   └── sim-full.html              S18 mission-control page: loads the six panels + engine
 ├── tests/                         mirror of src structure + shared harness/helpers
 ├── tools/                         checkers, integrator measurement, static server, lexer
@@ -288,6 +291,16 @@ Node-only file I/O is confined to `src/sim/runner-node.js`, `src/world/sites-nod
 | `panels/glossary.js` | S19 searchable aerospace glossary. |
 | `panels/index.js` | `DEFAULT_PANELS` (11 panels) and `registerDefaultPanels(registry)`. |
 
+### `src/ui/fleet` (S20 fleet pages)
+
+| File | Responsibility |
+| --- | --- |
+| `part-editor.js` | S20 schema-driven parts editor core: `buildSchemaFields` (typed descriptors from a part's `params` schema, with catalog-backed `ref` options), `validatePartParams` (range/unit validation with optional display units) and `previewPartMass` (live mass + centre-of-mass preview). Owns the shared `FleetError` type (`code` + `message`) used by every S20 module. No DOM. |
+| `stack-editor.js` | S20 stack-builder core: `cloneVehicleData`, `listStackTree` (recursive stack/attachment tree), `mutateStack` (immutable `add-item`/`remove-item`/`move-item`/`add-attachment`/`update-item`), `injectPayloadIntoVehicle` and `evaluateVehicleStack` (builds the vehicle and summarises mass, height, TWR(SL) and Δv). Re-exports the shared `FleetError`; imports only `vehicle/stack-builder.js` and `vehicle/vehicle-report.js`. No DOM. |
+| `mission-store.js` | S20 fleet catalogue: `createFleetStore` (custom parts, vehicles, payloads and missions over the shipped `baseData`), `listStructures`/`listVehicles`/`getTemplates` (shipped catalogue + custom overrides), `resolveVehicleData` (merges custom data for the sim), `buildLaunchHandoff`/`saveLaunchHandoff` (versioned `f9soa.launch.v1` bundle), `loadLaunchHandoff`/`createControllerFromHandoff` (the `?launch=1` entry point) and JSON export/import. No DOM. |
+| `fleet-shell.js` | S20 DOM shell: `mountFleetPage` renders the four slides — Parts Editor, Stack Builder, Payloads, Missions — plus the nav bar (slide tabs, Export/Import JSON), flash messages and the "Fly This" launch button. Returns `{ root, setSlide, destroy, currentSlide }`. It is the only S20 module that touches the DOM. |
+| `fleet.css` | Fleet page styling: nav/tabs, two-column panels, part forms, stack tree, payload/mission cards and the flash banner. |
+
 ### `tools`
 
 `check-constants.mjs` (no magic physical literals), `check-boundaries.mjs` (import direction),
@@ -337,6 +350,13 @@ LF CSV export, and 16+ glossary terms with search plus safe metric formatting. A
 `mountControlRoom` against a tiny headless DOM stub and asserts the topbar, all 11 panels
 (head/tools/body), telemetry rows, body-card metrics, graph pills and the phone sheet title are
 really attached (the G22 regression guard). The pure core stays fully headless.
+`tests/ui/s20.test.mjs` adds the S20 suite (9 tests): schema-driven part fields and unit validation,
+part mass/COM preview, stack-tree expansion, immutable stack mutation (add/remove/move/attachment),
+payload injection, live stack evaluation (mass, TWR, Δv), the fleet store (custom parts/vehicles,
+payloads, missions, JSON export/import), the versioned launch handoff (`f9soa.launch.v1` →
+`sim-full.html?launch=1` → `createControllerFromHandoff`) and a headless DOM-stub mount regression
+that asserts all four slides, their panel bodies, the schema form inputs, the stack tree, the payload
+and mission cards and the "Fly This" handler are really attached.
 
 ---
 
@@ -495,12 +515,13 @@ Done and verified:
 | S17 | Cameras and planet view: `orbit-math.js` (pure Float64 osculating two-body Kepler solver, ellipse/hyperbola sampling, radial guard, Ap/Pe and atmosphere/ground intersections), `cameras.js` (nine modes with local/planet zoom envelopes and pointer/wheel controls) and `planet-view.js` (local/planet visibility, per-body orbit lines, focus markers, bounded ECI trails, fast-forward `recordSample`, distance-scaled velocity arrow). `scene.js` wires both while keeping the S16 API. 5 acceptance tests in `tests/render/s17.test.mjs` against the shared zero-dep `tests/render/three-stub.mjs`; S16 stays 6/6. |
 | S18 | Full mission-control UI: `panel-registry.js` (typed `UiError`, validated panel specs), `layouts.js` (dock/float/collapse/visibility/reorder, five workspace presets, phone mode + sheet, versioned JSON, storage), `controller.js` (bus-routed command deck, fueling, environment, time/fast-forward, quicksave/quickload, camera/quality, audited cheats, scenario switching), six panels, dark `theme.css`, responsive `dom-shell.js` and `web/sim-full.html`. Manual commands are `source: 'manual'`; cheats only via `src/sim/cheat.js`. 11 headless tests in `tests/ui/s18.test.mjs`. S17 carryovers: droneship ground sites and `velocityArrow.setLength`. |
 | S19 | Telemetry & analysis suite: `telemetry-store.js` (12 recorder channels with active-body resolution and finite guards, body cards/watcher, timeline filters), `graph-math.js` (window/downsample/bounds/viewport), `glossary-data.js` (16 terms), five panels (telemetry, graphs, bodies, timeline, glossary), controller telemetry/export surface, body-watcher auto-open and recorder CSV/JSON exports. 6 headless tests in `tests/ui/s19.test.mjs` (including the G22 DOM mount regression); S18 stays 11/11. |
+| S20 | Fleet pages: `src/ui/fleet/part-editor.js` (schema-driven fields, validation, live mass/COM preview, shared `FleetError`), `stack-editor.js` (stack tree, immutable mutations, payload injection, live mass/TWR/Δv evaluation), `mission-store.js` (custom parts/vehicles/payloads/missions, JSON export/import, versioned `f9soa.launch.v1` handoff and `createControllerFromHandoff`), `fleet-shell.js` (four-slide DOM shell: Parts Editor, Stack Builder, Payloads, Missions + "Fly This"), `fleet.css`, `web/fleet.html` and the `sim-full.html?launch=1` entry point. 9 headless tests in `tests/ui/s20.test.mjs`; S18 stays 11/11 and S19 6/6. |
 
 Next:
 
 | Step | Scope (not yet implemented) |
 | --- | --- |
-| S20–S22 | Fleet pages, scenery, S22 validation and the locked 1:1 photorealistic overhaul. |
+| S21–S22 | Base scenery & sim-minimal, S22 validation and the locked 1:1 photorealistic overhaul. |
 
 The S11 hooks (`commands`, `actuators`, `feed`, `events`, `recorder`) are now populated by
 `src/sim/session.js` when a flight session is created; without a session they remain empty injection
@@ -597,6 +618,17 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
   reserve, not a published number; and separations still use a zero pusher impulse, so dropped
   boosters and fairing halves leave with the velocity field they already had — lateral clearance and
   booster re-contact are not modelled.
+- S20 fleet limits: the fleet catalogue is a **local** browser store (`localStorage` in
+  `web/fleet.html`, `null` in tests) — there is no server, no multi-user fleet and no cloud sync; the
+  JSON export/import is a plain file round-trip. Custom parts are cloned from shipped structure
+  definitions and validated against the existing schema, but the fleet editor does not yet author new
+  *parameter kinds* (only new instances of existing ones). The stack builder edits the vehicle stack
+  tree (add/remove/move items, clone vehicles, inject payloads) and evaluates the result through
+  `src/vehicle/stack-builder.js`; it does not re-author the physical part data itself. "Fly This"
+  hands the mission + resolved vehicle data to `sim-full.html?launch=1` through the `f9soa.launch.v1`
+  storage key: it does not start a mission in place, and the receiving page rebuilds the scenario
+  rather than restoring a live flight session. `web/fleet.html` is a verification page and, like
+  `s16-preview.html` and `sim-full.html`, is not mirrored to the bridge.
 
 ---
 
@@ -653,3 +685,10 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
     idempotent and re-runs on a fresh `loadScenario` recorder, that graph downsampling keeps first and
     last samples and bounds never divide by zero, that body cards/watcher auto-open on separation, and
     that CSV/JSON headers and latest-row values match `getTelemetryChannels`/`getTelemetryLatest`.
+17. **S20 fleet pages** (`src/ui/fleet/*`): that the fleet store never mutates the shipped
+    `data/vehicles`/`data/parts` defaults (every write is a clone), that `mutateStack` and
+    `injectPayloadIntoVehicle` are immutable and cannot corrupt the source vehicle, that the launch
+    handoff is version-checked and is the only path from "Fly This" into the simulator, that the
+    handoff payload is the same data the sim rebuilds from (no second source of truth), that the
+    shared `FleetError` is the single error type across the fleet layer, and that `fleet-shell.js` is
+    the only DOM boundary in the fleet layer.

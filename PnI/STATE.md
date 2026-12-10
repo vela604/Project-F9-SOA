@@ -1,7 +1,7 @@
 # STATE --- PROJECT-F9_3D
 
 **Current milestone:** M1 (Simulator)
-**Current step:** S19 — Telemetry, graphs, multi-body cards, event timeline, exports and glossary (implemented; targeted suite green)
+**Current step:** S20 — Fleet pages: parts editor, stack builder, payloads, missions & "Fly This" (implemented; targeted suite green)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -34,7 +34,7 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S17    Cameras, local & planet view                     done
   S18    Full-control UI framework                        done
   S19    Telemetry, graphs, body cards, timeline, glossary   done
-  S20    Fleet pages                                      todo
+  S20    Fleet pages                                      done
   S21    Base scenery & sim-minimal                       todo
   S22    Validation & M1 exit                             todo
 
@@ -146,6 +146,18 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     CSV/JSON export and a glossary search. `tests/ui/s19.test.mjs` 6/6
     headless (including a tiny DOM-stub `mountControlRoom` regression for
     the G22 append fixes); S18 stays 11/11.
+-   **S20:** Fleet pages: `src/ui/fleet/part-editor.js` (schema-driven
+    fields, unit validation, live mass/COM preview, shared `FleetError`),
+    `stack-editor.js` (stack tree, immutable mutations, payload injection,
+    live mass/TWR/Δv evaluation), `mission-store.js` (custom parts,
+    vehicles, payloads and missions over the shipped catalogue, JSON
+    export/import, versioned `f9soa.launch.v1` handoff and
+    `createControllerFromHandoff`), `fleet-shell.js` (four-slide DOM shell:
+    Parts Editor, Stack Builder, Payloads, Missions + "Fly This"),
+    `fleet.css`, `web/fleet.html` and the `sim-full.html?launch=1` entry
+    point (plus a `Fleet` link in the mission-control top bar).
+    `tests/ui/s20.test.mjs` 9/9 headless, including a DOM-stub
+    `mountFleetPage` regression; S18 stays 11/11 and S19 6/6.
 -   **S22 deliverable (locked, do not implement before S22):** see
     `### Locked S22 Deliverables` below.
 
@@ -602,6 +614,13 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-10 · S20 · Fleet pages: parts editor, stack builder, payloads, missions & "Fly This"
+
+Did: added the `src/ui/fleet/` layer — `part-editor.js` (schema-driven field descriptors from a part's `params` schema, unit-aware validation, live mass/COM preview, and the shared `FleetError` type), `stack-editor.js` (recursive stack/attachment tree, immutable `mutateStack` actions, payload injection and live `evaluateVehicleStack` reporting mass, height, TWR(SL) and Δv), `mission-store.js` (a fleet catalogue of custom parts, vehicles, payloads and missions over the shipped `data/` catalogue, JSON export/import, the versioned `f9soa.launch.v1` launch handoff plus `loadLaunchHandoff`/`createControllerFromHandoff`) and `fleet-shell.js` (the four-slide DOM shell: Parts Editor, Stack Builder, Payloads, Missions, with a nav bar, flash messages and the "Fly This" button). Added `fleet.css`, the `web/fleet.html` workspace page, the `sim-full.html?launch=1` entry point and a `Fleet` link in the mission-control top bar. The fleet store now exposes the shipped catalogue (`listStructures`, `listVehicles`, `getTemplates`), so the Stack Builder is data-driven instead of hard-coding vehicle ids; `FleetError` is defined once in `part-editor.js` and re-exported by `stack-editor.js`.
+Files: `src/ui/fleet/{part-editor,stack-editor,mission-store,fleet-shell,fleet.css}`, `tests/ui/s20.test.mjs`, `web/{fleet,sim-full}.html`, `src/ui/dom-shell.js`, `ARCHITECTURE_MAP.md`, `PnI/STATE.md`.
+Tests: `node tests/run.mjs s19` 6/6; `node tests/run.mjs s20` 9/9; `npm run check` constants 100 files / 0 problems, boundaries 94 files / 0 problems; `npm run bridge:sync` 182 mirrored files. Full `npm test` not run per the mobile speed rule.
+Next: Gemini review of `[L14]`, then S21 base scenery & sim-minimal.
 
 ### 2026-12-10 · S19 · Telemetry, graphs, multi-body cards, timeline & glossary
 

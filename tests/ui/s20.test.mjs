@@ -76,6 +76,20 @@ function createFakeDocument() {
       this._text = null;
       this.value = '';
       this.checked = false;
+      const read = () => new Set(String(this.className).split(/\s+/).filter(Boolean));
+      const write = (set) => { this.className = [...set].join(' '); };
+      this.classList = {
+        contains: (name) => read().has(name),
+        add: (...names) => { const set = read(); names.forEach((name) => set.add(name)); write(set); },
+        remove: (...names) => { const set = read(); names.forEach((name) => set.delete(name)); write(set); },
+        toggle: (name, force) => {
+          const set = read();
+          const want = force === undefined ? !set.has(name) : Boolean(force);
+          if (want) set.add(name); else set.delete(name);
+          write(set);
+          return want;
+        },
+      };
     }
 
     get lastChild() { return this.children[this.children.length - 1] ?? null; }
@@ -120,6 +134,29 @@ function createFakeDocument() {
         fillStyle: '', strokeStyle: '', lineWidth: 1, font: '',
       };
     }
+    matchesSimple(node, sel) {
+      if (sel.startsWith('.')) return !!node.classList && node.classList.contains(sel.slice(1));
+      return node.tagName === sel.toUpperCase();
+    }
+    matchesSelector(node, selector) {
+      const parts = selector.trim().split(/\s+/);
+      if (parts.length === 1) return this.matchesSimple(node, parts[0]);
+      if (!this.matchesSimple(node, parts[parts.length - 1])) return false;
+      let ancestor = node.parentNode;
+      for (let i = parts.length - 2; i >= 0; i -= 1) {
+        let found = false;
+        while (ancestor) {
+          if (this.matchesSimple(ancestor, parts[i])) {
+            found = true;
+            ancestor = ancestor.parentNode;
+            break;
+          }
+          ancestor = ancestor.parentNode;
+        }
+        if (!found) return false;
+      }
+      return true;
+    }
     querySelectorAll(selector) {
       const found = [];
       const walk = (node) => {
@@ -130,14 +167,8 @@ function createFakeDocument() {
         }
       };
       walk(this);
-      const parts = selector.split(',').map((s) => s.trim());
-      if (parts.every((p) => p.startsWith('.'))) {
-        return found.filter((n) => n.classList && parts.some((p) => n.classList.contains(p.slice(1))));
-      }
-      if (parts.every((p) => !p.includes(' '))) {
-        return found.filter((n) => parts.some((p) => n.tagName === p.toUpperCase()));
-      }
-      return found;
+      const selectors = selector.split(',').map((s) => s.trim()).filter(Boolean);
+      return found.filter((n) => selectors.some((sel) => this.matchesSelector(n, sel)));
     }
     querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
   }
@@ -470,59 +501,56 @@ test('S20 mountFleetPage attaches all 4 slides, nav buttons, and Fly This handle
   assert.ok(actionTexts.includes('Export JSON'), 'Export JSON button present');
   assert.ok(actionTexts.includes('Import JSON'), 'Import JSON button present');
 
-  // Switch through all 4 slides
-  assert.ok(root.children.length > 0, 'root has child elements');
-  for (const slide of ['parts', 'stack', 'payloads', 'missions']) {
+  // Every slide renders its own panel
+  const slidePanels = {
+    parts: '.fleet-parts',
+    stack: '.fleet-stack',
+    payloads: '.fleet-payloads',
+    missions: '.fleet-missions',
+  };
+  for (const [slide, selector] of Object.entries(slidePanels)) {
     shell.setSlide(slide);
-    const slideContainer = root.children.find((c) => c.children && c.children.length > 0);
-    assert.ok(slideContainer, `slide ${slide} renders content`);
+    const panel = root.querySelectorAll(selector)[0];
+    assert.ok(panel, `slide ${slide} renders ${selector}`);
+    assert.ok(panel.querySelectorAll('.fleet-panel-body').length >= 1, `slide ${slide} renders a panel body`);
   }
 
-  // Parts slide: schema-generated inputs + mass preview
+  // Parts slide: schema-generated form fields + live mass preview
   shell.setSlide('parts');
-  // Select an existing custom part to populate the form
   const interstage = STRUCTS.find((s) => s.id === 'f9b5-interstage');
   store.savePart({ ...interstage, id: 'test-part', name: 'Test Part' });
   shell.setSlide('parts'); // re-render to show the new part
-  const slideContainer = root.children[2];
-  assert.ok(slideContainer, 'slide container attached');
-  const panel = slideContainer.children[0];
-  assert.ok(panel, 'panel rendered');
-  assert.ok(panel.children.length >= 2, 'panel has head and body');
-  const body = panel.children[1];
-  assert.ok(body.children.length >= 2, 'body has left and right columns');
-  const leftCol = body.children[0];
-  assert.ok(leftCol.children.length >= 1, 'left col has content');
+  const partRows = root.querySelectorAll('.fleet-part-row');
+  assert.ok(partRows.length >= 1, 'custom part listed');
+  partRows[0].click();
+  const formInputs = root.querySelectorAll('.fleet-col-part-form input, .fleet-col-part-form select');
+  assert.ok(formInputs.length >= 5, `expected >= 5 schema-driven inputs, got ${formInputs.length}`);
+  assert.ok(root.querySelectorAll('.fleet-preview').length >= 1, 'mass preview present');
 
-  // Stack slide: stack tree items + live summary
+  // Stack slide: stack tree items + live mass/TWR/dv summary
   shell.setSlide('stack');
-  const stackContainer = root.children[2];
-  assert.ok(stackContainer, 'slide container present');
-  assert.ok(stackContainer.children.length >= 1, 'stack panel rendered');
-  const stackSummary = root.querySelectorAll('.fleet-summary');
-  assert.ok(stackContainer.children[0].children.length >= 1, 'stack panel rendered');
+  const stackNodes = root.querySelectorAll('.fleet-stack-node');
+  assert.ok(stackNodes.length >= 1, `expected stack tree nodes, got ${stackNodes.length}`);
+  const summaryText = root.querySelectorAll('.fleet-summary')[0].textContent;
+  assert.ok(summaryText.includes('mass:'), `summary shows mass: ${summaryText}`);
+  assert.ok(summaryText.includes('TWR (SL):'), `summary shows TWR: ${summaryText}`);
+  assert.ok(summaryText.includes('Δv (vac):'), `summary shows delta-v: ${summaryText}`);
 
-  // Payloads slide: payload cards + editor form
+  // Payloads slide: payload cards
   shell.setSlide('payloads');
-  const payloadContainer = root.children[2];
-  assert.ok(payloadContainer.children.length >= 1, 'payloads panel rendered');
-  const payloadBody = payloadContainer.children[0].children[1];
-  const payloadLeft = payloadBody.children[0];
-  const payloadListWrap = payloadLeft.children[1];
-  assert.ok(payloadListWrap.children.length >= 3, `expected >= 3 payload cards, got ${payloadListWrap.children.length}`);
+  const payloadCards = root.querySelectorAll('.fleet-payload-row');
+  assert.ok(payloadCards.length >= 3, `expected >= 3 payload cards, got ${payloadCards.length}`);
 
-  // Missions slide: mission cards
+  // Missions slide: mission cards + clickable Fly This button
   shell.setSlide('missions');
-  const missionContainer = root.children[2];
-  assert.ok(missionContainer.children.length >= 1, 'missions panel rendered');
-  const missionBody = missionContainer.children[0].children[1];
-  const missionLeft = missionBody.children[0];
-  const missionListWrap = missionLeft.children[1];
-  assert.ok(missionListWrap.children.length >= 3, `expected >= 3 mission cards, got ${missionListWrap.children.length}`);
+  const missionCards = root.querySelectorAll('.fleet-mission-row');
+  assert.ok(missionCards.length >= 3, `expected >= 3 mission cards, got ${missionCards.length}`);
 
-  // Click Fly This on first mission card
-  const firstMissionRow = root.querySelectorAll('.fleet-mission-row')[0];
-  firstMissionRow.click();
+  // Select the first mission, then launch it from the mission form
+  missionCards[0].click();
+  const flyThisBtn = root.querySelectorAll('.fleet-col-mission-form button')
+    .find((b) => b.textContent.includes('Fly This'));
+  assert.ok(flyThisBtn, 'Fly This button present in mission form');
   flyThisBtn.click();
   assert.ok(launched, 'onLaunch was called');
   assert.equal(launched.key, LAUNCH_HANDOFF_KEY);
@@ -530,4 +558,5 @@ test('S20 mountFleetPage attaches all 4 slides, nav buttons, and Fly This handle
   assert.ok(launched.handoff, 'handoff returned');
 
   shell.destroy();
+  assert.equal(root.children.length, 0, 'destroy clears the mounted page');
 });
