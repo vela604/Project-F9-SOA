@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>F9 · S20 Fleet Pages</title>
+  <link rel="stylesheet" href="../src/ui/theme.css" />
+  <link rel="stylesheet" href="../src/ui/fleet/fleet.css" />
+</head>
+<body>
+  <div id="fleet"></div>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+    }
+  }
+  </script>
+  <script type="module">
+    import { loadVehicleFile } from '../src/sim/runner-node.js';
+    import { loadStructureDefinitionsNode } from '../src/sim/runner-node.js';
+    import { loadSitesFile } from '../src/sim/runner-node.js';
+    import { createSitesRegistry } from '../src/world/sites.js';
+    import { createFleetStore } from '../src/ui/fleet/mission-store.js';
+    import { mountFleetPage } from '../src/ui/fleet/fleet-shell.js';
+
+    const root = document.getElementById('fleet');
+
+    async function readJson(url) {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+      return response.json();
+    }
+
+    const safeStorage = {
+      getItem(key) { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
+      setItem(key, value) { try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ } },
+    };
+
+    const [vehiclesFile, structuresFile, sitesFile] = await Promise.all([
+      readJson('../data/vehicles/f9-vehicles.json'),
+      readJson('../data/parts/f9b5-structures.json'),
+      readJson('../data/sites.json'),
+    ]);
+
+    const baseData = {
+      vehicles: vehiclesFile.vehicles,
+      structures: structuresFile.parts,
+      templates: vehiclesFile.templates,
+      engineEnvelopes: vehiclesFile.engineEnvelopes,
+    };
+    const sites = createSitesRegistry(sitesFile);
+    const store = createFleetStore({ baseData, sites, storage: safeStorage });
+
+    const shell = mountFleetPage({ root, store, sites, onLaunch: (result) => {
+      const safe = { ...safeStorage };
+      safe.setItem(result.key, JSON.stringify(result.handoff));
+      window.location.href = result.url;
+    }});
+  </script>
+</body>
+</html>

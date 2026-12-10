@@ -103,6 +103,9 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     class: 'ui-button ui-small', type: 'button', text: 'RESET',
     onClick: () => { layoutManager.reset(); flash('layout reset'); },
   }));
+  actions.append(el(topbar, 'a', {
+    class: 'ui-button ui-small', href: 'fleet.html', text: 'Fleet',
+  }));
   topbar.append(cheatBadge, actions);
 
   /* ── docks + float + phone sheet ───────────────────────────────── */

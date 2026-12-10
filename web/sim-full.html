@@ -27,6 +27,7 @@
     import { createLayoutManager } from '../src/ui/layouts.js';
     import { createMissionController } from '../src/ui/controller.js';
     import { mountControlRoom } from '../src/ui/dom-shell.js';
+    import { loadLaunchHandoff, createControllerFromHandoff } from '../src/ui/fleet/mission-store.js';
 
     const canvas = document.getElementById('view');
     const root = document.getElementById('ui');
@@ -59,16 +60,28 @@
       throw error;
     }
 
-    const scenario = createScenario('pad-ready', { data, sites, vehicleId: 'f9b5' });
-    const controller = createMissionController({ scenario, data, sites, renderEngine: engine });
-    const registry = registerDefaultPanels(createPanelRegistry());
-    const layout = createLayoutManager(registry, { storage: safeStorage, mobileBreakpointPx: 900 });
-    layout.setViewportWidth(window.innerWidth);
+    const launch = new URLSearchParams(location.search).get('launch');
+    let controller, registry, layout, shell;
 
-    engine.setFocusBody(scenario.body.id);
-    engine.sync(controller.sim, controller.session);
-
-    const shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });
+    if (launch === '1') {
+      const handoff = loadLaunchHandoff(safeStorage);
+      controller = createControllerFromHandoff(handoff, { sites, renderEngine: engine });
+      registry = registerDefaultPanels(createPanelRegistry());
+      layout = createLayoutManager(registry, { storage: safeStorage, mobileBreakpointPx: 900 });
+      layout.setViewportWidth(window.innerWidth);
+      engine.setFocusBody(controller.session.activeBodyId);
+      engine.sync(controller.sim, controller.session);
+      shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });
+    } else {
+      const scenario = createScenario('pad-ready', { data, sites, vehicleId: 'f9b5' });
+      controller = createMissionController({ scenario, data, sites, renderEngine: engine });
+      registry = registerDefaultPanels(createPanelRegistry());
+      layout = createLayoutManager(registry, { storage: safeStorage, mobileBreakpointPx: 900 });
+      layout.setViewportWidth(window.innerWidth);
+      engine.setFocusBody(scenario.body.id);
+      engine.sync(controller.sim, controller.session);
+      shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });
+    }
 
     const resize = () => {
       layout.setViewportWidth(window.innerWidth);

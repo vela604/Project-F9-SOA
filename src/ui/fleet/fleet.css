@@ -1,0 +1,323 @@
+/* S20 Fleet Pages — dark mission-control theme */
+
+:root {
+  --bg: #080c12;
+  --panel: rgba(15, 21, 31, 0.92);
+  --border: #223044;
+  --border-soft: #1a2534;
+  --text: #dbe4f0;
+  --muted: #8494a9;
+  --accent: #38d9a9;
+  --danger: #ff6b6b;
+  --shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  --mono: "SFMono-Regular", "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  overflow: hidden;
+}
+
+.fleet-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* ── top nav ── */
+
+.fleet-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-height: 46px;
+  padding: 6px 12px;
+  background: linear-gradient(180deg, rgba(8, 12, 18, 0.96), rgba(8, 12, 18, 0.78));
+  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+}
+
+.fleet-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-right: 10px;
+  letter-spacing: 0.04em;
+}
+
+.fleet-brand b {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.fleet-tabs {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.fleet-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--muted);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fleet-tab:hover { border-color: var(--accent); color: #fff; }
+.fleet-tab.active {
+  border-color: var(--accent);
+  background: rgba(56, 217, 169, 0.16);
+  color: var(--accent);
+}
+
+.fleet-nav-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+/* ── flash ── */
+
+.fleet-flash {
+  position: fixed;
+  left: 50%;
+  top: 60px;
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+.fleet-flash-accent { color: var(--accent); border-color: var(--accent); background: rgba(56, 217, 169, 0.1); }
+.fleet-flash-danger { color: var(--danger); border-color: var(--danger); background: rgba(255, 107, 107, 0.1); }
+
+/* ── panels ── */
+
+.fleet-slide-container {
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.fleet-panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.fleet-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.fleet-panel-body {
+  padding: 10px;
+  overflow-y: auto;
+  display: flex;
+  gap: 10px;
+}
+
+.fleet-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+
+.fleet-col-parts-list { min-width: 220px; }
+.fleet-col-stack-tree { min-width: 260px; }
+.fleet-col-payload-list { min-width: 220px; }
+.fleet-col-mission-list { min-width: 220px; }
+
+/* ── lists ── */
+
+.fleet-part-list,
+.fleet-payload-list,
+.fleet-mission-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.fleet-part-row,
+.fleet-payload-row,
+.fleet-mission-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+}
+
+.fleet-part-row.selected,
+.fleet-payload-row.selected,
+.fleet-mission-row.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.fleet-part-row b,
+.fleet-payload-row b,
+.fleet-mission-row b {
+  font-size: 11px;
+}
+
+.fleet-muted {
+  color: var(--muted);
+  font-size: 10px;
+  font-family: var(--mono);
+}
+
+/* ── forms ── */
+
+.fleet-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fleet-form-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fleet-form-row label {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: var(--mono);
+  min-width: 110px;
+}
+
+.fleet-error {
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 10px;
+  margin-top: 6px;
+}
+
+.fleet-preview {
+  margin-top: 10px;
+  padding: 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.fleet-preview b {
+  display: block;
+  font-size: 11px;
+  margin-bottom: 4px;
+  color: var(--accent);
+}
+
+.fleet-preview div {
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+/* ── stack tree ── */
+
+.fleet-stack-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.fleet-stack-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 11px;
+  font-family: var(--mono);
+}
+
+.fleet-stack-sub {
+  margin-left: 14px;
+  border-left: 1px solid var(--border-soft);
+  padding-left: 8px;
+}
+
+.fleet-stack-controls {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.fleet-summary {
+  font-size: 11px;
+  font-family: var(--mono);
+}
+
+.fleet-summary div {
+  margin: 3px 0;
+}
+
+.fleet-eval {
+  margin-top: 8px;
+  padding: 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 11px;
+  font-family: var(--mono);
+}
+
+/* ── responsive ── */
+
+@media (max-width: 899px) {
+  .fleet-slide-container {
+    flex-direction: column;
+  }
+  .fleet-col {
+    min-width: auto;
+  }
+  .fleet-panel-body {
+    flex-direction: column;
+  }
+}
