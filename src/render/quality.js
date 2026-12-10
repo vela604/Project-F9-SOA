@@ -22,6 +22,11 @@ export const QUALITY_PRESETS = Object.freeze({
     starsCount: 800,
     ocean: true,
     exposure: 1.05,
+    detailLevel: 'low',
+    textureSize: 256,
+    earthTexWidth: 512,
+    clouds: true,
+    machDiamonds: false,
   }),
   medium: freeze({
     pixelRatioCap: 1.5,
@@ -35,6 +40,11 @@ export const QUALITY_PRESETS = Object.freeze({
     starsCount: 1800,
     ocean: true,
     exposure: 1.05,
+    detailLevel: 'medium',
+    textureSize: 512,
+    earthTexWidth: 1024,
+    clouds: true,
+    machDiamonds: true,
   }),
   high: freeze({
     pixelRatioCap: 2.0,
@@ -48,6 +58,11 @@ export const QUALITY_PRESETS = Object.freeze({
     starsCount: 3500,
     ocean: true,
     exposure: 1.1,
+    detailLevel: 'high',
+    textureSize: 1024,
+    earthTexWidth: 2048,
+    clouds: true,
+    machDiamonds: true,
   }),
   ultra: freeze({
     pixelRatioCap: 2.5,
@@ -61,6 +76,11 @@ export const QUALITY_PRESETS = Object.freeze({
     starsCount: 5000,
     ocean: true,
     exposure: 1.1,
+    detailLevel: 'ultra',
+    textureSize: 1024,
+    earthTexWidth: 2048,
+    clouds: true,
+    machDiamonds: true,
   }),
 });
 

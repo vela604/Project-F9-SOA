@@ -32,6 +32,7 @@ const COLORS = Object.freeze({
   pedestal: 0x2c313a,
   trench: 0x171b21,
   steel: 0x5b636e,
+  strongbackTip: 0x8a939f,
   mast: 0x7d8590,
   tank: 0xdde3ea,
   lzPad: 0x484e57,
@@ -133,9 +134,24 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     const group = new THREE.Group();
     group.name = `site:${site.id}`;
 
-    disc(group, 38, 0.6, COLORS.apron, 0, 0.3, 0);
-    box(group, 14, 5, 14, COLORS.pedestal, 0, 2.5, 0);
-    box(group, 14, 0.4, 5, COLORS.trench, 0, 5.05, 0);
+    // Apron top flush with y = 0 so the 1:1 vehicle's aft plane rests on the mount surface.
+    disc(group, 38, 0.6, COLORS.apron, 0, -0.3, 0);
+    // Launch mount pedestal spans y = -5..0 (top flush at y = 0), with a sunken dark flame trench.
+    box(group, 14, 5, 14, COLORS.pedestal, 0, -2.5, 0);
+    box(group, 8, 0.5, 20, COLORS.trench, 0, -0.25, 14);
+
+    // Four metallic hold-down clamp arms around the pad centre (r = 2.1 m).
+    const clamps = [];
+    for (let k = 0; k < 4; k += 1) {
+      const angle = Math.PI / 4 + (Math.PI / 2) * k;
+      const clamp = box(
+        group, 0.55, 0.7, 1.15, COLORS.strongbackTip,
+        Math.cos(angle) * 2.1, 0.35, Math.sin(angle) * 2.1,
+      );
+      clamp.rotation.y = -angle;
+      clamp.name = 'hold-down-clamp';
+      clamps.push(clamp);
+    }
 
     const strongback = new THREE.Group();
     strongback.name = 'strongback';
@@ -183,7 +199,7 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
       siteId: site.id,
       siteType: site.type,
       headingRad: site.heading ?? 0,
-      parts: { apron: group.children[0], pedestal: group.children[1], strongback, masts, tankFarm, showoff },
+      parts: { apron: group.children[0], pedestal: group.children[1], clamps, strongback, masts, tankFarm, showoff },
       showoffGroup: showoff,
     };
     return { group, showoffGroup: showoff };

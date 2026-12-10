@@ -16,6 +16,7 @@ import { earthRotationAngle, siteEciPosition } from '../frames/frames.js';
 import { moonDirection, sunDirection } from '../world/ephemeris.js';
 import { measureBody } from '../sim/events.js';
 import { resolveQuality, QUALITY_PRESETS } from './quality.js';
+import { createEarthTextures, createCloudTexture } from './textures.js';
 
 const STAR_DISTANCE = 3e8;
 const SUN_DISTANCE = 2.5e8;
@@ -26,59 +27,42 @@ const GROUND_ALTITUDE_M = 150e3;
 const GROUND_PATCH_M = 240e3;
 const PAD_RADIUS_M = 900;
 const ATMOSPHERE_SCALE = 1.018;
+const CLOUD_SCALE = 1.0035;
+
+const isFiniteNumber = (x) => typeof x === 'number' && Number.isFinite(x);
 
 const ATMOSPHERE_VERTEX = `
 varying vec3 vWorldNormal;
+varying vec3 vWorldPosition;
 void main() {
   vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  vWorldPosition = (modelMatrix * vec4(position, 1.0)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `;
 
+// View-dependent Rayleigh/Mie limb scattering with a warm sunset terminator band.
 const ATMOSPHERE_FRAGMENT = `
 uniform vec3 uSunDir;
 varying vec3 vWorldNormal;
+varying vec3 vWorldPosition;
 void main() {
   vec3 n = normalize(vWorldNormal);
-  float sun = max(dot(n, normalize(uSunDir)), 0.0);
-  float rim = pow(1.0 - abs(dot(n, vec3(0.0, 1.0, 0.0))), 2.0);
-  float alpha = (0.12 + 0.62 * sun) * (0.45 + 0.55 * rim);
-  gl_FragColor = vec4(0.30, 0.55, 1.0, alpha * 0.85);
+  vec3 sunDir = normalize(uSunDir);
+  vec3 viewDir = normalize(cameraPosition - vWorldPosition);
+  float sun = max(dot(n, sunDir), 0.0);
+  float rim = pow(1.0 - abs(dot(n, viewDir)), 2.2);
+  float day = smoothstep(-0.10, 0.18, dot(n, sunDir));
+  float terminator = 1.0 - smoothstep(0.0, 0.24, abs(dot(n, sunDir)));
+  vec3 dayColor = vec3(0.28, 0.58, 1.0);
+  vec3 sunsetColor = vec3(1.0, 0.45, 0.16);
+  vec3 nightColor = vec3(0.02, 0.03, 0.08);
+  vec3 color = mix(dayColor, sunsetColor, terminator * 0.85);
+  color = mix(nightColor, color, day);
+  float alpha = (0.10 + 0.72 * sun) * (0.35 + 0.65 * rim);
+  gl_FragColor = vec4(color, alpha * 0.9);
 }
 `;
-
-function makeEarthTexture(THREE, rng) {
-  if (typeof document === 'undefined' || !document.createElement) return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 512;
-  const ctx = canvas.getContext?.('2d');
-  if (!ctx) return null;
-  ctx.fillStyle = '#0b1e36';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  // Subtle latitude bands.
-  for (let y = 0; y < canvas.height; y += 16) {
-    ctx.fillStyle = y % 32 === 0 ? 'rgba(30, 70, 110, 0.18)' : 'rgba(8, 24, 44, 0.18)';
-    ctx.fillRect(0, y, canvas.width, 8);
-  }
-  // Procedural landmasses: soft deterministic blobs.
-  for (let i = 0; i < 90; i += 1) {
-    const x = rng.next() * canvas.width;
-    const y = canvas.height * (0.18 + 0.64 * rng.next());
-    const radius = 12 + rng.next() * 90;
-    ctx.fillStyle = rng.next() < 0.5 ? 'rgba(52, 96, 62, 0.55)' : 'rgba(104, 96, 62, 0.5)';
-    ctx.beginPath();
-    ctx.ellipse(x, y, radius, radius * (0.4 + 0.5 * rng.next()), rng.next() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // Polar ice.
-  ctx.fillStyle = 'rgba(226, 238, 248, 0.9)';
-  ctx.fillRect(0, 0, canvas.width, 26);
-  ctx.fillRect(0, canvas.height - 26, canvas.width, 26);
-  const texture = new THREE.CanvasTexture(canvas);
-  if ('colorSpace' in texture && THREE.SRGBColorSpace !== undefined) texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
 
 /**
  * @param {object} options
@@ -99,10 +83,28 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   const earthGroup = new THREE.Group();
   earthGroup.name = 'earth';
   const earthGeometry = new THREE.SphereGeometry(EARTH.a, q.earthSegments, Math.max(8, Math.round(q.earthSegments / 2)));
-  const earthRng = createPrng('s16-earth-texture');
-  const texture = earthTextureUrl ?? makeEarthTexture(THREE, earthRng);
+
+  // S22: procedural realistic Earth (continents, bathymetry, glossy ocean, night city lights).
+  const earthWidth = isFiniteNumber(q.earthTexWidth) ? q.earthTexWidth : 1024;
+  const earthTextures = createEarthTextures(THREE, { width: earthWidth, height: Math.round(earthWidth / 2) });
+  let texture = earthTextures.map;
+  if (earthTextureUrl && THREE.TextureLoader) {
+    try {
+      texture = new THREE.TextureLoader().load(earthTextureUrl);
+    } catch {
+      texture = earthTextures.map;
+    }
+  }
   const earthMaterial = texture
-    ? new THREE.MeshStandardMaterial({ map: texture, roughness: 0.92, metalness: 0.02 })
+    ? new THREE.MeshStandardMaterial({
+      map: texture,
+      roughnessMap: earthTextures.roughnessMap ?? null,
+      emissiveMap: earthTextures.emissiveMap ?? null,
+      emissive: 0xffb347,
+      emissiveIntensity: 0.35,
+      roughness: 1,
+      metalness: 0.02,
+    })
     : new THREE.MeshStandardMaterial({ color: 0x0b1e36, roughness: 0.92, metalness: 0.02 });
   const earth = new THREE.Mesh(earthGeometry, earthMaterial);
   earth.name = 'earth-sphere';
@@ -110,6 +112,36 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   earthGroup.add(earth);
   earthGroup.scale.set(1, EARTH.b / EARTH.a, 1);
   scene.add(earthGroup);
+
+  // S22 rotating 3D cloud deck.
+  const cloudWidth = isFiniteNumber(q.earthTexWidth) ? q.earthTexWidth : 1024;
+  const cloudTextures = createCloudTexture(THREE, { width: cloudWidth, height: Math.round(cloudWidth / 2) });
+  let cloudMap = cloudTextures.map;
+  if (cloudsTextureUrl && THREE.TextureLoader) {
+    try {
+      cloudMap = new THREE.TextureLoader().load(cloudsTextureUrl);
+    } catch {
+      cloudMap = cloudTextures.map;
+    }
+  }
+  const cloudsMaterial = new THREE.MeshStandardMaterial({
+    map: cloudMap ?? null,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    roughness: 1,
+    metalness: 0,
+  });
+  const cloudsGeometry = new THREE.SphereGeometry(
+    EARTH.a * CLOUD_SCALE,
+    Math.max(12, Math.round(q.earthSegments * 0.75)),
+    Math.max(8, Math.round(q.earthSegments * 0.4)),
+  );
+  const clouds = new THREE.Mesh(cloudsGeometry, cloudsMaterial);
+  clouds.name = 'clouds';
+  clouds.visible = q.clouds !== false;
+  earthGroup.add(clouds);
 
   // Atmosphere shell (GLSL Fresnel limb).
   const atmosphereUniforms = { uSunDir: { value: new THREE.Vector3(0, 1, 0) } };
@@ -210,12 +242,14 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     return sites.sites?.[0] ?? null;
   }
 
-  /** Live quality update: atmosphere, shadows and the local ocean patch. */
+  /** Live quality update: atmosphere, clouds, shadows and the local ocean patch. */
   function setQuality(next = {}) {
     q = { ...q, ...next };
     atmosphere.visible = q.atmosphere;
+    clouds.visible = q.clouds !== false;
     sunLight.castShadow = q.shadows;
     earth.receiveShadow = q.shadows;
+    clouds.receiveShadow = q.shadows;
     ocean.receiveShadow = q.shadows;
     if (!q.ocean) groundGroup.visible = false;
     return { ...q };
@@ -230,6 +264,8 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     origin.eciToRenderPos(_earthRender, ZERO_ECI);
     earthGroup.position.set(_earthRender[0], _earthRender[1], _earthRender[2]);
     earthGroup.rotation.y = theta;
+    // The cloud deck drifts slowly relative to the surface.
+    clouds.rotation.y = theta * 0.02;
 
     if (eph) {
       sunDirection(_sunEci, eph, tick);
@@ -280,17 +316,21 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     scene.remove?.(moon);
     scene.remove?.(sunLight);
     earthGeometry.dispose?.();
+    cloudsGeometry.dispose?.();
     atmosphereGeometry.dispose?.();
     starGeometry.dispose?.();
     groundGeometry.dispose?.();
     padGeometry.dispose?.();
-    for (const material of [earthMaterial, atmosphereMaterial, starsMaterial, padMaterial, waterMaterial]) material?.dispose?.();
+    for (const material of [earthMaterial, cloudsMaterial, atmosphereMaterial, starsMaterial, padMaterial, waterMaterial]) material?.dispose?.();
     texture?.dispose?.();
+    earthTextures.dispose?.();
+    cloudTextures.dispose?.();
   }
 
   return {
     earthGroup,
     earth,
+    clouds,
     atmosphere,
     stars,
     sun,

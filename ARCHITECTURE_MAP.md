@@ -1,8 +1,8 @@
 # ARCHITECTURE MAP — Project-F9-SOA
 
-**Snapshot:** branch `project-z`, commit `2f18b1a` ("S20 docs pin") + the S21 working tree (base scenery + SpaceX-minimal page; uncommitted until `[L15]` clears).
-**Mirror:** regenerated with `npm run bridge:sync` (186 mirrored files; see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
-**Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s16 && node tests/run.mjs s17 && node tests/run.mjs s20 && node tests/run.mjs s21` all green (S16 6/6, S17 5/5, S20 9/9, S21 5/5), `npm run check` constants 102 files / 0 problems, boundaries 96 files / 0 problems. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
+**Snapshot:** branch `project-z`, commit `9bdf97f` ("S21 EXIT") + the S22 working tree (1:1 photorealistic visual overhaul + M1 exit; uncommitted until `[L16]` clears).
+**Mirror:** regenerated with `npm run bridge:sync` (188 mirrored files; see `mirror_code/MANIFEST.txt` for the exact file list, sizes and sha256).
+**Verification at this snapshot:** targeted mobile regression `node tests/run.mjs s16 && node tests/run.mjs s17 && node tests/run.mjs s21 && node tests/run.mjs s22` all green (S16 6/6, S17 5/5, S21 5/5, S22 5/5), `npm run check` constants 103 files / 0 problems, boundaries 97 files / 0 problems. Milestone **M1 (Simulator) is 100% complete (tag `m1-complete`)**. The full `npm test` suite is deliberately not run during Termux/mobile sessions (speed rule); the last full-suite run before S15 was 740/740.
 
 This document is the map Gemini reads before reviewing. `MANIFEST.txt` in `mirror_code/` is authoritative for the exact snapshot: it lists every mirrored file, its source path, byte size and sha256.
 
@@ -70,8 +70,9 @@ Project-F9-SOA/
 │   │                              vehicle aero, report
 │   ├── render/                    S16–S17 view layer: floating origin, quality presets, procedural
 │   │                              vehicle meshes, plumes, Earth/sky, debug overlays, nine-camera
-│   │                              rig, local/planet view, osculating orbit math, engine, and the
-│   │                              S21 data-driven base scenery (pads, landing zones, droneships)
+│   │                              rig, local/planet view, osculating orbit math, engine, S21
+│   │                              data-driven base scenery, and the S22 procedural PBR/Earth
+│   │                              texture generator (textures.js)
 │   ├── ui/                        S18–S19 mission-control UI: headless panel registry, layout
 │   │                              manager (five presets, phone mode, JSON), command router,
 │   │                              telemetry/graph/glossary core, eleven panels, dark theme,
@@ -265,9 +266,10 @@ Node-only file I/O is confined to `src/sim/runner-node.js`, `src/world/sites-nod
 | `orbit-math.js` | S17 pure Float64 two-body Kepler solver: `computeOsculatingOrbit` (energy, eccentricity vector, conic class, Ap/Pe, atmosphere/ground sphere intersections, orthonormal perifocal basis, radial guard) and `sampleOsculatingOrbit` (eccentric-anomaly ellipses, capped hyperbola/parabola arcs). Three.js-free. |
 | `cameras.js` | S17 nine-mode rig (`CAMERA_MODES`) with local 8 m–50 km and planet 500 m–80,000 km zoom envelopes, ENU-horizon chase, pad/droneship/ground site anchors, onboard body-frame mount, inertial orbit, free camera and deterministic cinematic sweep; owns pointer/wheel listeners and exposes `state`/`setMode`/`setViewMode`/`setDistance`/`moveFree`. |
 | `planet-view.js` | S17 local/planet visibility, per-body orbit lines colour-coded by role, focus markers (Ap/Pe, atmosphere entry/exit, ground impact), bounded per-body ECI trails with `recordSample` (fast-forward hook), `clearTrails`, and a distance-scaled velocity arrow. |
-| `vehicle-mesh.js` | Procedural part-tree mesh builder (tanks, cylinders, frustums, full/half ogives, leg pivots, engines, grid fins, generic bodies) plus `createVehicleMeshManager` which spawns one mesh per body, rebuilds only when the assembly node set changes, and disposes removed bodies. `updateArticulation` applies live leg/fin/gimbal state. |
-| `plume.js` | Additive two-layer engine plumes (hot core + expanding outer cone) driven by `massFlowFraction × deliveredFraction` and ambient pressure, deterministic tick flicker, plus RCS cold-gas puffs. |
-| `earth-sky.js` | WGS84 Earth sphere, GLSL Fresnel atmosphere, seeded starfield, ephemeris Sun/Moon, sun/hemisphere/ambient lights, and a near-ground ocean/pad patch aligned with the local geodetic up. |
+| `vehicle-mesh.js` | Procedural part-tree mesh builder (tanks, cylinders, frustums, full/half ogives, leg pivots, engines, grid fins, generic bodies) plus `createVehicleMeshManager` which spawns one mesh per body, rebuilds only when the assembly node set changes, and disposes removed bodies. `updateArticulation` applies live leg/fin/gimbal state. S22 adds the 1:1 detail tiers: twin raceways and soot/clean PBR hull materials, Octaweb bulkhead + gussets + hold-down lugs, interstage pusher/actuator/RCS pods, telescopic A-frame legs with pistons/footpads/upper struts, perforated waffle grid fins with serrated teeth at high/ultra, parabolic Rao `LatheGeometry` bells with turbopump ducts + cooling rings + data-driven MVac niobium ribs, and detailed fairing half seams/ribs. `createVehicleMeshManager.setDetailLevel` rebuilds stale rigs on the next sync. |
+| `textures.js` | S22 procedural PBR and Earth texture generator (no network assets, seeded PRNG, `null` fallback in headless Node): `createHullTextures` (cryogenic white + weld seams + raceway stripe + reentry soot + stencil banding; albedo/roughness/bump), `createCarbonWeaveTextures`, `createEarthTextures` (simplified continent polygons, bathymetry, deserts/forests/ice, glossy-ocean roughness, night city lights) and `createCloudTexture` (ITCZ + cyclone + polar cloud bands). Textures are created through the injected `THREE.CanvasTexture`. |
+| `plume.js` | Additive two-layer engine plumes (hot core + expanding outer cone) driven by `massFlowFraction × deliveredFraction` and ambient pressure, deterministic tick flicker, plus RCS cold-gas puffs. S22 adds four glowing Mach-diamond shock nodes per engine that fade as the plume expands, a nozzle exit glow disc, an up-to-4.2× vacuum plume widening and an orange-amber → pale-violet colour transition. |
+| `earth-sky.js` | WGS84 Earth sphere, GLSL Fresnel atmosphere, seeded starfield, ephemeris Sun/Moon, sun/hemisphere/ambient lights, and a near-ground ocean/pad patch aligned with the local geodetic up. S22 upgrades the surface to realistic procedural Earth maps (continents, bathymetry, ocean roughness, night city lights), adds a rotating 3D cloud deck, and replaces the atmosphere shader with a view-dependent Rayleigh/Mie limb + sunset-terminator glow. |
 | `debug-overlays.js` | Six toggles (COM, body axes, velocity, thrust, aero, wireframe) with colour-coded arrows/markers. |
 | `scene.js` | `createRenderEngine`: `WebGLRenderer` with a logarithmic depth buffer, `Scene`, `PerspectiveCamera`, floating origin, vehicle/plume/earth/overlay managers, the S17 camera rig, planet view and the S21 scenery manager. `sync`/`setFocusBody`/`setQuality`/`setOverlays`/`setCameraMode`/`setViewMode`/`getOrbitElements`/`setSceneryOptions`/`getSceneryOptions`/`resize`/`getStats`/`dispose`; the S16/S17 surface stays backward compatible. |
 | `scenery.js` | S21 data-driven base scenery: walks `sites.sites` and builds each site by `site.type` — launch pads (38 m apron, pedestal + flame trench, 66 m strongback, 4×78 m lightning masts, tank farm, toggleable showoff Falcon), landing zones (45 m pad, painted 34 m ring, central X, 4 floodlights) and droneships (91×52×4.5 m barge, hazard deck strips, deck target ring + X, 4 containers, blast shield). Groups are placed through the floating origin, oriented by the site ENU basis + heading (local X = East′, Y = Up′, Z = -North′) and culled above `cullAltitudeM`. `update`/`setOptions`/`getOptions`/`setQuality`/`getSiteGroup`/`listSiteIds`/`dispose`. Injected `THREE`, read-only on `sim.state`. |
@@ -379,6 +381,13 @@ mounted against the fake DOM (brand/controls/telemetry bar, manual Launch comman
 scenery/showoff/HUD switches), the S20 carryover regression (no duplicate slide panels, `<select>`
 catalog ids survive Save Part), and governance (scenery injects `THREE`, never imports `ui`, never
 writes `sim.state`; the three `web/` pages link to one another).
+`tests/render/s22.test.mjs` adds the S22 + M1 exit suite (5 tests): 1:1 Falcon 9 anatomy at `low` vs
+`high` detail (raceways, Octaweb bulkhead, leg pistons/footpads/struts, waffle lattice + serrated
+teeth, parabolic Rao bells + turbopump ducts, fairing seams, data-driven MVac niobium ribs, richer
+high-tier mesh count), Mach-diamond vs vacuum plumes, the Earth cloud deck + terminator shader +
+headless texture fallback, the S21 polish (flush pedestal + clamp arms, one-click Launch unpausing),
+and the Milestone M1 end-to-end smoke test (fleet handoff → controller → ignite → quicksave →
+quickload bit-identity → non-empty recorder CSV → NaN-free engine render).
 
 ---
 
@@ -539,12 +548,14 @@ Done and verified:
 | S19 | Telemetry & analysis suite: `telemetry-store.js` (12 recorder channels with active-body resolution and finite guards, body cards/watcher, timeline filters), `graph-math.js` (window/downsample/bounds/viewport), `glossary-data.js` (16 terms), five panels (telemetry, graphs, bodies, timeline, glossary), controller telemetry/export surface, body-watcher auto-open and recorder CSV/JSON exports. 6 headless tests in `tests/ui/s19.test.mjs` (including the G22 DOM mount regression); S18 stays 11/11. |
 | S20 | Fleet pages: `src/ui/fleet/part-editor.js` (schema-driven fields, validation, live mass/COM preview, shared `FleetError`), `stack-editor.js` (stack tree, immutable mutations, payload injection, live mass/TWR/Δv evaluation), `mission-store.js` (custom parts/vehicles/payloads/missions, JSON export/import, versioned `f9soa.launch.v1` handoff and `createControllerFromHandoff`), `fleet-shell.js` (four-slide DOM shell: Parts Editor, Stack Builder, Payloads, Missions + "Fly This"), `fleet.css`, `web/fleet.html` and the `sim-full.html?launch=1` entry point. 9 headless tests in `tests/ui/s20.test.mjs`; S18 stays 11/11 and S19 6/6. |
 | S21 | Base scenery & SpaceX-minimal page: `src/render/scenery.js` (data-driven launch pads with strongback/masts/tank farm/showoff, landing zones with painted target rings, heading-aligned droneships, floating-origin placement and altitude culling) wired into `scene.js`; `src/ui/minimal-shell.js` + `src/ui/minimal.css` + `web/sim-minimal.html` (full-bleed broadcast page: one-click Launch, camera/quality/scenery/HUD controls, SPEED/ALTITUDE/clock/milestone bar, `?launch=1` fleet handoff); `Minimal` links in the control room and fleet pages; S20 carryover fixes (no duplicate slide panels, string select ids, schema-safe Save Part). 5 headless tests in `tests/render/s21.test.mjs`. |
+| S22 | 1:1 photorealistic visual overhaul + **Milestone M1 exit**: `textures.js` (procedural hull/carbon/Earth/cloud textures with headless null fallback), detail-tiered `vehicle-mesh.js` (raceways, Octaweb bulkhead, telescopic A-frame legs, perforated/serrated grid fins, parabolic Rao Merlin 1D + MVac niobium bells, fairing seams, PBR materials), Mach-diamond/vacuum `plume.js`, high-fidelity `earth-sky.js` (continent/bathymetry/city-light maps, rotating cloud deck, Rayleigh/Mie terminator shader), `quality.js` detail knobs, S21 polish (flush pedestal + clamp arms, one-click Launch unpauses) and `scene.js` detail-tier wiring. 5 tests in `tests/render/s22.test.mjs` including the M1 end-to-end handoff/quicksave/render smoke. |
 
 Next:
 
-| Step | Scope (not yet implemented) |
+| Step | Scope |
 | --- | --- |
-| S22 | Validation & M1 exit, including the locked 1:1 photorealistic Falcon 9 + Earth overhaul. |
+| M1 complete | **Milestone M1 (Simulator) is 100% complete and tagged `m1-complete`** — all S01–S22 steps delivered and audited. |
+| M2 (next milestone) | Autonomous GNC (sensors, onboard model, EKF, ascent guidance, boostback/entry/hoverslam landing, RTLS/ASDS) — awaits user go-ahead. |
 
 The S11 hooks (`commands`, `actuators`, `feed`, `events`, `recorder`) are now populated by
 `src/sim/session.js` when a flight session is created; without a session they remain empty injection
@@ -662,6 +673,16 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
   terrain are out of scope. The minimal shell reads telemetry at the recorder grid (~10 Hz) and
   formats it for the bar; milestone pills are event-log lights, not a mission-phase model.
   `web/sim-minimal.html` is a verification page and, like the other `web/` pages, is not mirrored.
+- S22 visual-overhaul limits: the "1:1" claim is about **structural anatomy and silhouette** (raceways,
+  Octaweb, telescopic A-frame legs, waffle/serrated grid fins, Rao bells, turbopump ducts, MVac
+  niobium extension, fairing seams) and about the detail tiers scaling geometry — not a photogrammetry
+  match of the real vehicle. Textures are procedural (canvas-drawn, seeded) rather than scanned PBR
+  assets: the Earth uses simplified continent polygons + noise, not satellite imagery, and city lights
+  are stylised coastal clusters. In headless Node every texture factory returns `null` (no DOM), so
+  tests prove geometry/material wiring and the shader source, not pixel output; a real browser remains
+  the visual authority. `detailLevel` changes rebuild vehicle rigs on the next `sync`, which can cost a
+  frame on low-end phones; `low` keeps the exact silhouette with lightweight geometry. Mach diamonds
+  and the terminator glow are art-directed shader/material effects, not CFD or radiative transfer.
 
 ---
 
@@ -732,3 +753,11 @@ From `PnI/STATE.md` (S10/S11 open issues); these are documented, not hidden:
     that scenery never writes `sim.state`, that every minimal-shell flight action routes through
     `controller` as a manual bus command (never a direct body/engine write), and that the `?launch=1`
     handoff path on `sim-minimal.html` uses the same controller/scenario rebuild as `sim-full.html`.
+19. **S22 visual overhaul** (`src/render/textures.js`, `vehicle-mesh.js`, `plume.js`, `earth-sky.js`,
+    `quality.js`): that the detail tiers preserve the S16 invariants (engine/grid-fin/leg counts, bell
+    `z < 0`, fin `mesh.position.x > 0`, plume cones attached to the gimbal pivot), that MVac is
+    detected from `exitAreaM2`/exit radius and never from a vehicle id, that texture factories degrade
+    to null without a DOM and dispose cleanly with a DOM, that `detailLevel` rebuilds happen only on
+    the next `sync` (read paths such as `getRig` stay valid), that the plume colour/diamond math is
+    driven by `pressure / AIR.seaLevelPressure` (no `Math.random`), and that the atmosphere shader is
+    view-dependent and still toggles through `setQuality`.

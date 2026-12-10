@@ -19,7 +19,7 @@ const MILESTONES = Object.freeze([
   Object.freeze({ id: 'liftoff', label: 'LIFTOFF', types: ['liftoff'] }),
   Object.freeze({ id: 'max-q', label: 'MAX-Q', types: ['max-q'] }),
   Object.freeze({ id: 'meco', label: 'MECO', types: ['meco'] }),
-  Object.freeze({ id: 'stage-sep', label: 'STAGE SEP', types: ['separation'] }),
+  Object.freeze({ id: 'stage-sep', label: 'STAGE SEP', types: ['separation', 'stage-separate'] }),
   Object.freeze({ id: 'fairing', label: 'FAIRING', types: ['fairing-split'] }),
   Object.freeze({ id: 'landing', label: 'LANDING', types: ['landed', 'touchdown', 'splashdown'] }),
 ]);
@@ -161,6 +161,7 @@ export function mountMinimalShell({
     try {
       controller.ignite({ throttle: 1 });
       controller.releaseClamps();
+      controller.play();
       status('ignition sequence started');
       refresh();
     } catch (error) {

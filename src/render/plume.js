@@ -21,6 +21,7 @@ const OUTER_RADIUS_FACTOR = 1.35;
 const RCS_PUFF_RADIUS = 0.12;
 const RCS_PUFF_LENGTH = 0.9;
 const HALF_TURN = Math.PI;
+const MACH_DIAMOND_OFFSETS = Object.freeze([1.2, 2.5, 3.9, 5.4]);
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const isNumber = (x) => typeof x === 'number' && Number.isFinite(x);
@@ -37,7 +38,7 @@ function phaseOf(id) {
  * @param {object} options.THREE  injected Three.js namespace
  * @param {number} [options.segments=16]
  */
-export function createPlumeManager({ THREE, segments = 16 } = {}) {
+export function createPlumeManager({ THREE, segments = 16, machDiamonds = true } = {}) {
   if (!THREE) throw new TypeError('createPlumeManager: THREE must be injected');
   const radialSegments = Math.max(3, Math.floor(segments));
   const plumes = new Map();
@@ -45,13 +46,13 @@ export function createPlumeManager({ THREE, segments = 16 } = {}) {
   const attachedRigs = new Map();
   const geometries = [];
   const materials = [];
-  const qualityState = { plumes: true };
+  const qualityState = { plumes: true, machDiamonds: !!machDiamonds };
 
-  function material(color) {
+  function material(color, opacity = 0.8) {
     const value = new THREE.MeshBasicMaterial({
       color,
       transparent: true,
-      opacity: 0.8,
+      opacity,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -82,6 +83,31 @@ export function createPlumeManager({ THREE, segments = 16 } = {}) {
       const outer = exhaustCone(engine.exitRadius * OUTER_RADIUS_FACTOR, engine.exitRadius * OUTER_LENGTH_FACTOR, 0xff7a1a);
       group.add(inner);
       group.add(outer);
+
+      // Supersonic Mach-diamond shock nodes (glow brightest at sea level, fade in vacuum).
+      const diamonds = [];
+      for (let i = 0; i < MACH_DIAMOND_OFFSETS.length; i += 1) {
+        const diamondGeometry = new THREE.SphereGeometry(engine.exitRadius * 0.26, 8, 6);
+        geometries.push(diamondGeometry);
+        const diamond = new THREE.Mesh(diamondGeometry, material(0xfff9e6, 0));
+        diamond.name = `${key}-mach-diamond-${i}`;
+        diamond.position.z = -MACH_DIAMOND_OFFSETS[i] * engine.exitRadius;
+        if (diamond.scale?.set) diamond.scale.set(1, 1, 1.8);
+        diamond.visible = false;
+        group.add(diamond);
+        diamonds.push(diamond);
+      }
+
+      // Glowing nozzle exit disc.
+      const glowGeometry = new THREE.CircleGeometry(engine.exitRadius * 0.92, radialSegments);
+      geometries.push(glowGeometry);
+      const glow = new THREE.Mesh(glowGeometry, material(0xffd8a8, 0));
+      glow.name = `${key}-nozzle-glow`;
+      glow.position.z = 0.01;
+      glow.rotation.y = HALF_TURN; // face aft, down the plume axis
+      glow.visible = false;
+      group.add(glow);
+
       engine.pivot.add(group);
       plumes.set(key, {
         bodyId,
@@ -89,6 +115,8 @@ export function createPlumeManager({ THREE, segments = 16 } = {}) {
         group,
         inner,
         outer,
+        diamonds,
+        glow,
         flow: 0,
         pressurePa: AIR.seaLevelPressure,
         phase: phaseOf(key),
@@ -114,7 +142,18 @@ export function createPlumeManager({ THREE, segments = 16 } = {}) {
   /** Live quality toggle: `false` hides plumes immediately and keeps them hidden. */
   function setQuality(next = {}) {
     if (typeof next.plumes === 'boolean') qualityState.plumes = next.plumes;
-    if (!qualityState.plumes) for (const entry of plumes.values()) entry.group.visible = false;
+    if (typeof next.machDiamonds === 'boolean') qualityState.machDiamonds = next.machDiamonds;
+    if (!qualityState.plumes) {
+      for (const entry of plumes.values()) {
+        entry.group.visible = false;
+        for (const diamond of entry.diamonds) diamond.visible = false;
+        if (entry.glow) entry.glow.visible = false;
+      }
+    } else if (!qualityState.machDiamonds) {
+      for (const entry of plumes.values()) {
+        for (const diamond of entry.diamonds) diamond.visible = false;
+      }
+    }
     return { ...qualityState };
   }
 
@@ -135,18 +174,42 @@ export function createPlumeManager({ THREE, segments = 16 } = {}) {
     const expansion = clamp01(1 - pressure / AIR.seaLevelPressure);
     const flicker = 1 + 0.05 * Math.sin(tick * 0.9 + entry.phase * Math.PI * 2);
     const lengthScale = (0.55 + 0.45 * effectiveFlow) * flicker;
-    const radiusScale = (0.85 + 0.15 * effectiveFlow) * (0.75 + 0.75 * expansion);
+    // The outer plume widens dramatically in vacuum (up to 4.2x the sea-level radius).
+    const radiusScale = (0.85 + 0.15 * effectiveFlow) * (0.75 + 3.45 * expansion);
 
     entry.outer.scale.set(radiusScale, radiusScale, lengthScale);
     entry.inner.scale.set(radiusScale * 0.7, radiusScale * 0.7, lengthScale * 0.55);
     entry.outer.material.opacity = 0.25 + 0.55 * effectiveFlow;
     entry.inner.material.opacity = 0.4 + 0.6 * effectiveFlow;
+
+    // RP-1 orange-amber at sea level -> translucent pale violet-blue in vacuum.
     if (entry.outer.material.color?.setRGB) {
       entry.outer.material.color.setRGB(
-        1 - 0.52 * expansion,
-        0.48 - 0.2 * expansion,
-        0.1 + 0.9 * expansion,
+        1 - 0.46 * expansion,
+        0.53 + 0.18 * expansion,
+        0.13 + 0.87 * expansion,
       );
+    }
+
+    // Mach-diamond shock nodes fade as the plume expands: opacity ~ (1 - expansion)^1.6.
+    const diamondStrength = qualityState.machDiamonds ? Math.pow(1 - expansion, 1.6) : 0;
+    for (let i = 0; i < entry.diamonds.length; i += 1) {
+      const diamond = entry.diamonds[i];
+      diamond.visible = diamondStrength > 0.02;
+      diamond.material.opacity = Math.min(1, 0.95 * diamondStrength * (0.5 + 0.5 * effectiveFlow));
+      if (diamond.scale?.set) {
+        const pulse = 0.85 + 0.15 * Math.sin(tick * 1.7 + entry.phase * 6 + i);
+        diamond.scale.set(pulse, pulse, pulse * 1.8);
+      }
+    }
+
+    // Nozzle exit glow (MVac gets a cherry-orange rim).
+    if (entry.glow) {
+      entry.glow.visible = effectiveFlow > 0.05;
+      entry.glow.material.opacity = 0.15 + 0.75 * effectiveFlow;
+      if (entry.glow.material.color?.setRGB) {
+        entry.glow.material.color.setRGB(1, 0.55 + 0.35 * expansion, 0.25 + 0.6 * expansion);
+      }
     }
     return entry;
   }

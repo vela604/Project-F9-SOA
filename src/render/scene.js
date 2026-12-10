@@ -68,8 +68,18 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   renderer.setSize(width, height, false);
   applyRendererQuality();
 
-  const vehicles = createVehicleMeshManager({ THREE, scene, segments: qualityState.rocketSegments });
-  const plumes = createPlumeManager({ THREE, segments: qualityState.rocketSegments });
+  const vehicles = createVehicleMeshManager({
+    THREE,
+    scene,
+    segments: qualityState.rocketSegments,
+    detailLevel: qualityState.detailLevel,
+    textureSize: qualityState.textureSize,
+  });
+  const plumes = createPlumeManager({
+    THREE,
+    segments: qualityState.rocketSegments,
+    machDiamonds: qualityState.machDiamonds,
+  });
   const earthSky = createEarthSky({
     THREE,
     scene,
@@ -144,6 +154,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     plumes.setQuality(qualityState);
     scenery.setQuality(qualityState);
     vehicles.setWireframe(Boolean(overlaysMgr.flags.wireframe));
+    vehicles.setDetailLevel(qualityState);
     return qualityState;
   }
 

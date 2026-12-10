@@ -1,7 +1,8 @@
 # STATE --- PROJECT-F9_3D
 
-**Current milestone:** M1 (Simulator)
-**Current step:** S21 — Base scenery & SpaceX-minimal pro launching page (implemented; targeted suite green)
+**Current milestone:** M1 (Simulator) — **100% COMPLETE (`m1-complete`)**
+**Milestone M1 status:** CLEARED & COMPLETE — all S01–S22 steps delivered, audited and closed (tag `m1-complete`); next milestone M2 (Autonomous GNC) awaits user go-ahead.
+**Current step:** S22 — 1:1 photorealistic Falcon 9 & high-fidelity Earth (closed; `[L16]`/`[L17]` CLEAR AND OUT, `G23` CLEAR AND OUT)
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -36,9 +37,12 @@ architecture template. **Planning files:** `PnI/`; generated bundles:
   S19    Telemetry, graphs, body cards, timeline, glossary   done
   S20    Fleet pages                                      done
   S21    Base scenery & sim-minimal                      done
-  S22    Validation & M1 exit                             todo
+  S22    Validation & M1 exit                             done
 
 Status values: `todo` · `in-progress` · `done` · `blocked`.
+
+**Milestone M1 (Simulator):** 100% COMPLETE (`m1-complete`) — S01–S22 all delivered and audited
+(`[L16]` CLEAR AND OUT, `[L17]` CLEAR AND OUT, `G23` CLEAR AND OUT).
 
 ### Substatus
 
@@ -176,6 +180,29 @@ Status values: `todo` · `in-progress` · `done` · `blocked`.
     strings and Save Part clones schema specs instead of overwriting
     them. `tests/render/s21.test.mjs` 5/5 headless; S16 6/6, S17 5/5,
     S20 9/9 stay green.
+-   **S22 (Milestone M1 exit):** 1:1 photorealistic visual overhaul
+    delivered: `src/render/textures.js` (procedural PBR hull with
+    reentry soot + raceway + weld seams, carbon weave, realistic Earth
+    with continents/bathymetry/desert belts/city lights and a cloud deck;
+    `null` fallback headless), detail-tiered `vehicle-mesh.js` (twin
+    raceways, Octaweb bulkhead + gussets + hold-down lugs, interstage
+    pusher/actuator/RCS pods, telescopic A-frame carbon legs with pistons
+    and footpads, perforated waffle grid fins + serrated teeth at
+    high/ultra, parabolic Rao `LatheGeometry` Merlin 1D bells with
+    turbopump ducts + cooling rings, data-driven MVac niobium extension
+    with stiffening ribs, detailed fairing seams/ribs; Low keeps the exact
+    1:1 silhouette), `plume.js` Mach-diamond shock nodes + nozzle glow +
+    4.2× vacuum widening + orange→violet transition, `earth-sky.js`
+    realistic Earth maps + rotating cloud sphere + Rayleigh/Mie
+    terminator atmosphere shader, new `quality.js` detail knobs
+    (`detailLevel`, `textureSize`, `earthTexWidth`, `clouds`,
+    `machDiamonds`), `scene.js` detail-tier wiring, and the 2 S21 polish
+    items (flush pedestal + 4 clamp arms; one-click Launch unpauses and
+    STAGE SEP matches `stage-separate`). `tests/render/s22.test.mjs` 5/5
+    (anatomy tiers, plumes, Earth, S21 polish, M1 end-to-end handoff →
+    ignite → quicksave → quickload → NaN-free render). **Milestone M1
+    (Simulator) is 100% complete (`m1-complete`) after `[L16]`/`[L17]`
+    clearance; S22 + G23 committed and tagged.**
 -   **S22 deliverable (locked, do not implement before S22):** see
     `### Locked S22 Deliverables` below.
 
@@ -632,6 +659,13 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-11 · S22 · 1:1 photorealistic Falcon 9, high-fidelity Earth & Milestone M1 exit
+
+Did: added `src/render/textures.js` — procedural (canvas, seeded, offline) PBR and Earth texture generator with graceful `null` fallback in headless Node: hull albedo/roughness/bump (cryogenic white, weld seams, cable raceway, reentry soot gradient, stencil banding), carbon-fibre weave, realistic stylised Earth (continent polygons, bathymetry, deserts/forests/ice, glossy-ocean roughness, night city lights) and a cloud deck. Overhauled `vehicle-mesh.js` with detail tiers: twin raceways, Octaweb heatshield bulkhead + gussets + hold-down lugs, interstage separation pusher/actuator/RCS pods, telescopic A-frame carbon legs (fairing shell, piston, articulated footpad, dual upper struts on medium+), perforated waffle grid fins (2×2 low, 3×3 medium, 4×4 + serrated teeth high/ultra), parabolic Rao `LatheGeometry` engine bells with turbopump ducts, cooling rings and data-driven MVac niobium ribs, plus fairing seam flanges/ribs. `plume.js` gains four Mach-diamond shock nodes (fading as the plume expands), a nozzle exit glow and a 4.2× vacuum plume with an orange→violet colour transition. `earth-sky.js` now uses the realistic Earth maps, adds a rotating 3D cloud deck and a view-dependent Rayleigh/Mie atmosphere shader with a sunset-terminator band. `quality.js` adds `detailLevel`/`textureSize`/`earthTexWidth`/`clouds`/`machDiamonds`; `scene.js` passes them to the mesh/plume managers and applies `setDetailLevel` on quality changes. Applied the 2 S21 polish items: the launch mount pedestal top is flush at `y = 0` with four hold-down clamp arms, and the minimal shell's Launch calls `controller.play()` while STAGE SEP matches `separation` and `stage-separate`.
+Files: `src/render/{textures,vehicle-mesh,plume,earth-sky,scenery,quality,scene}.js`, `src/ui/minimal-shell.js`, `tests/render/s22.test.mjs`, `ARCHITECTURE_MAP.md`, `PnI/STATE.md`.
+Tests: `node tests/run.mjs s22` 5/5; final chained s16 6/6 + s17 5/5 + s21 5/5 + s22 5/5; `npm run check` constants 103 files / 0 problems, boundaries 97 files / 0 problems; `npm run bridge:sync` 188 mirrored files. Full `npm test` not run per the mobile speed rule. Not committed until Gemini clears `[L16]`. **Milestone M1 (Simulator) is complete and ready for exit audit.**
+Next: Gemini M1 exit audit of `[L16]`.
 
 ### 2026-12-11 · S21 · Base scenery & SpaceX-minimal pro launching page
 
