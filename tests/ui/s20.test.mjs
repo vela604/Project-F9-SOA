@@ -557,6 +557,215 @@ test('S20 mountFleetPage attaches all 4 slides, nav buttons, and Fly This handle
   assert.equal(launched.url, 'sim-full.html?launch=1');
   assert.ok(launched.handoff, 'handoff returned');
 
+  // Vehicles slide: default families tree + base/member cards
+  shell.setSlide('families');
+  assert.ok(root.querySelectorAll('.fleet-families')[0], 'families slide renders its panel');
+  assert.ok(root.querySelectorAll('.fleet-family-row').length >= 2, 'default Falcon 9 / Falcon Heavy families listed');
+  assert.ok(root.querySelectorAll('.fleet-member-card').length >= 1, 'base + member cards render');
+
   shell.destroy();
   assert.equal(root.children.length, 0, 'destroy clears the mounted page');
+});
+
+test('components library registry exposes 8 read-only Technology Bay categories with fixed catalogs and parameterized schemas', async () => {
+  const { COMPONENT_CATEGORIES, getComponentsByCategory } = await import('../../src/ui/components/registry.js');
+
+  assert.deepEqual(
+    COMPONENT_CATEGORIES.map((category) => category.id),
+    ['engineLayout', 'recoveryMechanism', 'aeroSurface', 'rcsArrangement', 'thruster', 'fuel', 'metal', 'payloadSpace'],
+    'eight Technology Bay categories in reference order',
+  );
+  assert.equal(COMPONENT_CATEGORIES[0].label, 'Engine Layouts', 'engine layouts are the default first tab');
+
+  // Parameterized hardware is read-only: no `editable` flag and no fixed `.value` on schema rows.
+  for (const categoryId of ['engineLayout', 'recoveryMechanism', 'aeroSurface', 'rcsArrangement', 'payloadSpace']) {
+    const types = getComponentsByCategory(categoryId);
+    assert.ok(types.length >= 1, `${categoryId} should expose at least one type`);
+    for (const type of types) {
+      assert.equal(type.category, categoryId, `${type.id} stays in ${categoryId}`);
+      assert.ok(!Object.hasOwn(type, 'editable'), `${type.id} is read-only in Technology Bay`);
+      for (const param of type.parameterSchema) {
+        assert.ok(!Object.hasOwn(param, 'value'), `${type.id}.${param.key} declares no fixed value`);
+      }
+    }
+  }
+
+  // Fixed physical catalogs carry a 4th Value column and computed derived performance.
+  for (const categoryId of ['thruster', 'fuel', 'metal']) {
+    const types = getComponentsByCategory(categoryId);
+    assert.ok(types.length >= 1, `${categoryId} should expose at least one type`);
+    for (const type of types) {
+      assert.ok(
+        type.parameterSchema.some((param) => param.value !== undefined),
+        `${type.id} carries fixed catalog values`,
+      );
+    }
+  }
+
+  const layouts = getComponentsByCategory('engineLayout');
+  assert.ok(layouts.some((t) => t.id === 'octaweb-8-plus-1'), 'Octaweb 8+1 layout present');
+  assert.ok(layouts.some((t) => t.id === 'single-vacuum-center'), 'Single Vacuum Center layout present');
+  assert.ok(layouts.some((t) => t.id === 'tri-core-heavy'), 'Tri-Core Heavy layout present');
+
+  const payloads = getComponentsByCategory('payloadSpace');
+  assert.ok(payloads.some((t) => t.id === 'clamshell-fairing-5m2'), 'Clamshell payload fairing present');
+  assert.ok(payloads.some((t) => t.id === 'composite-interstage-sleeve'), 'Composite interstage sleeve present');
+  assert.ok(getComponentsByCategory('rcsArrangement').some((t) => t.id === 'cold-gas-n2-interstage'), 'Cold-gas RCS pods present');
+  assert.ok(getComponentsByCategory('recoveryMechanism').some((t) => t.id === 'swing-out-legs-b5'), 'Block 5 landing legs present');
+  assert.ok(getComponentsByCategory('aeroSurface').some((t) => t.id === 'grid-fin-titanium-b5'), 'Block 5 grid fins present');
+
+  const thrusters = getComponentsByCategory('thruster');
+  const merlin = thrusters.find((t) => t.id === 'merlin-1d');
+  assert.ok(merlin, 'Merlin 1D engine is in the thruster catalog');
+  assert.ok(thrusters.some((t) => t.id.startsWith('raptor-3')), 'Raptor 3 engines are in the thruster catalog');
+  const thrustRow = merlin.derived.find((row) => row.label === 'Thrust (vacuum)');
+  const ispRow = merlin.derived.find((row) => row.label === 'Isp (vacuum)');
+  assert.ok(thrustRow && parseFloat(thrustRow.value) > 0, `Merlin vacuum thrust computed: ${thrustRow?.value}`);
+  assert.ok(ispRow && parseInt(ispRow.value, 10) > 250, `Merlin vacuum Isp computed: ${ispRow?.value}`);
+  assert.equal(merlin.capabilities.gimbal, true, 'Merlin gimbal capability resolved from the catalog');
+  assert.equal(merlin.capabilities.throttleable, true, 'Merlin throttle capability resolved from the catalog');
+
+  assert.ok(getComponentsByCategory('metal').some((t) => t.id === 'al-li-2195'), 'Al-Li 2195 material present');
+  assert.ok(getComponentsByCategory('fuel').some((t) => t.id === 'rp1-lox'), 'RP-1/LOX propellant present');
+});
+
+test('fleet hardware groups update live hardware-specs, persist to storage, and reset cleanly', async () => {
+  const hw = await import('../../src/config/hardware-specs.js');
+  const { getFleetHardwareGroups, commitComponentFieldUpdates } = await import('../../src/ui/components/registry.js');
+
+  const backing = new Map();
+  const storage = {
+    getItem(key) { return backing.has(key) ? backing.get(key) : null; },
+    setItem(key, value) { backing.set(key, String(value)); },
+  };
+
+  const groups = getFleetHardwareGroups();
+  assert.deepEqual(groups.map((group) => group.id), ['gridFins', 'landingLegs', 'interstageFairing'], 'three live Fleet hardware groups');
+  for (const group of groups) {
+    assert.ok(group.displayName, `${group.id} has a display name`);
+    assert.ok(group.fields.length >= 3, `${group.id} exposes editable fields`);
+    for (const field of group.fields) {
+      assert.ok(field.group && field.key, `${group.id}.${field.key} is addressable`);
+      assert.ok(Number.isFinite(field.value), `${group.id}.${field.key} reads a live value`);
+      assert.ok(Number.isFinite(field.min) && Number.isFinite(field.max), `${group.id}.${field.key} has a range`);
+    }
+  }
+
+  const defaultSpan = hw.HARDWARE_DEFAULTS.GRID_FIN_SPEC.spanM;
+  assert.equal(hw.GRID_FIN_SPEC.spanM, defaultSpan, 'starts at the canonical grid-fin span');
+
+  commitComponentFieldUpdates([
+    { group: 'GRID_FIN_SPEC', key: 'spanM', value: 2.25 },
+    { group: 'ACTUATOR_SPECS', subKey: 'legDeploy', key: 'maxRate', value: 0.5 },
+  ], storage);
+
+  assert.equal(hw.GRID_FIN_SPEC.spanM, 2.25, 'live SSOT object updated in place');
+  assert.equal(hw.ACTUATOR_SPECS.legDeploy.maxRate, 0.5, 'nested actuator override updated live');
+  const persisted = JSON.parse(storage.getItem(hw.HARDWARE_OVERRIDES_KEY));
+  assert.equal(persisted.GRID_FIN_SPEC.spanM, 2.25, 'span persisted to storage');
+  assert.equal(persisted.ACTUATOR_SPECS.legDeploy.maxRate, 0.5, 'actuator rate persisted to storage');
+
+  const liveGroups = getFleetHardwareGroups();
+  const liveSpan = liveGroups.find((group) => group.id === 'gridFins').fields.find((field) => field.key === 'spanM');
+  const liveLegRate = liveGroups.find((group) => group.id === 'landingLegs').fields.find((field) => field.key === 'maxRate');
+  assert.equal(liveSpan.value, 2.25, 'Fleet hardware fields read the updated live value');
+  assert.equal(liveLegRate.value, 0.5, 'Fleet hardware fields read the updated nested actuator value');
+
+  hw.resetHardwareOverrides();
+  assert.equal(hw.GRID_FIN_SPEC.spanM, defaultSpan, 'reset without storage restores canonical span');
+
+  storage.setItem(hw.HARDWARE_OVERRIDES_KEY, JSON.stringify({ GRID_FIN_SPEC: { spanM: 2.5 } }));
+  hw.loadHardwareOverrides(storage);
+  assert.equal(hw.GRID_FIN_SPEC.spanM, 2.5, 'boot-time load applies persisted overrides');
+
+  hw.resetHardwareOverrides(storage);
+  assert.equal(hw.GRID_FIN_SPEC.spanM, defaultSpan, 'reset with storage restores canonical span');
+  assert.equal(storage.getItem(hw.HARDWARE_OVERRIDES_KEY), '{}', 'reset clears the persisted payload');
+});
+
+test('createFamilyStore seeds locked Falcon 9 / Falcon Heavy families and persists custom members cleanly', async () => {
+  const {
+    createFamilyStore,
+    FLEET_FAMILIES_KEY,
+    MEMBER_ROLES,
+    ROLE_LABELS,
+  } = await import('../../src/ui/fleet/families.js');
+  const hw = await import('../../src/config/hardware-specs.js');
+
+  const backing = new Map();
+  const storage = {
+    getItem(key) { return backing.has(key) ? backing.get(key) : null; },
+    setItem(key, value) { backing.set(key, String(value)); },
+    removeItem(key) { backing.delete(key); },
+  };
+
+  assert.equal(FLEET_FAMILIES_KEY, 'f9soa.fleetFamilies.v1');
+  assert.deepEqual([...MEMBER_ROLES], ['booster', 'interstage', 'stage', 'payloadSpace']);
+  assert.equal(ROLE_LABELS.payloadSpace, 'Payload Space');
+
+  const familyStore = createFamilyStore({ storage });
+
+  const seeded = familyStore.listFamilies();
+  assert.deepEqual(seeded.map((family) => family.id), ['falcon-9-b5', 'falcon-heavy'], 'two default families');
+  const f9 = familyStore.getFamily('falcon-9-b5');
+  assert.equal(f9.name, 'Falcon 9 Block 5');
+  assert.equal(f9.locked, true, 'default family is locked');
+  assert.equal(f9.baseId, 'f9b5-booster', 'base member is the booster');
+  assert.deepEqual(f9.memberIds, ['f9b5-booster', 'f9b5-interstage', 'f9b5-stage2', 'f9b5-fairing']);
+  const fh = familyStore.getFamily('falcon-heavy');
+  assert.equal(fh.memberIds.length, 5, 'Falcon Heavy carries core + side booster + interstage + stage + fairing');
+  assert.equal(familyStore.listMembers('falcon-9-b5').length, 4);
+  assert.equal(familyStore.listAllMembers().length, 9, 'nine seeded members across both families');
+
+  const f9Booster = familyStore.getMember('f9b5-booster');
+  assert.equal(f9Booster.role, 'booster');
+  assert.equal(f9Booster.locked, true, 'default member is locked');
+  assert.equal(f9Booster.specs.gridFin.spanM, hw.GRID_FIN_SPEC.spanM, 'grid-fin span seeded from live SSOT');
+  assert.equal(f9Booster.specs.landingLeg.maxRate, hw.ACTUATOR_SPECS.legDeploy.maxRate, 'leg rate seeded from live SSOT');
+  assert.equal(familyStore.getMember('f9b5-interstage').specs.interstage.visualMinLengthM, hw.INTERSTAGE_SPEC.visualMinLengthM);
+  assert.equal(familyStore.getMember('f9b5-fairing').specs.fairing.visualOverlapDropM, hw.FAIRING_SPEC.visualOverlapDropM);
+
+  // User extension: custom family + typed member; first booster becomes base.
+  const custom = familyStore.createFamily({ name: 'Test Lifter' });
+  assert.equal(custom.locked, false);
+  const customStage = familyStore.createMember({ familyId: custom.id, role: 'stage', name: 'Test Stage' });
+  assert.equal(customStage.role, 'stage');
+  assert.equal(customStage.locked, false);
+  assert.equal(familyStore.getFamily(custom.id).baseId, null, 'no base until a booster joins');
+  const customBooster = familyStore.createMember({ familyId: custom.id, role: 'booster', name: 'Test Booster' });
+  assert.equal(familyStore.getFamily(custom.id).baseId, customBooster.id, 'first booster becomes the base');
+
+  // Duplicating a locked default member always yields an unlocked custom copy.
+  const fork = familyStore.duplicateMember('f9b5-booster', { name: 'Forked Booster' });
+  assert.equal(fork.locked, false, 'duplicate is unlocked');
+  assert.equal(fork.familyId, 'falcon-9-b5');
+  assert.notEqual(fork.id, 'f9b5-booster');
+  assert.equal(familyStore.getFamily('falcon-9-b5').memberIds.length, 5);
+
+  // Updating persists the member record, including nested SSOT snapshots.
+  familyStore.updateMember(fork.id, { heightM: 44.2, specs: { gridFin: { spanM: 2.05 } } });
+  const updated = familyStore.getMember(fork.id);
+  assert.equal(updated.heightM, 44.2);
+  assert.equal(updated.specs.gridFin.spanM, 2.05, 'nested spec patch merges');
+  const persisted = JSON.parse(storage.getItem(FLEET_FAMILIES_KEY));
+  assert.ok(persisted.families.some((family) => family.id === custom.id), 'custom family persisted');
+  assert.ok(persisted.members.some((member) => member.id === fork.id && member.heightM === 44.2), 'updated member persisted');
+
+  // Reload reads the persisted custom family/member back.
+  const reloaded = createFamilyStore({ storage });
+  assert.equal(reloaded.getFamily(custom.id).name, 'Test Lifter');
+  assert.equal(reloaded.getMember(fork.id).heightM, 44.2);
+  assert.equal(reloaded.getFamily('falcon-9-b5').locked, true, 'default family remains locked after reload');
+
+  // Locked members/families refuse deletion; reset restores the two defaults.
+  assert.throws(() => familyStore.deleteMember('f9b5-booster'), /locked/);
+  assert.throws(() => familyStore.deleteFamily('falcon-9-b5'), /locked/);
+
+  familyStore.resetDefaults();
+  assert.deepEqual(familyStore.listFamilies().map((family) => family.id), ['falcon-9-b5', 'falcon-heavy']);
+  assert.equal(familyStore.listAllMembers().length, 9, 'reset restores the seeded members');
+  assert.equal(familyStore.getFamily(custom.id), null, 'reset removes user-created families');
+  assert.equal(familyStore.getMember(fork.id), null, 'reset removes duplicated members');
+  const afterReset = JSON.parse(storage.getItem(FLEET_FAMILIES_KEY));
+  assert.deepEqual(afterReset.families.map((family) => family.id), ['falcon-9-b5', 'falcon-heavy'], 'persisted state returns to the defaults');
 });

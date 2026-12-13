@@ -55,6 +55,7 @@
     import { createSitesRegistry } from '../src/world/sites.js';
     import { createFleetStore } from '../src/ui/fleet/mission-store.js';
     import { mountFleetPage } from '../src/ui/fleet/fleet-shell.js';
+    import { loadHardwareOverrides } from '../src/config/hardware-specs.js';
 
     const root = document.getElementById('fleet');
 
@@ -67,7 +68,11 @@
     const safeStorage = {
       getItem(key) { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
       setItem(key, value) { try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ } },
+      removeItem(key) { try { globalThis.localStorage?.removeItem(key); } catch { /* private mode */ } },
     };
+
+    // Live SSOT overrides from the Components Library apply before the fleet is loaded.
+    loadHardwareOverrides(safeStorage);
 
     const [vehiclesFile, structuresFile, sitesFile] = await Promise.all([
       readJson('../data/vehicles/f9-vehicles.json'),
@@ -84,7 +89,7 @@
     const sites = createSitesRegistry(sitesFile);
     const store = createFleetStore({ baseData, sites, storage: safeStorage });
 
-    const shell = mountFleetPage({ root, store, sites, onLaunch: (result) => {
+    const shell = mountFleetPage({ root, store, sites, storage: safeStorage, initialSlide: 'families', onLaunch: (result) => {
       const safe = { ...safeStorage };
       safe.setItem(result.key, JSON.stringify(result.handoff));
       window.location.href = result.url;

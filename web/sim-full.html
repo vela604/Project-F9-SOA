@@ -57,6 +57,7 @@
     import { createMissionController } from '../src/ui/controller.js';
     import { mountControlRoom } from '../src/ui/dom-shell.js';
     import { loadLaunchHandoff, createControllerFromHandoff } from '../src/ui/fleet/mission-store.js';
+    import { loadHardwareOverrides } from '../src/config/hardware-specs.js';
 
     const canvas = document.getElementById('view');
     const root = document.getElementById('ui');
@@ -71,6 +72,9 @@
       getItem(key) { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
       setItem(key, value) { try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ } },
     };
+
+    // Live SSOT overrides from the Components Library apply before any vehicle is built.
+    loadHardwareOverrides(safeStorage);
 
     const [vehicles, structuresFile, sitesFile] = await Promise.all([
       readJson('../data/vehicles/f9-vehicles.json'),

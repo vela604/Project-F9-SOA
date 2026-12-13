@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>F9 · Technology Bay — Components Library</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../src/ui/components/components.css" />
+  <script>
+  (function bootErrorOverlay() {
+    function paint(message) {
+      var mount = function () {
+        var box = document.getElementById('f9-boot-error');
+        if (!box) {
+          box = document.createElement('pre');
+          box.id = 'f9-boot-error';
+          box.setAttribute('style', 'position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;margin:0;padding:12px;border:1px solid #ff6b6b;border-radius:8px;background:rgba(40,8,10,0.96);color:#ffb3b3;font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;max-height:45vh;overflow:auto;pointer-events:auto');
+          (document.body || document.documentElement).appendChild(box);
+        }
+        box.textContent = 'BOOT / RUNTIME ERROR\n' + String(message);
+        if (document.body) document.body.setAttribute('data-f9-error', '1');
+      };
+      if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
+      if (window.console && console.error) console.error('[f9]', message);
+    }
+    window.f9ShowError = function (err) {
+      paint((err && (err.stack || err.message)) || String(err));
+    };
+    window.addEventListener('error', function (event) {
+      paint((event.error && (event.error.stack || event.error.message)) || event.message || 'unknown error');
+    });
+    window.addEventListener('unhandledrejection', function (event) {
+      var reason = event.reason;
+      paint((reason && (reason.stack || reason.message)) || String(reason));
+    });
+  })();
+  </script>
+</head>
+<body>
+  <div id="compApp">
+    <div id="topBar">
+      <a class="brand" href="index.html">ROCKET SIM</a>
+      <span class="brand-sub">Components Library</span>
+      <div class="spacer"></div>
+      <a class="btn" href="fleet.html">Vehicle Fleet →</a>
+      <a class="btn" href="sim-full.html">Flight Sim →</a>
+    </div>
+
+    <main id="main">
+      <div class="intro">
+        <h1>Technology Bay</h1>
+        <p>
+          Reusable hardware <strong>types</strong> — engine layouts, recovery mechanisms, aero
+          surfaces, RCS arrangements, thrusters, propellants, materials and payload spaces —
+          defined once from the canonical catalogs and referenced by every vehicle. Each type
+          declares its <em>structure</em> (frame geometry, slots) and its <em>parameter schema</em>
+          (which numbers it needs), never a per-vehicle value. Display code never branches on an
+          individual id.
+        </p>
+        <p class="phase-note">
+          <strong>Read-only type catalog:</strong> per-vehicle hardware values — grid-fin geometry,
+          actuator deploy rates, leg kinematics, interstage and fairing dimensions — are edited on the
+          <a href="fleet.html">Vehicle Fleet</a> page. Edits made there persist and apply live to both
+          the 6-DOF physics and the 3D renderer on their next boot.
+        </p>
+      </div>
+
+      <div id="techBayMount"></div>
+    </main>
+  </div>
+
+  <script type="module">
+    import { mountComponentsBay } from '../src/ui/components/components-bay.js';
+
+    const safeStorage = {
+      getItem(key) { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
+      setItem(key, value) { try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ } },
+    };
+
+    const root = document.getElementById('techBayMount');
+    mountComponentsBay(root, { storage: safeStorage });
+  </script>
+</body>
+</html>

@@ -321,3 +321,247 @@ html, body {
     flex-direction: column;
   }
 }
+
+/* ── Hardware slide (live SSOT editor) ── */
+
+.fleet-hardware-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fleet-hardware-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.fleet-hardware-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.fleet-hardware-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.fleet-hardware-field label {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.fleet-hardware-field input {
+  width: 92px;
+  justify-self: end;
+  padding: 5px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-soft);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-align: right;
+}
+
+.fleet-hardware-field .fleet-muted {
+  grid-column: 1 / -1;
+  font-size: 10px;
+}
+
+.fleet-hardware-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+/* ── Vehicles slide (families → base + members) ── */
+
+.fleet-col-families-list { min-width: 250px; }
+.fleet-col-family-detail { flex: 1 1 420px; min-width: 0; }
+
+.fleet-family-actions,
+.fleet-family-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fleet-family-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fleet-family-row {
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.02);
+  overflow: hidden;
+}
+
+.fleet-family-row.selected {
+  border-color: var(--accent);
+  background: rgba(64, 200, 255, 0.07);
+}
+
+.fleet-family-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.fleet-family-members {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-soft);
+}
+
+.fleet-family-member {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 5px 20px;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.fleet-family-member:hover { background: rgba(255, 255, 255, 0.04); }
+.fleet-family-member.selected { background: rgba(64, 200, 255, 0.12); }
+.fleet-family-member-name { flex: 1 1 auto; }
+
+.fleet-role-badge,
+.fleet-lock-badge,
+.fleet-base-badge {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+  white-space: nowrap;
+}
+
+.fleet-role-badge.role-booster { color: #ffb066; border-color: rgba(255, 176, 102, 0.45); }
+.fleet-role-badge.role-interstage { color: #8fd6ff; border-color: rgba(143, 214, 255, 0.45); }
+.fleet-role-badge.role-stage { color: #c9a7ff; border-color: rgba(201, 167, 255, 0.45); }
+.fleet-role-badge.role-payloadSpace { color: #7ef0c0; border-color: rgba(126, 240, 192, 0.45); }
+
+.fleet-lock-badge { color: var(--muted); }
+.fleet-base-badge { color: var(--accent); border-color: rgba(64, 200, 255, 0.45); }
+
+.fleet-family-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 4px;
+}
+
+.fleet-base-wrap,
+.fleet-member-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+
+.fleet-member-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+}
+
+.fleet-member-card:hover { border-color: var(--accent); }
+.fleet-member-card.selected { border-color: var(--accent); background: rgba(64, 200, 255, 0.08); }
+
+.fleet-member-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.fleet-role-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.fleet-role-picker-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fleet-role-picker-card:hover { border-color: var(--accent); }
+
+.fleet-spec-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.fleet-spec-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11px;
+}
+
+.fleet-spec-label { color: var(--muted); font-family: var(--mono); }
+.fleet-spec-value { text-align: right; }
+
+.fleet-form-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.fleet-member-form .fleet-form-row input[type="text"],
+.fleet-member-form .fleet-form-row input[type="number"],
+.fleet-member-form .fleet-form-row select {
+  flex: 1 1 150px;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-soft);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+}

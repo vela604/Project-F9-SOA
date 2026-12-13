@@ -9,13 +9,25 @@
 import { el } from '../panels/dom.js';
 import { buildSchemaFields, validatePartParams, previewPartMass } from './part-editor.js';
 import { listStackTree, mutateStack, injectPayloadIntoVehicle, evaluateVehicleStack } from './stack-editor.js';
+import { createFamilyStore, MEMBER_ROLES, ROLE_LABELS } from './families.js';
+import { getComponentsByCategory, commitComponentFieldUpdates, resetHardwareOverrides } from '../components/registry.js';
+import { listMaterials } from '../../parts/materials.js';
+import { listPropellants } from '../../parts/propellants.js';
+import {
+  ACTUATOR_SPECS,
+  FAIRING_SPEC,
+  GRID_FIN_SPEC,
+  INTERSTAGE_SPEC,
+  LANDING_LEG_SPEC,
+} from '../../config/hardware-specs.js';
 
-const SLIDES = Object.freeze(['parts', 'stack', 'payloads', 'missions']);
+const SLIDES = Object.freeze(['families', 'stack', 'payloads', 'missions', 'parts']);
 const SLIDE_LABELS = Object.freeze({
-  parts: 'Parts',
-  stack: 'Stack Builder',
+  families: 'Vehicles',
+  stack: 'Stacks',
   payloads: 'Payloads',
   missions: 'Missions',
+  parts: 'Parts (Raw)',
 });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -72,9 +84,11 @@ function withUpdatedDefaults(definition, values) {
  * @param {Element} options.root  container element
  * @param {object} options.store  createFleetStore() result
  * @param {object|null} options.sites  sites registry
+ * @param {object|null} options.storage  localStorage-compatible store for SSOT overrides
+ * @param {string} options.initialSlide  first slide to render (defaults to `parts`)
  * @param {function|null} options.onLaunch  called with { key, url, handoff } on "Fly This"
  */
-export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
+export function mountFleetPage({ root, store, sites = null, storage = null, initialSlide = 'parts', onLaunch = null }) {
   const doc = root.ownerDocument ?? globalThis.document;
   root.replaceChildren();
   root.classList.add('fleet-root');
@@ -88,7 +102,9 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
     return String(answer);
   }
 
-  let currentSlide = 'parts';
+  const familyStore = createFamilyStore({ storage });
+
+  let currentSlide = SLIDES.includes(initialSlide) ? initialSlide : 'parts';
 
   /* ── top nav ───────────────────────────────────────────────────── */
 
@@ -115,6 +131,12 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
   }
 
   const navActions = appendEl(nav, 'div', { class: 'fleet-nav-actions' });
+  const homeLink = appendEl(navActions, 'a', {
+    class: 'ui-button ui-small', href: 'index.html', text: 'Home',
+  });
+  const componentsLink = appendEl(navActions, 'a', {
+    class: 'ui-button ui-small', href: 'components.html', text: 'Components',
+  });
   const exportBtn = appendEl(navActions, 'button', {
     class: 'ui-button ui-small', type: 'button', text: 'Export JSON',
   });
@@ -178,10 +200,522 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
 
   function renderSlide(slide) {
     slideContainer.replaceChildren();
-    if (slide === 'parts') renderPartsSlide();
+    if (slide === 'families') renderFamiliesSlide();
     else if (slide === 'stack') renderStackSlide();
     else if (slide === 'payloads') renderPayloadsSlide();
     else if (slide === 'missions') renderMissionsSlide();
+    else if (slide === 'parts') renderPartsSlide();
+  }
+
+  /* ── Slide 1: Vehicles — Families, Base & typed Members ─────────── */
+
+  let selectedFamilyId = null;
+  let selectedMemberId = null;
+  let memberMode = 'detail';
+  let showRolePicker = false;
+
+  /** Snapshot the live SSOT in the same shape stored on every family member. */
+  function liveSpecsSnapshot() {
+    return {
+      gridFin: {
+        spanM: GRID_FIN_SPEC.spanM,
+        widthM: GRID_FIN_SPEC.widthM,
+        depthM: GRID_FIN_SPEC.depthM,
+        seamOffsetZ: GRID_FIN_SPEC.seamOffsetZ,
+        stowedDragFactor: GRID_FIN_SPEC.stowedDragFactor,
+        maxRate: ACTUATOR_SPECS.gridFinDeploy.maxRate,
+      },
+      landingLeg: {
+        minCowlingLengthM: LANDING_LEG_SPEC.minCowlingLengthM,
+        pistonHullFraction: LANDING_LEG_SPEC.pistonHullFraction,
+        pistonLegTipFraction: LANDING_LEG_SPEC.pistonLegTipFraction,
+        maxRate: ACTUATOR_SPECS.legDeploy.maxRate,
+      },
+      interstage: {
+        visualMinLengthM: INTERSTAGE_SPEC.visualMinLengthM,
+        sleeveRadiusFactor: INTERSTAGE_SPEC.sleeveRadiusFactor,
+      },
+      fairing: {
+        visualOverlapDropM: FAIRING_SPEC.visualOverlapDropM,
+        boatTailRadiusFactor: FAIRING_SPEC.boatTailRadiusFactor,
+      },
+    };
+  }
+
+  function catalogLabel(categoryId, id) {
+    if (!id) return '—';
+    const type = getComponentsByCategory(categoryId).find((candidate) => candidate.id === id);
+    return type?.displayName ?? id;
+  }
+
+  function materialLabel(id) {
+    if (!id) return '—';
+    return listMaterials().find((material) => material.id === id)?.name ?? id;
+  }
+
+  function propellantLabel(id) {
+    if (!id) return '—';
+    return listPropellants().find((propellant) => propellant.id === id)?.name ?? id;
+  }
+
+  function selectFamily(familyId) {
+    selectedFamilyId = familyId;
+    selectedMemberId = null;
+    memberMode = 'detail';
+    showRolePicker = false;
+    renderSlide('families');
+  }
+
+  function selectMember(memberId) {
+    selectedMemberId = memberId;
+    memberMode = 'detail';
+    showRolePicker = false;
+    renderSlide('families');
+  }
+
+  function roleBadge(parent, role) {
+    return appendEl(parent, 'span', { class: `fleet-role-badge role-${role}`, text: ROLE_LABELS[role] ?? role });
+  }
+
+  function memberCard(parent, member) {
+    const card = appendEl(parent, 'div', {
+      class: `fleet-member-card${selectedMemberId === member.id ? ' selected' : ''}`,
+    });
+    const top = appendEl(card, 'div', { class: 'fleet-member-card-head' });
+    appendEl(top, 'b', { text: member.name });
+    roleBadge(top, member.role);
+    if (member.locked) appendEl(top, 'span', { class: 'fleet-lock-badge', text: 'DEFAULT' });
+    appendEl(card, 'div', {
+      class: 'fleet-muted',
+      text: `${humanize(member.heightM)} m × ${humanize(member.diameterM)} m`,
+    });
+    card.addEventListener('click', () => selectMember(member.id));
+    return card;
+  }
+
+  function specGroup(parent, title, rows) {
+    const group = appendEl(parent, 'div', { class: 'fleet-spec-group' });
+    appendEl(group, 'b', { text: title });
+    for (const [label, value] of rows) {
+      const row = appendEl(group, 'div', { class: 'fleet-spec-row' });
+      appendEl(row, 'span', { class: 'fleet-spec-label', text: label });
+      appendEl(row, 'span', { class: 'fleet-spec-value', text: String(value ?? '—') });
+    }
+    return group;
+  }
+
+  function renderFamiliesSlide() {
+    const box = appendEl(slideContainer, 'div', { class: 'fleet-panel fleet-families' });
+
+    const head = appendEl(box, 'div', { class: 'fleet-panel-head' });
+    appendEl(head, 'b', { text: 'Vehicles' });
+    appendEl(head, 'span', { class: 'fleet-muted', text: 'families → base + members → role forms → live hardware SSOT' });
+
+    const body = appendEl(box, 'div', { class: 'fleet-panel-body' });
+
+    const left = appendEl(body, 'div', { class: 'fleet-col fleet-col-families-list' });
+    const right = appendEl(body, 'div', { class: 'fleet-col fleet-col-family-detail' });
+
+    const families = familyStore.listFamilies();
+    if (selectedFamilyId === null || !families.some((family) => family.id === selectedFamilyId)) {
+      selectedFamilyId = families[0]?.id ?? null;
+      selectedMemberId = null;
+      memberMode = 'detail';
+    }
+    const selectedFamily = selectedFamilyId ? familyStore.getFamily(selectedFamilyId) : null;
+    if (selectedMemberId !== null && !familyStore.getMember(selectedMemberId)) selectedMemberId = null;
+    const selectedMember = selectedMemberId ? familyStore.getMember(selectedMemberId) : null;
+
+    /* Left column: family tree */
+    const actions = appendEl(left, 'div', { class: 'fleet-family-actions' });
+    const newFamilyBtn = appendEl(actions, 'button', {
+      class: 'ui-button ui-small ui-primary', type: 'button', text: '+ New Family',
+    });
+    const resetBtn = appendEl(actions, 'button', {
+      class: 'ui-button ui-small', type: 'button', text: 'Reset SSOT',
+    });
+
+    newFamilyBtn.addEventListener('click', () => {
+      const name = ask('New family name', 'New Family');
+      if (!name) return;
+      const family = familyStore.createFamily({ name });
+      flash('family created — add a base booster', 'accent');
+      selectFamily(family.id);
+    });
+
+    resetBtn.addEventListener('click', () => {
+      familyStore.resetDefaults();
+      selectedMemberId = null;
+      memberMode = 'detail';
+      flash('families and hardware SSOT restored to defaults', 'accent');
+      renderSlide('families');
+    });
+
+    appendEl(left, 'b', { text: 'Families' });
+    const tree = appendEl(left, 'div', { class: 'fleet-family-tree' });
+    if (families.length === 0) {
+      appendEl(tree, 'div', { class: 'fleet-muted', text: 'no vehicle families yet' });
+    }
+    for (const family of families) {
+      const familyRow = appendEl(tree, 'div', {
+        class: `fleet-family-row${family.id === selectedFamilyId ? ' selected' : ''}`,
+      });
+      const familyHead = appendEl(familyRow, 'div', { class: 'fleet-family-head' });
+      appendEl(familyHead, 'b', { text: family.name });
+      if (family.locked) appendEl(familyHead, 'span', { class: 'fleet-lock-badge', text: 'DEFAULT' });
+      familyHead.addEventListener('click', () => selectFamily(family.id));
+
+      const memberWrap = appendEl(familyRow, 'div', { class: 'fleet-family-members' });
+      for (const member of familyStore.listMembers(family.id)) {
+        const row = appendEl(memberWrap, 'div', {
+          class: `fleet-family-member${member.id === selectedMemberId ? ' selected' : ''}`,
+        });
+        appendEl(row, 'span', { class: 'fleet-family-member-name', text: member.name });
+        roleBadge(row, member.role);
+        if (member.id === family.baseId) appendEl(row, 'span', { class: 'fleet-base-badge', text: 'BASE' });
+        row.addEventListener('click', (event) => {
+          event?.stopPropagation?.();
+          selectMember(member.id);
+        });
+      }
+    }
+
+    /* Right column: family detail, member detail, or member edit form */
+    if (selectedMember && (memberMode === 'edit' || memberMode === 'new')) {
+      renderMemberForm(right, selectedFamily, selectedMember);
+    } else if (selectedMember) {
+      renderMemberDetail(right, selectedFamily, selectedMember);
+    } else if (selectedFamily) {
+      renderFamilyDetail(right, selectedFamily);
+    } else {
+      appendEl(right, 'div', { class: 'fleet-muted', text: 'select a vehicle family to inspect its base and members' });
+    }
+  }
+
+  function renderFamilyDetail(parent, family) {
+    const head = appendEl(parent, 'div', { class: 'fleet-family-detail-head' });
+    appendEl(head, 'b', { text: family.name });
+    if (family.locked) appendEl(head, 'span', { class: 'fleet-lock-badge', text: 'DEFAULT' });
+
+    const actions = appendEl(parent, 'div', { class: 'fleet-family-detail-actions' });
+    const addBtn = appendEl(actions, 'button', {
+      class: 'ui-button ui-small ui-primary', type: 'button', text: '+ Add Member',
+    });
+    addBtn.addEventListener('click', () => {
+      showRolePicker = !showRolePicker;
+      renderSlide('families');
+    });
+
+    if (!family.locked) {
+      const delBtn = appendEl(actions, 'button', {
+        class: 'ui-button ui-small ui-danger', type: 'button', text: 'Delete Family',
+      });
+      delBtn.addEventListener('click', () => {
+        try {
+          familyStore.deleteFamily(family.id);
+          selectedFamilyId = null;
+          flash('family deleted', 'danger');
+          renderSlide('families');
+        } catch (error) {
+          flash(`delete failed: ${error.message}`, 'danger');
+        }
+      });
+    }
+
+    appendEl(parent, 'a', {
+      class: 'ui-button ui-small', href: 'components.html', text: 'Components Library →',
+    });
+
+    if (showRolePicker) {
+      appendEl(parent, 'b', { text: 'Add Member — choose a role' });
+      const picker = appendEl(parent, 'div', { class: 'fleet-role-picker' });
+      for (const role of MEMBER_ROLES) {
+        const card = appendEl(picker, 'button', {
+          class: `fleet-role-picker-card role-${role}`,
+          type: 'button',
+        });
+        appendEl(card, 'b', { text: ROLE_LABELS[role] });
+        appendEl(card, 'span', {
+          class: 'fleet-muted',
+          text: role === 'booster'
+            ? 'propulsion, recovery, aero surfaces'
+            : role === 'interstage'
+              ? 'sleeve geometry + separation'
+              : role === 'stage'
+                ? 'vacuum propulsion + RCS'
+                : 'fairing / payload envelope',
+        });
+        card.addEventListener('click', () => {
+          const member = familyStore.createMember({ familyId: family.id, role });
+          selectedMemberId = member.id;
+          memberMode = 'edit';
+          showRolePicker = false;
+          flash(`${ROLE_LABELS[role]} member created`, 'accent');
+          renderSlide('families');
+        });
+      }
+    }
+
+    const base = family.baseId ? familyStore.getMember(family.baseId) : null;
+    appendEl(parent, 'b', { text: 'Base' });
+    const baseWrap = appendEl(parent, 'div', { class: 'fleet-base-wrap' });
+    if (base) memberCard(baseWrap, base);
+    else appendEl(baseWrap, 'div', { class: 'fleet-muted', text: 'no base booster yet — add a Booster member' });
+
+    appendEl(parent, 'b', { text: 'Members' });
+    const membersWrap = appendEl(parent, 'div', { class: 'fleet-member-grid' });
+    const others = familyStore.listMembers(family.id).filter((member) => member.id !== family.baseId);
+    if (others.length === 0) appendEl(membersWrap, 'div', { class: 'fleet-muted', text: 'no additional members' });
+    for (const member of others) memberCard(membersWrap, member);
+  }
+
+  function renderMemberDetail(parent, family, member) {
+    const head = appendEl(parent, 'div', { class: 'fleet-family-detail-head' });
+    appendEl(head, 'b', { text: member.name });
+    roleBadge(head, member.role);
+    appendEl(head, 'span', {
+      class: 'fleet-lock-badge',
+      text: member.locked ? 'DEFAULT' : 'CUSTOM',
+    });
+
+    const actions = appendEl(parent, 'div', { class: 'fleet-family-detail-actions' });
+    const backBtn = appendEl(actions, 'button', {
+      class: 'ui-button ui-small', type: 'button', text: '← Family',
+    });
+    const editBtn = appendEl(actions, 'button', {
+      class: 'ui-button ui-small ui-primary', type: 'button', text: 'Edit',
+    });
+    const dupBtn = appendEl(actions, 'button', {
+      class: 'ui-button ui-small', type: 'button', text: 'Duplicate',
+    });
+
+    backBtn.addEventListener('click', () => selectFamily(family?.id ?? member.familyId));
+    editBtn.addEventListener('click', () => {
+      memberMode = 'edit';
+      renderSlide('families');
+    });
+    dupBtn.addEventListener('click', () => {
+      const copy = familyStore.duplicateMember(member.id, { name: `${member.name} Copy` });
+      flash('member duplicated as an unlocked custom member', 'accent');
+      selectMember(copy.id);
+    });
+
+    const live = liveSpecsSnapshot();
+    specGroup(parent, 'Geometry & Mass', [
+      ['Height', `${humanize(member.heightM)} m`],
+      ['Diameter', `${humanize(member.diameterM)} m`],
+    ]);
+
+    specGroup(parent, 'Hardware Types (Components Library)', [
+      ['Engine layout', catalogLabel('engineLayout', member.engineLayout)],
+      ['Thruster', catalogLabel('thruster', member.thruster)],
+      ['RCS arrangement', catalogLabel('rcsArrangement', member.rcsArrangement)],
+      ['Recovery mechanism', catalogLabel('recoveryMechanism', member.recoveryMechanism)],
+      ['Aero surface', catalogLabel('aeroSurface', member.aeroSurface)],
+      ['Payload space', catalogLabel('payloadSpace', member.payloadSpace)],
+    ]);
+
+    specGroup(parent, 'Materials & Propellant', [
+      ['Body material', materialLabel(member.bodyMaterial)],
+      ['Propellant', propellantLabel(member.propellant)],
+      ['Propellant mass', member.propellantMassKg ? `${humanize(member.propellantMassKg)} kg` : '—'],
+    ]);
+
+    if (member.role === 'booster') {
+      specGroup(parent, 'Live SSOT Parameters — Landing Legs', [
+        ['Cowling length', `${live.landingLeg.minCowlingLengthM} m`],
+        ['Piston hull anchor', live.landingLeg.pistonHullFraction],
+        ['Piston leg attach', live.landingLeg.pistonLegTipFraction],
+        ['Deploy rate', `${live.landingLeg.maxRate} 1/s`],
+      ]);
+      specGroup(parent, 'Live SSOT Parameters — Grid Fins', [
+        ['Span', `${live.gridFin.spanM} m`],
+        ['Width', `${live.gridFin.widthM} m`],
+        ['Cell depth', `${live.gridFin.depthM} m`],
+        ['Seam offset', `${live.gridFin.seamOffsetZ} m`],
+        ['Stowed drag factor', live.gridFin.stowedDragFactor],
+        ['Deploy rate', `${live.gridFin.maxRate} 1/s`],
+      ]);
+    } else if (member.role === 'interstage') {
+      specGroup(parent, 'Live SSOT Parameters — Interstage', [
+        ['Interstage length', `${live.interstage.visualMinLengthM} m`],
+        ['Sleeve radius factor', live.interstage.sleeveRadiusFactor],
+      ]);
+    } else if (member.role === 'payloadSpace') {
+      specGroup(parent, 'Live SSOT Parameters — Fairing', [
+        ['Fairing S2 overlap', `${live.fairing.visualOverlapDropM} m`],
+        ['Boat-tail ratio', live.fairing.boatTailRatioFactor ?? live.fairing.boatTailRadiusFactor],
+      ]);
+    }
+  }
+
+  function formSection(parent, title) {
+    const section = appendEl(parent, 'div', { class: 'fleet-form-section' });
+    appendEl(section, 'b', { text: title });
+    return section;
+  }
+
+  function formRow(parent, label, control, hint = null) {
+    const row = appendEl(parent, 'div', { class: 'fleet-form-row' });
+    appendEl(row, 'label', { text: label });
+    row.append(control);
+    if (hint) appendEl(row, 'span', { class: 'fleet-muted', text: hint });
+    return control;
+  }
+
+  function catalogSelect(parent, label, categoryId, value) {
+    const select = appendEl(parent, 'select');
+    for (const type of getComponentsByCategory(categoryId)) {
+      appendEl(select, 'option', { value: type.id, text: type.displayName ?? type.id });
+    }
+    if (value && !getComponentsByCategory(categoryId).some((type) => type.id === value)) {
+      appendEl(select, 'option', { value, text: value });
+    }
+    if (value) select.value = value;
+    return formRow(parent, label, select);
+  }
+
+  function ssotRow(parent, label, entry, value) {
+    const input = appendEl(parent, 'input', {
+      type: 'number',
+      step: 'any',
+      value: String(value),
+    });
+    formRow(parent, label, input, entry.unit ? entry.unit : null);
+    return { ...entry, input };
+  }
+
+  function renderMemberForm(parent, family, member) {
+    const head = appendEl(parent, 'div', { class: 'fleet-family-detail-head' });
+    appendEl(head, 'b', {
+      text: memberMode === 'new' ? 'New Member' : `Edit — ${member.name}`,
+    });
+    roleBadge(head, member.role);
+
+    const actions = appendEl(parent, 'div', { class: 'fleet-family-detail-actions' });
+    const cancelBtn = appendEl(actions, 'button', {
+      class: 'ui-button ui-small', type: 'button', text: 'Cancel',
+    });
+    const saveBtn = appendEl(actions, 'button', {
+      class: 'ui-button ui-small ui-primary', type: 'button', text: 'Save Member',
+    });
+    cancelBtn.addEventListener('click', () => {
+      memberMode = 'detail';
+      renderSlide('families');
+    });
+
+    const form = appendEl(parent, 'div', { class: 'fleet-form fleet-member-form' });
+
+    const universal = formSection(form, 'Geometry & Mass');
+    const nameIn = appendEl(universal, 'input', { type: 'text', value: member.name });
+    formRow(universal, 'Name', nameIn);
+    const heightIn = appendEl(universal, 'input', { type: 'number', step: 'any', value: String(member.heightM ?? 0) });
+    formRow(universal, 'Height (m)', heightIn);
+    const diameterIn = appendEl(universal, 'input', { type: 'number', step: 'any', value: String(member.diameterM ?? 0) });
+    formRow(universal, 'Diameter (m)', diameterIn);
+
+    const materialSelect = appendEl(universal, 'select');
+    for (const material of listMaterials()) {
+      appendEl(materialSelect, 'option', { value: material.id, text: material.name ?? material.id });
+    }
+    if (member.bodyMaterial) materialSelect.value = member.bodyMaterial;
+    formRow(universal, 'Body Material', materialSelect);
+
+    let propellantIn = null;
+    let propellantMassIn = null;
+    let engineLayoutIn = null;
+    let thrusterIn = null;
+    let rcsIn = null;
+    let recoveryIn = null;
+    let aeroIn = null;
+    let payloadSpaceIn = null;
+
+    if (member.role === 'booster' || member.role === 'stage') {
+      const section = formSection(form, 'Propulsion');
+      const propellantSelect = appendEl(section, 'select');
+      for (const propellant of listPropellants()) {
+        appendEl(propellantSelect, 'option', { value: propellant.id, text: propellant.name ?? propellant.id });
+      }
+      if (member.propellant) propellantSelect.value = member.propellant;
+      propellantIn = formRow(section, 'Propellant', propellantSelect);
+      propellantMassIn = appendEl(section, 'input', {
+        type: 'number', step: 'any', value: String(member.propellantMassKg ?? 0),
+      });
+      formRow(section, 'Propellant Mass (kg)', propellantMassIn);
+      engineLayoutIn = catalogSelect(section, 'Engine Layout', 'engineLayout', member.engineLayout);
+      thrusterIn = catalogSelect(section, 'Thruster', 'thruster', member.thruster);
+      rcsIn = catalogSelect(section, 'RCS Arrangement', 'rcsArrangement', member.rcsArrangement);
+    }
+
+    const live = liveSpecsSnapshot();
+    const ssotInputs = [];
+
+    if (member.role === 'booster') {
+      const hardware = formSection(form, 'Recovery & Aero Hardware');
+      recoveryIn = catalogSelect(hardware, 'Recovery Mechanism', 'recoveryMechanism', member.recoveryMechanism);
+      ssotInputs.push(ssotRow(hardware, 'Cowling length', { group: 'LANDING_LEG_SPEC', key: 'minCowlingLengthM', unit: 'm' }, live.landingLeg.minCowlingLengthM));
+      ssotInputs.push(ssotRow(hardware, 'Piston hull anchor', { group: 'LANDING_LEG_SPEC', key: 'pistonHullFraction', unit: 'ratio' }, live.landingLeg.pistonHullFraction));
+      ssotInputs.push(ssotRow(hardware, 'Piston leg attach', { group: 'LANDING_LEG_SPEC', key: 'pistonLegTipFraction', unit: 'ratio' }, live.landingLeg.pistonLegTipFraction));
+      ssotInputs.push(ssotRow(hardware, 'Leg deploy rate', { group: 'ACTUATOR_SPECS', subKey: 'legDeploy', key: 'maxRate', unit: '1/s' }, live.landingLeg.maxRate));
+
+      aeroIn = catalogSelect(hardware, 'Aero Surface', 'aeroSurface', member.aeroSurface);
+      ssotInputs.push(ssotRow(hardware, 'Fin span', { group: 'GRID_FIN_SPEC', key: 'spanM', unit: 'm' }, live.gridFin.spanM));
+      ssotInputs.push(ssotRow(hardware, 'Fin width', { group: 'GRID_FIN_SPEC', key: 'widthM', unit: 'm' }, live.gridFin.widthM));
+      ssotInputs.push(ssotRow(hardware, 'Cell depth', { group: 'GRID_FIN_SPEC', key: 'depthM', unit: 'm' }, live.gridFin.depthM));
+      ssotInputs.push(ssotRow(hardware, 'Seam offset', { group: 'GRID_FIN_SPEC', key: 'seamOffsetZ', unit: 'm' }, live.gridFin.seamOffsetZ));
+      ssotInputs.push(ssotRow(hardware, 'Stowed drag factor', { group: 'GRID_FIN_SPEC', key: 'stowedDragFactor', unit: 'ratio' }, live.gridFin.stowedDragFactor));
+      ssotInputs.push(ssotRow(hardware, 'Grid-fin deploy rate', { group: 'ACTUATOR_SPECS', subKey: 'gridFinDeploy', key: 'maxRate', unit: '1/s' }, live.gridFin.maxRate));
+    } else if (member.role === 'interstage') {
+      const section = formSection(form, 'Interstage SSOT');
+      ssotInputs.push(ssotRow(section, 'Interstage length', { group: 'INTERSTAGE_SPEC', key: 'visualMinLengthM', unit: 'm' }, live.interstage.visualMinLengthM));
+      ssotInputs.push(ssotRow(section, 'Sleeve radius factor', { group: 'INTERSTAGE_SPEC', key: 'sleeveRadiusFactor', unit: 'ratio' }, live.interstage.sleeveRadiusFactor));
+    } else if (member.role === 'payloadSpace') {
+      const section = formSection(form, 'Payload Space SSOT');
+      payloadSpaceIn = catalogSelect(section, 'Payload Space Type', 'payloadSpace', member.payloadSpace);
+      ssotInputs.push(ssotRow(section, 'Fairing S2 overlap', { group: 'FAIRING_SPEC', key: 'visualOverlapDropM', unit: 'm' }, live.fairing.visualOverlapDropM));
+      ssotInputs.push(ssotRow(section, 'Boat-tail ratio', { group: 'FAIRING_SPEC', key: 'boatTailRadiusFactor', unit: 'ratio' }, live.fairing.boatTailRadiusFactor));
+    }
+
+    saveBtn.addEventListener('click', () => {
+      const patch = {
+        name: String(nameIn.value ?? '').trim() || member.name,
+        heightM: Number(heightIn.value),
+        diameterM: Number(diameterIn.value),
+        bodyMaterial: materialSelect.value || member.bodyMaterial,
+      };
+      if (member.role === 'booster' || member.role === 'stage') {
+        patch.propellant = propellantIn.value || null;
+        patch.propellantMassKg = Number(propellantMassIn.value);
+        patch.engineLayout = engineLayoutIn.value || null;
+        patch.thruster = thrusterIn.value || null;
+        patch.rcsArrangement = rcsIn.value || null;
+      }
+      if (member.role === 'booster') {
+        patch.recoveryMechanism = recoveryIn.value || null;
+        patch.aeroSurface = aeroIn.value || null;
+      }
+      if (member.role === 'payloadSpace') {
+        patch.payloadSpace = payloadSpaceIn.value || null;
+      }
+
+      const ssotUpdates = [];
+      for (const entry of ssotInputs) {
+        const value = Number(entry.input.value);
+        if (!Number.isFinite(value)) continue;
+        ssotUpdates.push({ group: entry.group, subKey: entry.subKey, key: entry.key, value });
+      }
+      if (ssotUpdates.length > 0) commitComponentFieldUpdates(ssotUpdates, storage);
+      patch.specs = liveSpecsSnapshot();
+
+      try {
+        familyStore.updateMember(member.id, patch);
+        memberMode = 'detail';
+        flash('member saved — live SSOT applied to physics + 3D', 'accent');
+        renderSlide('families');
+      } catch (error) {
+        flash(`save failed: ${error.message}`, 'danger');
+      }
+    });
   }
 
   /* ── Slide 1: Parts Editor ─────────────────────────────────────── */
@@ -481,6 +1015,46 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
       applyStackAction({ type: 'move-item', itemId: selectedItemId, direction: 'down' });
     });
 
+    /* quick add from Vehicle Family members */
+    appendEl(left, 'b', { text: 'Add from Family Members' });
+    const familyMemberSelect = appendEl(left, 'select', { class: 'fleet-structure-select' });
+    const familyMembers = [];
+    for (const family of familyStore.listFamilies()) {
+      for (const member of familyStore.listMembers(family.id)) {
+        familyMembers.push(member);
+        appendEl(familyMemberSelect, 'option', {
+          value: member.id,
+          text: `${member.name} · ${ROLE_LABELS[member.role] ?? member.role}`,
+        });
+      }
+    }
+    const addFamilyMemberBtn = appendEl(left, 'button', {
+      class: 'ui-button ui-small', type: 'button', text: 'Add Member Item',
+    });
+    addFamilyMemberBtn.addEventListener('click', () => {
+      const member = familyMembers.find((candidate) => candidate.id === familyMemberSelect.value);
+      if (!member) {
+        flash('no family members available', 'danger');
+        return;
+      }
+      const structureId = structureIds[0];
+      if (!structureId) {
+        flash('no structure definitions available', 'danger');
+        return;
+      }
+      const stage = ask('stage (e.g. s1)', member.role === 'stage' ? 's2' : 's1');
+      if (!stage) return;
+      applyStackAction({
+        type: 'add-item',
+        item: {
+          id: `${member.id}-${Date.now().toString(36)}`,
+          name: member.name,
+          part: { structure: structureId },
+          stage,
+        },
+      });
+    });
+
     /* live summary */
     appendEl(right, 'b', { text: 'Vehicle Summary' });
     const summaryWrap = appendEl(right, 'div', { class: 'fleet-summary' });
@@ -761,7 +1335,7 @@ export function mountFleetPage({ root, store, sites = null, onLaunch = null }) {
 
   /* ── init ─────────────────────────────────────────────────────── */
 
-  renderSlide('parts');
+  renderSlide(currentSlide);
 
   return Object.freeze({
     root,

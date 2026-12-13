@@ -2,96 +2,171 @@
  * Single Source of Truth (SSOT) for shared vehicle hardware, actuator, and visual-alignment specs.
  *
  * Every simulation, aerodynamic, camera, and 3D rendering module imports shared vehicle hardware
- * parameters from here instead of duplicating magic numbers across files. Future Technology Bay
- * editors can read/override these specs from one canonical place without breaking module sync.
+ * parameters from here instead of duplicating magic numbers across files. The Components Library
+ * (Technology Bay) updates these live specs via saveHardwareOverrides() and persists them to
+ * localStorage so edits automatically apply to both 6-DOF physics and 3D rendering.
  */
 
 import { DEFAULTS } from './constants.js';
 
 const deg2rad = (d) => (d * Math.PI) / (DEFAULTS.angles.fullTurnDeg / 2);
 
-/** Deterministic actuator rate/accel limits (S14 + M1-FIX-13). */
-export const ACTUATOR_SPECS = Object.freeze({
-  /** Landing leg deployment: fraction domain [0, 1], ~4.25 s deploy time. */
-  legDeploy: Object.freeze({
-    kind: 'leg',
-    domain: 'fraction',
-    min: 0,
-    max: 1,
-    maxRate: 0.25,
-    maxAccel: 1.0,
-    initial: 0,
-  }),
-  /** Grid-fin stow/deploy hinge: fraction domain [0, 1], ~4.55 s real Falcon 9 Block 5 deploy time. */
-  gridFinDeploy: Object.freeze({
-    kind: 'gridFinDeploy',
-    domain: 'fraction',
-    min: 0,
-    max: 1,
-    maxRate: 0.22,
-    maxAccel: 1.0,
-    initial: 0,
-  }),
-  /** Grid-fin aerodynamic steering deflection: ±20 deg, 40 deg/s, 200 deg/s^2. */
-  gridFinDeflect: Object.freeze({
-    kind: 'gridFin',
-    domain: 'angle',
-    min: -deg2rad(20),
-    max: deg2rad(20),
-    maxRate: deg2rad(40),
-    maxAccel: deg2rad(200),
-    initial: 0,
-  }),
+export const HARDWARE_OVERRIDES_KEY = 'f9soa.hardwareOverrides.v1';
+
+const deepFreeze = (obj) => {
+  if (!obj || typeof obj !== 'object') return obj;
+  Object.freeze(obj);
+  for (const v of Object.values(obj)) deepFreeze(v);
+  return obj;
+};
+
+const deepClone = (obj) => JSON.parse(JSON.stringify(obj));
+
+/** Immutable canonical defaults for all shared hardware specs. */
+export const HARDWARE_DEFAULTS = deepFreeze({
+  ACTUATOR_SPECS: {
+    legDeploy: {
+      kind: 'leg',
+      domain: 'fraction',
+      min: 0,
+      max: 1,
+      maxRate: 0.25,
+      maxAccel: 1.0,
+      initial: 0,
+    },
+    gridFinDeploy: {
+      kind: 'gridFinDeploy',
+      domain: 'fraction',
+      min: 0,
+      max: 1,
+      maxRate: 0.22,
+      maxAccel: 1.0,
+      initial: 0,
+    },
+    gridFinDeflect: {
+      kind: 'gridFin',
+      domain: 'angle',
+      min: -deg2rad(20),
+      max: deg2rad(20),
+      maxRate: deg2rad(40),
+      maxAccel: deg2rad(200),
+      initial: 0,
+    },
+  },
+  GRID_FIN_SPEC: {
+    spanM: 1.82,
+    widthM: 1.38,
+    depthM: 0.22,
+    seamOffsetZ: 0.78,
+    clevisStandoffM: 0.07,
+    wallM: 0.030,
+    ribM: 0.020,
+    stowedDragFactor: 0.06,
+  },
+  LANDING_LEG_SPEC: {
+    hingeBaseZ: 0.45,
+    cowlingLengthScale: 1.14,
+    minCowlingLengthM: 8.4,
+    pistonHullFraction: 0.65,
+    pistonLegTipFraction: 0.94,
+  },
+  INTERSTAGE_SPEC: {
+    visualMinLengthM: 6.5,
+    sleeveRadiusFactor: 1.008,
+    actuatorPodZ: 0.78,
+  },
+  FAIRING_SPEC: {
+    visualOverlapDropM: 2.4,
+    boatTailRadiusFactor: 0.30,
+    boatTailMaxCylinderFraction: 0.18,
+    noseCapRadiusFactor: 0.25,
+    noseconeCapRadiusFactor: 0.16,
+    s2RadiusRatio: 0.704,
+  },
+  ENGINE_VISUAL_SPEC: {
+    nozzleLengthFactor: 2.4,
+    vacuumBellRadiusM: 0.75,
+    vacuumMountLiftMaxM: 2.55,
+  },
+  TANK_ROLE_THRESHOLDS: {
+    s1SkirtMinM: 2.0,
+    s1LoxMinM: 20.0,
+    s1Rp1MinM: 10.0,
+  },
 });
 
-/** Falcon 9 Block 5 cast-titanium grid-fin structural & aerodynamic coupling specs. */
-export const GRID_FIN_SPEC = Object.freeze({
-  spanM: 1.82,
-  widthM: 1.38,
-  depthM: 0.22,
-  seamOffsetZ: 0.78,
-  clevisStandoffM: 0.07,
-  wallM: 0.030,
-  ribM: 0.020,
-  /** Residual flush parasitic drag fraction when stowed flat against the interstage (0.06 = 6%). */
-  stowedDragFactor: 0.06,
-});
+/** Live SSOT objects imported by physics, aero, cameras, and 3D renderers. */
+export const ACTUATOR_SPECS = deepClone(HARDWARE_DEFAULTS.ACTUATOR_SPECS);
+export const GRID_FIN_SPEC = deepClone(HARDWARE_DEFAULTS.GRID_FIN_SPEC);
+export const LANDING_LEG_SPEC = deepClone(HARDWARE_DEFAULTS.LANDING_LEG_SPEC);
+export const INTERSTAGE_SPEC = deepClone(HARDWARE_DEFAULTS.INTERSTAGE_SPEC);
+export const FAIRING_SPEC = deepClone(HARDWARE_DEFAULTS.FAIRING_SPEC);
+export const ENGINE_VISUAL_SPEC = deepClone(HARDWARE_DEFAULTS.ENGINE_VISUAL_SPEC);
+export const TANK_ROLE_THRESHOLDS = deepClone(HARDWARE_DEFAULTS.TANK_ROLE_THRESHOLDS);
 
-/** Falcon 9 Block 5 landing leg visual cowling & 2-point telescoping piston geometry ratios. */
-export const LANDING_LEG_SPEC = Object.freeze({
-  hingeBaseZ: 0.45,
-  cowlingLengthScale: 1.14,
-  minCowlingLengthM: 8.4,
-  pistonHullFraction: 0.65,
-  pistonLegTipFraction: 0.94,
-});
+const LIVE_GROUPS = {
+  ACTUATOR_SPECS,
+  GRID_FIN_SPEC,
+  LANDING_LEG_SPEC,
+  INTERSTAGE_SPEC,
+  FAIRING_SPEC,
+  ENGINE_VISUAL_SPEC,
+  TANK_ROLE_THRESHOLDS,
+};
 
-/** Falcon 9 Block 5 carbon interstage visual sleeve specs. */
-export const INTERSTAGE_SPEC = Object.freeze({
-  visualMinLengthM: 6.5,
-  sleeveRadiusFactor: 1.008,
-  actuatorPodZ: 0.78,
-});
+function mergeNumeric(target, defaults, patch) {
+  if (!patch || typeof patch !== 'object') return;
+  for (const [k, defVal] of Object.entries(defaults)) {
+    if (!Object.hasOwn(patch, k)) continue;
+    const val = patch[k];
+    if (typeof defVal === 'number' && typeof val === 'number' && Number.isFinite(val)) {
+      target[k] = val;
+    } else if (defVal && typeof defVal === 'object' && val && typeof val === 'object') {
+      mergeNumeric(target[k], defVal, val);
+    }
+  }
+}
 
-/** Falcon 9 13.1 m payload fairing visual profile & boat-tail specs. */
-export const FAIRING_SPEC = Object.freeze({
-  visualOverlapDropM: 2.4,
-  boatTailRadiusFactor: 0.30,
-  boatTailMaxCylinderFraction: 0.18,
-  noseCapRadiusFactor: 0.25,
-  noseconeCapRadiusFactor: 0.16,
-  s2RadiusRatio: 0.704,
-});
+export function getHardwareSnapshot() {
+  return deepClone(LIVE_GROUPS);
+}
 
-/** Engine bell & tank-role visual thresholds. */
-export const ENGINE_VISUAL_SPEC = Object.freeze({
-  nozzleLengthFactor: 2.4,
-  vacuumBellRadiusM: 0.75,
-  vacuumMountLiftMaxM: 2.55,
-});
+export function resetHardwareOverrides(storage = null) {
+  for (const [groupName, defGroup] of Object.entries(HARDWARE_DEFAULTS)) {
+    mergeNumeric(LIVE_GROUPS[groupName], defGroup, defGroup);
+  }
+  if (storage && typeof storage.setItem === 'function') {
+    try { storage.setItem(HARDWARE_OVERRIDES_KEY, '{}'); } catch { /* ignore */ }
+  }
+  return getHardwareSnapshot();
+}
 
-export const TANK_ROLE_THRESHOLDS = Object.freeze({
-  s1SkirtMinM: 2.0,
-  s1LoxMinM: 20.0,
-  s1Rp1MinM: 10.0,
-});
+export function applyHardwareOverrides(overrides) {
+  if (!overrides || typeof overrides !== 'object') return getHardwareSnapshot();
+  for (const [groupName, defGroup] of Object.entries(HARDWARE_DEFAULTS)) {
+    if (overrides[groupName]) {
+      mergeNumeric(LIVE_GROUPS[groupName], defGroup, overrides[groupName]);
+    }
+  }
+  return getHardwareSnapshot();
+}
+
+export function saveHardwareOverrides(overrides, storage = null) {
+  const snap = applyHardwareOverrides(overrides);
+  if (storage && typeof storage.setItem === 'function') {
+    try { storage.setItem(HARDWARE_OVERRIDES_KEY, JSON.stringify(snap)); } catch { /* ignore */ }
+  }
+  return snap;
+}
+
+export function loadHardwareOverrides(storage = null) {
+  if (!storage || typeof storage.getItem !== 'function') return getHardwareSnapshot();
+  try {
+    const raw = storage.getItem(HARDWARE_OVERRIDES_KEY);
+    if (!raw) return getHardwareSnapshot();
+    const parsed = JSON.parse(raw);
+    return applyHardwareOverrides(parsed);
+  } catch {
+    return getHardwareSnapshot();
+  }
+}
