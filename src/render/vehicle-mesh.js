@@ -15,15 +15,10 @@
 
 import { rootPositionEci } from '../sim/state.js';
 import { createHullTextures, createCarbonWeaveTextures } from './textures.js';
+import { ENGINE_VISUAL_SPEC, FAIRING_SPEC, GRID_FIN_SPEC, INTERSTAGE_SPEC, LANDING_LEG_SPEC, TANK_ROLE_THRESHOLDS } from '../config/hardware-specs.js';
 
-const NOZZLE_LENGTH_FACTOR = 2.4;
-const FIN_DEPTH_M = 0.22;
 const HALF_TURN = Math.PI;
 const FULL_TURN = Math.PI * 2;
-const VACUUM_BELL_RADIUS = 0.75;
-const STAGE1_SKIRT_MIN_LENGTH = 2.0;
-const STAGE1_LOX_MIN_LENGTH = 20.0;
-const STAGE1_RP1_MIN_LENGTH = 10.0;
 
 const DETAIL_RANK = Object.freeze({ low: 0, medium: 1, high: 2, ultra: 3 });
 
@@ -227,9 +222,9 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     // Data-driven stage role detection from physical tank length (zero vehicle-ID hardcoding):
     // Upper S1 LOX (~20 m) carries markings + subtle aft soot; Lower S1 RP-1 (~10 m) carries
     // authentic reentry soot gradient; S2 tanks (< 8 m) stay pristine white.
-    const tankMaterial = length >= STAGE1_LOX_MIN_LENGTH
+    const tankMaterial = length >= TANK_ROLE_THRESHOLDS.s1LoxMinM
       ? materials.tankS1Upper
-      : (length >= STAGE1_RP1_MIN_LENGTH ? materials.tankS1Lower : materials.tankClean);
+      : (length >= TANK_ROLE_THRESHOLDS.s1Rp1MinM ? materials.tankS1Lower : materials.tankClean);
 
     node.add(cylinderZ(radius, radius, length, { material: tankMaterial }));
 
@@ -266,7 +261,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     if (part.kind === 'interstage' || String(material).includes('carbon')) return materials.carbon;
     // Block 5 signature: Stage 1 Octaweb thermal skirt (>= 2 m) is jet-black carbon;
     // Stage 2 short engine skirt (< 2 m) is pristine white blending into S2.
-    if (part.kind === 'skirt') return length >= STAGE1_SKIRT_MIN_LENGTH ? materials.carbonMatte : materials.stage2White;
+    if (part.kind === 'skirt') return length >= TANK_ROLE_THRESHOLDS.s1SkirtMinM ? materials.carbonMatte : materials.stage2White;
     if (part.kind === 'fairing') return materials.fairing;
     return materials.stage2White;
   };
@@ -288,8 +283,8 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
 
       // Real Falcon 9 legs hinge right at the bottom rim of the Octaweb (z_vehicle ~ 0.45 m),
       // NOT 7.5 m up the RP-1 tank. Apply a pure visual Z-offset so physics COM stays untouched.
-      const hingeDropZ = Math.max(0, pose.position[2] - 0.45);
-      const cowlingLen = Math.max(8.4, legLength * 1.14);
+      const hingeDropZ = Math.max(0, pose.position[2] - LANDING_LEG_SPEC.hingeBaseZ);
+      const cowlingLen = Math.max(LANDING_LEG_SPEC.minCowlingLengthM, legLength * LANDING_LEG_SPEC.cowlingLengthScale);
 
       for (let k = 0; k < count; k += 1) {
         const phi = (FULL_TURN * k) / count;
@@ -430,8 +425,8 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
           fraction: 0,
           azimuthRad: phi,
           legLength: cowlingLen,
-          upperAnchorZ: cowlingLen * 0.65,
-          legAttachDist: cowlingLen * 0.94,
+          upperAnchorZ: cowlingLen * LANDING_LEG_SPEC.pistonHullFraction,
+          legAttachDist: cowlingLen * LANDING_LEG_SPEC.pistonLegTipFraction,
           outerStrut,
           piston,
           footpad,
@@ -448,7 +443,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       const ringFraction = isNumber(geometry.ringFraction) ? geometry.ringFraction : (isNumber(params.ringFraction) ? params.ringFraction : 1);
       const half = ringFraction < 1;
       const node = partGroup(part, half ? 'fairing-half' : 'nosecone');
-      const fairingDropZ = half ? 2.4 : 0;
+      const fairingDropZ = half ? FAIRING_SPEC.visualOverlapDropM : 0;
       if (fairingDropZ > 0) node.position.z -= fairingDropZ;
       const thetaLength = FULL_TURN * ringFraction;
 
@@ -456,11 +451,11 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       // - Boat-tail conical taper: 1.85 m (smooth 22.6 deg flare from 3.66 m S2 to 5.2 m fairing)
       // - Cylindrical payload barrel: rawCylLen - boatTailLen (~4.65 m)
       // - Spherically blunted tangent ogive nose: rawOgiveLen (~6.6 m) with r_nose = 0.28 * radius (~0.73 m)
-      const boatTailLen = half ? Math.min(rawCylLen * 0.18, radius * 0.30) : 0;
+      const boatTailLen = half ? Math.min(rawCylLen * FAIRING_SPEC.boatTailMaxCylinderFraction, radius * FAIRING_SPEC.boatTailRadiusFactor) : 0;
       const barrelLen = Math.max(0.2, rawCylLen - boatTailLen);
       const barrelZ0 = boatTailLen;
-      const s2Radius = radius * 0.704; // 2.6 * 0.704 = 1.83 m exact S2 match
-      const noseCapRadius = half ? radius * 0.25 : radius * 0.16;
+      const s2Radius = radius * FAIRING_SPEC.s2RadiusRatio; // 2.6 * 0.704 = 1.83 m exact S2 match
+      const noseCapRadius = half ? radius * FAIRING_SPEC.noseCapRadiusFactor : radius * FAIRING_SPEC.noseconeCapRadiusFactor;
 
       if (half && boatTailLen > 0) {
         const boatTail = cylinderZ(radius, s2Radius, boatTailLen, {
@@ -552,10 +547,10 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     const rawLength = isNumber(params.length) ? params.length : 1;
     // Real Falcon 9 Block 5 interstage is 6.5 m long and overlaps the Stage 2 engine skirt.
     // Purely visual +1.5 m upward extension (zero physics/mass change) gives exact 6.5 m ratio!
-    const length = part.kind === 'interstage' ? Math.max(rawLength, 6.5) : rawLength;
+    const length = part.kind === 'interstage' ? Math.max(rawLength, INTERSTAGE_SPEC.visualMinLengthM) : rawLength;
     // Real Block 5 carbon interstage sleeve wraps ~1.5 cm outside the 1.83 m Stage 2 skirt,
     // which also completely eliminates WebGL coplanar Z-fighting on the upper 1.5 m overlap!
-    const shellRadius = part.kind === 'interstage' ? radius * 1.008 : radius;
+    const shellRadius = part.kind === 'interstage' ? radius * INTERSTAGE_SPEC.sleeveRadiusFactor : radius;
     const node = partGroup(part, part.kind === 'skirt' ? 'skirt' : part.kind);
     node.add(cylinderZ(shellRadius, shellRadius, length, {
       material: structureMaterial(part, length),
@@ -582,7 +577,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
           const angle = Math.PI / 4 + (Math.PI / 2) * k;
           const pod = boxMesh(
             node, 0.16, 0.28, 0.42, materials.carbonMatte,
-            shellRadius * 0.99 * Math.cos(angle), shellRadius * 0.99 * Math.sin(angle), 0.78, 'actuator-pod',
+            shellRadius * 0.99 * Math.cos(angle), shellRadius * 0.99 * Math.sin(angle), INTERSTAGE_SPEC.actuatorPodZ, 'actuator-pod',
           );
           pod.rotation.z = angle;
         }
@@ -594,7 +589,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       }
     }
 
-    if (part.kind === 'skirt' && length >= STAGE1_SKIRT_MIN_LENGTH) {
+    if (part.kind === 'skirt' && length >= TANK_ROLE_THRESHOLDS.s1SkirtMinM) {
       // Recessed jet-black Octaweb thermal heatshield bulkhead.
       const bulkhead = cylinderZ(radius * 0.95, radius * 0.95, 0.08, { material: materials.carbonMatte });
       bulkhead.position.z = 0.08;
@@ -633,14 +628,14 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     const resolved = part.capabilities.resolvedEngine;
     const exitArea = isNumber(resolved?.exitAreaM2) ? resolved.exitAreaM2 : Math.PI * 0.5 * 0.5;
     const exitRadius = Math.sqrt(exitArea / Math.PI);
-    const length = exitRadius * NOZZLE_LENGTH_FACTOR;
-    const isVacuum = exitRadius > VACUUM_BELL_RADIUS;
+    const length = exitRadius * ENGINE_VISUAL_SPEC.nozzleLengthFactor;
+    const isVacuum = exitRadius > ENGINE_VISUAL_SPEC.vacuumBellRadiusM;
     const node = partGroup(part, 'engine');
     // f9-vehicles.json sets MVac datumZ = -2.5 m (exit plane below s2-skirt). Since our Rao bell
     // extends from throat z = 0 down to exit z = -length, lift the vacuum engine mount back up to
     // the Stage 2 thrust structure so there is ZERO air gap between s2-skirt and the MVac throat!
     if (isVacuum) {
-      node.position.z += Math.min(length, 2.55);
+      node.position.z += Math.min(length, ENGINE_VISUAL_SPEC.vacuumMountLiftMaxM);
     }
     const pivot = new THREE.Group();
     pivot.name = `${part.id}-gimbal`;
@@ -708,13 +703,13 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     // 1.82 m span x 1.38 m width x 0.22 m depth, straddling interstage/LOX seam (40%/60%),
     // smooth 6-segment curved upper shoulders, concave top saddle cradling the circular actuator
     // mount, dense 6x8 +/-45 deg open diamond honeycomb, and side-rail scalloped leading-edge teeth.
-    const span = 1.82;
-    const width = 1.38;
-    const depth = FIN_DEPTH_M;
+    const span = GRID_FIN_SPEC.spanM;
+    const width = GRID_FIN_SPEC.widthM;
+    const depth = GRID_FIN_SPEC.depthM;
 
     const node = partGroup(part, 'gridfin');
     if (isNumber(interstageAftZ) && node.position.z > interstageAftZ + 1.2) {
-      node.position.z = interstageAftZ + 0.78;
+      node.position.z = interstageAftZ + GRID_FIN_SPEC.seamOffsetZ;
     }
 
     // Circular actuator mount plate (r = 0.22 m) nestled cleanly inside the concave top saddle.
@@ -733,7 +728,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     // foldPivot sits flush-proud at x = 0.07; folds 90 deg DOWNWARD (-Z) when stowed, 0 rad (XY) on deploy.
     const foldPivot = new THREE.Group();
     foldPivot.name = `${part.id}-fold`;
-    foldPivot.position.x = 0.07;
+    foldPivot.position.x = GRID_FIN_SPEC.clevisStandoffM;
     foldPivot.rotation.y = HALF_TURN / 2 - 0.02;
 
     const pivot = new THREE.Group();
@@ -745,7 +740,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     frameGroup.position.x = span / 2;
     pivot.add(frameGroup);
 
-    const wall = 0.030;
+    const wall = GRID_FIN_SPEC.wallM;
     const x0 = -span / 2;
     const x1 = span / 2;
     const shoulderSpan = span * 0.26;
@@ -884,7 +879,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
         if (!seg) continue;
         const ribDepth = depthAt(seg.cx) * 0.94;
         const zOff = (depth - ribDepth) * 0.45;
-        const rib = boxMesh(frameGroup, seg.len, 0.020, ribDepth, materials.titanium, seg.cx, seg.cy, zOff, 'grid-fin-rib');
+        const rib = boxMesh(frameGroup, seg.len, GRID_FIN_SPEC.ribM, ribDepth, materials.titanium, seg.cx, seg.cy, zOff, 'grid-fin-rib');
         rib.rotation.z = angle;
       }
     }
@@ -988,8 +983,8 @@ export function updateArticulation(rig, { legDeployFraction = 0, finDeployFracti
       leg.outerStrut.visible = visible;
       leg.piston.visible = visible;
       if (visible) {
-        const zTop = leg.upperAnchorZ ?? (leg.legLength * 0.65);
-        const lAttach = leg.legAttachDist ?? (leg.legLength * 0.94);
+        const zTop = leg.upperAnchorZ ?? (leg.legLength * LANDING_LEG_SPEC.pistonHullFraction);
+        const lAttach = leg.legAttachDist ?? (leg.legLength * LANDING_LEG_SPEC.pistonLegTipFraction);
         const xTop = -0.05;
         const xLeg = lAttach * Math.sin(theta);
         const zLeg = lAttach * Math.cos(theta);
@@ -1119,12 +1114,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
       const controller = session?.hardware?.get ? session.hardware.get(body.id) : null;
       const legDeployFraction = controller ? controller.legDeployFraction(body) : 0;
       const finDeflections = session?.finDeflections ? session.finDeflections({ body }) : {};
-      let anyFinCmd = false;
-      for (const v of Object.values(finDeflections)) if (Number.isFinite(v) && Math.abs(v) > 1e-4) anyFinCmd = true;
-      const wantFins = Boolean(session?.finsDeployed) || legDeployFraction > 0.02 || anyFinCmd;
-      const prevFinDeploy = record.finDeploy ?? (wantFins ? 1 : 0);
-      const nextFinDeploy = wantFins ? Math.min(1, prevFinDeploy + 0.05) : Math.max(0, prevFinDeploy - 0.05);
-      record.finDeploy = nextFinDeploy;
+      const nextFinDeploy = controller?.finDeployFraction ? controller.finDeployFraction(body) : (session?.finsDeployed ? 1 : 0);
       const gimbals = {};
       if (session?.gimbal) {
         for (const partId of rig.engines.keys()) {

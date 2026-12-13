@@ -14,7 +14,8 @@
  *    Inverse: rcs (x, y, z) = (Z - stationZ, X, Y)
  */
 
-import { DT, DEFAULTS } from '../config/constants.js';
+import { DT } from '../config/constants.js';
+import { ACTUATOR_SPECS } from '../config/hardware-specs.js';
 import * as quat from '../math/quat.js';
 import * as mat3 from '../math/mat3.js';
 import { createActuator, defineActuatorSpec, ACTUATOR_DOMAINS } from '../parts/actuators.js';
@@ -22,29 +23,9 @@ import { getRcsLayout, rcsWrench } from '../parts/rcs.js';
 import { getEngine, resolveEngine, EngineDataError } from '../parts/engines.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const deg2rad = (d) => (d * Math.PI) / (DEFAULTS.angles.fullTurnDeg / 2);
-
-/** Leg actuator spec matching the blueprint: fraction domain, ~4.25 s deploy time. */
-const LEG_ACTUATOR_SPEC = Object.freeze(defineActuatorSpec({
-  kind: 'leg',
-  domain: 'fraction',
-  min: 0,
-  max: 1,
-  maxRate: 0.25,
-  maxAccel: 1.0,
-  initial: 0,
-}));
-
-/** Grid-fin actuator spec: angle domain, ±20 deg, rate 40 deg/s, accel 200 deg/s^2. */
-const GRIDFIN_ACTUATOR_SPEC = Object.freeze(defineActuatorSpec({
-  kind: 'gridFin',
-  domain: 'angle',
-  min: -deg2rad(20),
-  max: deg2rad(20),
-  maxRate: deg2rad(40),
-  maxAccel: deg2rad(200),
-  initial: 0,
-}));
+const LEG_ACTUATOR_SPEC = Object.freeze(defineActuatorSpec(ACTUATOR_SPECS.legDeploy));
+const GRIDFIN_DEPLOY_SPEC = Object.freeze(defineActuatorSpec(ACTUATOR_SPECS.gridFinDeploy));
+const GRIDFIN_ACTUATOR_SPEC = Object.freeze(defineActuatorSpec(ACTUATOR_SPECS.gridFinDeflect));
 
 function extractLegParams(part) {
   const s = part.capabilities?.legParams;
@@ -82,6 +63,8 @@ export function createHardwareController(body, options = {}) {
   const finActuators = new Map();
   if (body.assembly) for (const { part, surface } of findGridFinSurfaces(body.assembly)) { const actuator = createActuator(GRIDFIN_ACTUATOR_SPEC); finActuators.set(`${part.id}/${surface.id}`, { spec: GRIDFIN_ACTUATOR_SPEC, actuator, partId: part.id, surfaceId: surface.id }); }
 
+  const finDeployActuator = finActuators.size > 0 ? createActuator(GRIDFIN_DEPLOY_SPEC) : null;
+
   let rcsLayout = null, rcsLayoutId = null, rcsStationZ = 0, rcsOverrides = {};
 
   function attachRcs(layoutId, stationZ, overrides = {}) {
@@ -93,6 +76,7 @@ export function createHardwareController(body, options = {}) {
   function step(body) {
     for (const [, { actuator }] of legActuators) actuator.step(DT);
     for (const [, { actuator }] of finActuators) actuator.step(DT);
+    if (finDeployActuator) finDeployActuator.step(DT);
   }
 
   function legDeployFraction(body) {
@@ -104,6 +88,21 @@ export function createHardwareController(body, options = {}) {
   function legsLocked(body) {
     for (const [, { actuator }] of legActuators) if (actuator.state.position < 0.99) return false;
     return legActuators.size > 0;
+  }
+
+  function finDeployFraction() {
+    return finDeployActuator ? finDeployActuator.state.position : 0;
+  }
+
+  function finsLocked() {
+    return finDeployActuator ? finDeployActuator.state.position >= 0.99 : false;
+  }
+
+  function applyFinDeploy(deploy) {
+    if (finDeployActuator) finDeployActuator.command(deploy ? 1 : 0);
+    if (!deploy) {
+      for (const [, { actuator }] of finActuators) actuator.command(0);
+    }
   }
 
   function finDeflections(assembly) {
@@ -132,7 +131,10 @@ export function createHardwareController(body, options = {}) {
 
   function applyLegDeploy(deploy) { for (const [, { actuator }] of legActuators) actuator.command(deploy ? 1 : 0); }
 
-  function applyFinDeflect(finId, angle) { for (const [key, { actuator, partId, surfaceId }] of finActuators) if (partId === finId || surfaceId === finId || key === finId) { actuator.command(angle); return; } }
+  function applyFinDeflect(finId, angle) {
+    if (Math.abs(angle) > 1e-6) { if (finDeployActuator) finDeployActuator.command(1); }
+    for (const [key, { actuator, partId, surfaceId }] of finActuators) if (partId === finId || surfaceId === finId || key === finId) { actuator.command(angle); return; }
+  }
 
   function applyFinDeflectBatch(deflections) { for (const [key, angle] of Object.entries(deflections)) { const parts = key.split('/'); if (parts.length === 2) applyFinDeflect(`${parts[0]}/${parts[1]}`, angle); else applyFinDeflect(parts[0], angle); } }
 
@@ -148,6 +150,7 @@ export function createHardwareController(body, options = {}) {
     return {
       legs,
       fins,
+      finDeploy: finDeployActuator ? finDeployActuator.snapshot() : null,
       rcs: {
         layoutId: rcsLayoutId,
         stationZ: rcsStationZ,
@@ -170,6 +173,7 @@ export function createHardwareController(body, options = {}) {
       if (!record) throw new Error(`hardware.importState: no grid-fin actuator "${key}" on this body`);
       record.actuator.restore(entry);
     }
+    if (snap.finDeploy && finDeployActuator) finDeployActuator.restore(snap.finDeploy);
     const rcs = snap.rcs ?? {};
     if (rcs.layoutId) attachRcs(rcs.layoutId, rcs.stationZ ?? 0, rcs.overrides ?? {});
     else { rcsLayout = null; rcsLayoutId = null; rcsStationZ = 0; rcsOverrides = {}; }
@@ -177,7 +181,7 @@ export function createHardwareController(body, options = {}) {
     return this;
   }
 
-  return { legActuators, finActuators, rcsLayout: () => rcsLayout, rcsStationZ: () => rcsStationZ, rcsOverrides: () => rcsOverrides, step, legDeployFraction, legsLocked, finDeflections, computeRcsWrench, applyLegDeploy, applyFinDeflect, applyFinDeflectBatch, applyRcsFire, getRcsPendingDuties: () => rcsPendingDuties, clearRcsPendingDuties: () => { rcsPendingDuties = {}; }, attachRcs, exportState, importState };
+  return { legActuators, finActuators, finDeployActuator, rcsLayout: () => rcsLayout, rcsStationZ: () => rcsStationZ, rcsOverrides: () => rcsOverrides, step, legDeployFraction, finDeployFraction, finsLocked, applyFinDeploy, legsLocked, finDeflections, computeRcsWrench, applyLegDeploy, applyFinDeflect, applyFinDeflectBatch, applyRcsFire, getRcsPendingDuties: () => rcsPendingDuties, clearRcsPendingDuties: () => { rcsPendingDuties = {}; }, attachRcs, exportState, importState };
 }
 
 export class HardwareRegistry {

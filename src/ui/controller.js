@@ -190,6 +190,10 @@ export function createMissionController({
 
   function setFinsDeploy(deploy) {
     session.finsDeployed = Boolean(deploy);
+    const body = activeBody();
+    if (body && session.hardware?.getOrCreate) {
+      session.hardware.getOrCreate(body).applyFinDeploy(Boolean(deploy));
+    }
     if (!deploy) {
       setFinCollective({ rollRad: 0, pitchRad: 0, yawRad: 0 });
     }

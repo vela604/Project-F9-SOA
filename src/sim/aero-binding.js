@@ -23,6 +23,8 @@ const zeros = () => ({ forceBody: new Float64Array(3), momentBody: new Float64Ar
  * @param {number} [options.referenceArea]  reference area for the optional CD/CL report [m^2]
  * @param {Object<string,number>|Function} [options.deflections]  surface deflection [rad], or a
  *        function(context) returning the object (actuators; S14)
+ * @param {Object<string,number>|Function} [options.surfaceScales]  per-surface force scale, or a
+ *        function(context) returning the object (grid-fin deploy fraction; M1-FIX-13)
  * @param {'bridge'|'refuse'} [options.gapPolicy='bridge']
  * @param {'clamp'|'refuse'} [options.domainPolicy='clamp']
  * @returns {(context:object) => {forceBody:Float64Array, momentBody:Float64Array}}
@@ -33,8 +35,9 @@ export function createAeroBinding(options = {}) {
   }
   return function aero(context) {
     if (!context || !context.assembly) return zeros();
-    const { referenceArea, deflections, gapPolicy, domainPolicy } = options;
+    const { referenceArea, deflections, gapPolicy, domainPolicy, surfaceScales } = options;
     const defs = typeof deflections === 'function' ? deflections(context) : deflections;
+    const scales = typeof surfaceScales === 'function' ? surfaceScales(context) : surfaceScales;
     const result = computeVehicleAero(
       context.assembly,
       {
@@ -47,6 +50,7 @@ export function createAeroBinding(options = {}) {
         momentReference: context.comRoot,
         ...(referenceArea !== undefined ? { referenceArea } : {}),
         ...(defs !== undefined ? { deflections: defs } : {}),
+        ...(scales !== undefined ? { surfaceScales: scales } : {}),
         ...(gapPolicy !== undefined ? { gapPolicy } : {}),
         ...(domainPolicy !== undefined ? { domainPolicy } : {}),
       },

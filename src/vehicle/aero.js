@@ -104,7 +104,9 @@ function checkOptions(options, surfaces) {
     if (!known.has(key)) fail('unknown_surface', `options.deflections names unknown surface "${key}" (known: ${[...known].join(', ') || 'none'})`);
     if (!isNum(value)) fail('bad_option', `deflection for "${key}" must be a finite angle [rad]`);
   }
-  return { ref: Float64Array.from(ref), gapPolicy, domainPolicy, deflections, referenceArea: options.referenceArea };
+  const surfaceScales = options.surfaceScales ?? null;
+  if (surfaceScales !== null && !isPlain(surfaceScales)) fail('bad_option', 'options.surfaceScales must be an object { "partId/surfaceId": factor }');
+  return { ref: Float64Array.from(ref), gapPolicy, domainPolicy, deflections, referenceArea: options.referenceArea, surfaceScales };
 }
 
 const cross = (a, b) => Float64Array.of(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
@@ -124,7 +126,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export function computeVehicleAero(assembly, flow, options = {}) {
   checkFlow(flow);
   const surfaces = collectAeroSurfaces(assembly);
-  const { ref, gapPolicy, domainPolicy, deflections, referenceArea } = checkOptions(options, surfaces);
+  const { ref, gapPolicy, domainPolicy, deflections, referenceArea, surfaceScales } = checkOptions(options, surfaces);
   const speed = Math.hypot(flow.velocity[0], flow.velocity[1], flow.velocity[2]);
   const q = 0.5 * flow.density * speed * speed;
   const mach = speed / flow.speedOfSound;
@@ -169,6 +171,10 @@ export function computeVehicleAero(assembly, flow, options = {}) {
     const load = surfaceLoad(surface, { flowDirLocal: uLocal, mach, deflection: deflections[key] ?? 0, gapPolicy, domainPolicy });
     const f = quat.rotate(new Float64Array(3), qs, load.forcePerQ);
     for (let i = 0; i < 3; i += 1) f[i] *= q;
+    if (surfaceScales && isNum(surfaceScales[key])) {
+      const scale = Math.max(0, surfaceScales[key]);
+      for (let i = 0; i < 3; i += 1) f[i] *= scale;
+    }
     const cp = quat.rotate(new Float64Array(3), qs, load.cp);
     for (let i = 0; i < 3; i += 1) cp[i] += origin[i];
     const arm = Float64Array.of(cp[0] - ref[0], cp[1] - ref[1], cp[2] - ref[2]);

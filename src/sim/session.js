@@ -48,6 +48,7 @@ import { createAeroBinding } from './aero-binding.js';
 import { addBodyChannels, createRecorder } from './recorder.js';
 import { separateParts, separateStage, stageOf } from './separation.js';
 import { createHardwareRegistry } from './hardware.js';
+import { GRID_FIN_SPEC } from '../config/hardware-specs.js';
 import { createContactTracker, contactWrench } from './contact.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -770,6 +771,16 @@ export function createFlightSession(sim, options = {}) {
       return createAeroBinding({
         ...options,
         deflections: (ctx) => this.finDeflections(ctx),
+        surfaceScales: (context) => {
+          const body = context?.body;
+          const ctrl = body && hardware ? hardware.get(body.id) : null;
+          if (!ctrl || !ctrl.finActuators?.size) return undefined;
+          const deploy = ctrl.finDeployFraction();
+          const scale = GRID_FIN_SPEC.stowedDragFactor + (1 - GRID_FIN_SPEC.stowedDragFactor) * deploy;
+          const scales = {};
+          for (const key of ctrl.finActuators.keys()) scales[key] = scale;
+          return scales;
+        },
       });
     },
     /** Register the standard body channels if the caller brought its own recorder. */

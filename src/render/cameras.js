@@ -14,6 +14,7 @@
  */
 
 import { EARTH, SECONDS } from '../config/constants.js';
+import { INTERSTAGE_SPEC } from '../config/hardware-specs.js';
 import { DEG } from '../config/units.js';
 import { earthRotationAngle, siteEciPosition, siteToEci } from '../frames/frames.js';
 import * as quat from '../math/quat.js';
@@ -328,7 +329,7 @@ export function createCameraRig({
       const z = pose?.position?.[2] ?? 0;
       if (part.kind === 'gridfin' && z > finZ) finZ = z;
       if (part.kind === 'interstage') {
-        const len = Math.max(part.capabilities?.geometry?.params?.length ?? 5, 6.5);
+        const len = Math.max(part.capabilities?.geometry?.params?.length ?? 5, INTERSTAGE_SPEC.visualMinLengthM);
         if (z + len > interstageTopZ) interstageTopZ = z + len;
       }
     }
