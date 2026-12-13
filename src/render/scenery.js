@@ -1,15 +1,11 @@
 /**
- * S21 Base Scenery — data-driven launch pads, landing zones and droneships.
+ * S21/M1-FIX-3 Photorealistic Base Scenery — data-driven SpaceX launch pads, landing zones & droneships.
  *
- * Everything is built from `data/sites.json` through `createSitesRegistry()`: there is no
- * hardcoded site id or site count. Each site gets one local group whose origin is the site and
- * whose orientation follows the site frame (local X = East, Y = Up, Z = -North) plus the optional
- * site heading. The group is placed through the floating origin every frame, exactly like the S16
- * Earth/ground patch, so precision holds from the pad to orbit.
- *
- * Three.js is injected exactly once (`createSceneryManager({ THREE, ... })`); this module has no
- * top-level `'three'` import and never writes `sim.state`. Above `cullAltitudeM` the whole root
- * group is hidden to keep the frame budget on orbit views.
+ * Everything is built from `data/sites.json` through `createSitesRegistry()`: zero hardcoded site
+ * IDs, injected `THREE`, and read-only on `sim.state`. Features an open white/light-grey steel
+ * lattice truss Transporter-Erector strongback with upper umbilical cradle, concrete flame trench
+ * & hold-down clamps, spherical Hortonsphere LOX/RP-1 tank farm, detailed lightning masts with
+ * aviation beacons, and procedural concrete weathering textures.
  */
 
 import { earthRotationAngle, siteEciPosition, siteToEciVector } from '../frames/frames.js';
@@ -24,39 +20,73 @@ const DEFAULT_OPTIONS = Object.freeze({
   cullAltitudeM: 150000,
 });
 
-/** Frozen default toggles (exported so the S21 governance test can pin them). */
 export const SCENERY_DEFAULT_OPTIONS = DEFAULT_OPTIONS;
 
 const COLORS = Object.freeze({
-  apron: 0x434952,
-  pedestal: 0x2c313a,
-  trench: 0x171b21,
-  steel: 0x5b636e,
-  strongbackTip: 0x8a939f,
-  mast: 0x7d8590,
-  tank: 0xdde3ea,
-  lzPad: 0x484e57,
-  lzRing: 0xd9dee5,
-  lzCross: 0xf1f3f5,
+  apron: 0x7a7e82,
+  pedestal: 0x5c6066,
+  trench: 0x1e2228,
+  steel: 0xd4dae2,
+  steelDark: 0x626b76,
+  strongbackTip: 0x9aa3ae,
+  mast: 0xb8c0c9,
+  beacon: 0xff3b30,
+  tank: 0xf0f4f8,
+  lzPad: 0x6e737a,
+  lzRing: 0xe6ebf0,
+  lzCross: 0xf4f7fa,
   hull: 0x1d232b,
   hazard: 0xf59f00,
   deckRing: 0xe9ecef,
   deckCross: 0xf8f9fa,
-  container: 0x343a40,
-  rocket: 0xe9ecef,
-  rocketDark: 0x2b313a,
-  displayStand: 0x3b424c,
+  container: 0x3b424a,
+  rocket: 0xeff3f7,
+  rocketDark: 0x181c22,
+  displayStand: 0x4b525c,
 });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-/**
- * @param {object} options
- * @param {object} options.THREE           injected Three.js namespace
- * @param {object|null} options.scene      Three.js scene to attach the root group to
- * @param {object|null} options.sites      `createSitesRegistry()` result
- * @param {object} [options.options]       feature toggles (see DEFAULT_OPTIONS)
- */
+function createConcreteTexture(THREE) {
+  if (typeof document === 'undefined' || !document.createElement || !THREE.CanvasTexture) return null;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext?.('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#8b8f94';
+  ctx.fillRect(0, 0, 512, 512);
+  // Subtle concrete expansion joint grid
+  ctx.strokeStyle = 'rgba(55, 58, 64, 0.35)';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 512; i += 64) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+  }
+  // Subtle blast scorch radial gradient near center
+  const scorch = ctx.createRadialGradient(256, 256, 12, 256, 256, 170);
+  scorch.addColorStop(0, 'rgba(28, 26, 24, 0.72)');
+  scorch.addColorStop(0.45, 'rgba(48, 46, 44, 0.28)');
+  scorch.addColorStop(1, 'rgba(48, 46, 44, 0)');
+  ctx.fillStyle = scorch;
+  ctx.fillRect(0, 0, 512, 512);
+  // Fine weathered aggregate noise (deterministic LCG)
+  let s = 1337;
+  for (let i = 0; i < 4500; i += 1) {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const x = s & 511;
+    s = (s * 1664525 + 1013904223) >>> 0;
+    const y = s & 511;
+    const shade = (s & 1) ? 'rgba(220,224,228,0.08)' : 'rgba(30,32,36,0.09)';
+    ctx.fillStyle = shade;
+    ctx.fillRect(x, y, 2, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  if (THREE.SRGBColorSpace !== undefined) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createSceneryManager({ THREE, scene = null, sites = null, options = {} } = {}) {
   if (!THREE) throw new TypeError('createSceneryManager: THREE must be injected');
   if (!THREE.Group || !THREE.Mesh) throw new TypeError('createSceneryManager: the injected THREE is missing Group/Mesh');
@@ -69,6 +99,7 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
   const geometries = [];
   const materials = [];
   const entries = [];
+  const concreteTex = createConcreteTexture(THREE);
   const siteList = Array.isArray(sites?.sites) ? [...sites.sites] : [];
   let culled = false;
   let disposed = false;
@@ -83,10 +114,8 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
   const _north = new Float64Array(3);
   const _up = new Float64Array(3);
 
-  /* ── geometry helpers ─────────────────────────────────────────────── */
-
   function material(color, extra = {}) {
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.85, metalness: 0.08, ...extra });
+    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: 0.12, ...extra });
     materials.push(mat);
     return mat;
   }
@@ -96,28 +125,46 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     return new THREE.Mesh(geometry, material(color, extra));
   }
 
-  function box(parent, width, height, depth, color, x = 0, y = 0, z = 0) {
-    const node = mesh(new THREE.BoxGeometry(width, height, depth), color);
+  function box(parent, width, height, depth, color, x = 0, y = 0, z = 0, extra = {}) {
+    const node = mesh(new THREE.BoxGeometry(width, height, depth), color, extra);
     node.position.set(x, y, z);
     parent.add(node);
     return node;
   }
 
-  function disc(parent, radius, thickness, color, x = 0, y = 0, z = 0, segments = 40) {
-    const node = mesh(new THREE.CylinderGeometry(radius, radius, thickness, segments), color);
+  function disc(parent, radius, thickness, color, x = 0, y = 0, z = 0, segments = 40, extra = {}) {
+    const node = mesh(new THREE.CylinderGeometry(radius, radius, thickness, segments), color, extra);
     node.position.set(x, y, z);
     parent.add(node);
     return node;
   }
 
-  function pole(parent, radiusTop, radiusBottom, height, color, x = 0, y = 0, z = 0) {
-    const node = mesh(new THREE.CylinderGeometry(radiusTop, radiusBottom, height, 10), color);
+  function pole(parent, radiusTop, radiusBottom, height, color, x = 0, y = 0, z = 0, extra = {}) {
+    const node = mesh(new THREE.CylinderGeometry(radiusTop, radiusBottom, height, 10), color, extra);
     node.position.set(x, y, z);
     parent.add(node);
     return node;
   }
 
-  /** Two crossed painted bars forming the landing `X`. */
+  /** Place a diagonal strut between two 3D points (x1,y1,z1) -> (x2,y2,z2). */
+  function brace(parent, x1, y1, z1, x2, y2, z2, thickness, color, extra = {}) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1e-4) return null;
+    const node = mesh(new THREE.BoxGeometry(thickness, len, thickness), color, extra);
+    node.position.set((x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2);
+    if (node.quaternion?.setFromUnitVectors && THREE.Vector3) {
+      node.quaternion.setFromUnitVectors(
+        new THREE.Vector3(0, 1, 0),
+        new THREE.Vector3(dx / len, dy / len, dz / len),
+      );
+    }
+    parent.add(node);
+    return node;
+  }
+
   function targetCross(parent, lengthM, barWidthM, color, y) {
     const bars = [];
     for (const angle of [Math.PI / 4, -Math.PI / 4]) {
@@ -128,57 +175,130 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     return bars;
   }
 
-  /* ── site builders (data-driven by site.type) ─────────────────────── */
-
   function buildLaunchPad(site) {
     const group = new THREE.Group();
     group.name = `site:${site.id}`;
 
-    // Apron top flush with y = 0 so the 1:1 vehicle's aft plane rests on the mount surface.
-    disc(group, 38, 0.6, COLORS.apron, 0, -0.3, 0);
-    // Launch mount pedestal spans y = -5..0 (top flush at y = 0), with a sunken dark flame trench.
-    box(group, 14, 5, 14, COLORS.pedestal, 0, -2.5, 0);
-    box(group, 8, 0.5, 20, COLORS.trench, 0, -0.25, 14);
+    // Textured concrete launch apron flush with y = 0.
+    const apronMatExtra = concreteTex ? { map: concreteTex, roughness: 0.92, metalness: 0.04 } : { roughness: 0.92, metalness: 0.04 };
+    disc(group, 42, 0.6, COLORS.apron, 0, -0.3, 0, 48, apronMatExtra);
 
-    // Four metallic hold-down clamp arms around the pad centre (r = 2.1 m).
+    // Concrete launch mount pedestal spanning y = -5..0 (top flush at y = 0) + flame deflector trench.
+    box(group, 15, 5, 15, COLORS.pedestal, 0, -2.5, 0, { roughness: 0.9, metalness: 0.06 });
+    box(group, 8.5, 0.5, 24, COLORS.trench, 0, -0.22, 16, { roughness: 0.95, metalness: 0.05 });
+    // Flame trench side concrete retaining walls.
+    box(group, 1.2, 1.4, 22, COLORS.pedestal, -4.8, 0.5, 15);
+    box(group, 1.2, 1.4, 22, COLORS.pedestal, 4.8, 0.5, 15);
+
+    // Four heavy metallic hold-down clamp arms around pad center (r = 2.1 m).
     const clamps = [];
     for (let k = 0; k < 4; k += 1) {
       const angle = Math.PI / 4 + (Math.PI / 2) * k;
       const clamp = box(
-        group, 0.55, 0.7, 1.15, COLORS.strongbackTip,
-        Math.cos(angle) * 2.1, 0.35, Math.sin(angle) * 2.1,
+        group, 0.55, 0.75, 1.2, COLORS.steelDark,
+        Math.cos(angle) * 2.1, 0.375, Math.sin(angle) * 2.1,
+        { roughness: 0.42, metalness: 0.72 },
       );
       clamp.rotation.y = -angle;
       clamp.name = 'hold-down-clamp';
       clamps.push(clamp);
     }
 
+    // ---- 1:1 Open Steel Lattice Truss Transporter-Erector (Strongback) ----
     const strongback = new THREE.Group();
     strongback.name = 'strongback';
-    strongback.position.set(0, 0, 7.5);
+    strongback.position.set(0, 0, 7.2);
     group.add(strongback);
-    box(strongback, 4.2, 66, 3.6, COLORS.steel, 0, 33, 0);
-    box(strongback, 4.2, 2, 3.6, COLORS.steel, 0, 67, 0);
-    box(strongback, 0.6, 60, 0.6, COLORS.trench, 2.2, 32, 2);
-    box(strongback, 0.6, 60, 0.6, COLORS.trench, -2.2, 32, 2);
 
+    const steelMat = { roughness: 0.48, metalness: 0.45 };
+    const darkSteelMat = { roughness: 0.52, metalness: 0.55 };
+    const sbW = 3.8;
+    const sbD = 3.2;
+    const sbH = 66;
+    const bays = 12;
+    const bayH = sbH / bays;
+    const hw = sbW / 2;
+    const hd = sbD / 2;
+
+    // 4 main vertical corner steel box columns (light industrial SpaceX grey-white!).
+    for (const sx of [-hw, hw]) {
+      for (const sz of [-hd, hd]) {
+        box(strongback, 0.36, sbH, 0.36, COLORS.steel, sx, sbH / 2, sz, steelMat);
+      }
+    }
+    // Horizontal cross-members & diagonal lattice X-bracing on all 4 faces.
+    for (let b = 0; b <= bays; b += 1) {
+      const y = b * bayH;
+      box(strongback, sbW, 0.24, 0.24, COLORS.steel, 0, y, -hd, steelMat);
+      box(strongback, sbW, 0.24, 0.24, COLORS.steel, 0, y, hd, steelMat);
+      box(strongback, 0.24, 0.24, sbD, COLORS.steel, -hw, y, 0, steelMat);
+      box(strongback, 0.24, 0.24, sbD, COLORS.steel, hw, y, 0, steelMat);
+      if (b < bays) {
+        const yNext = (b + 1) * bayH;
+        const flip = b % 2 === 0;
+        // Front & back face diagonals
+        brace(strongback, flip ? -hw : hw, y, -hd, flip ? hw : -hw, yNext, -hd, 0.16, COLORS.steel, steelMat);
+        brace(strongback, flip ? hw : -hw, y, hd, flip ? -hw : hw, yNext, hd, 0.16, COLORS.steel, steelMat);
+        // Left & right side diagonals
+        brace(strongback, -hw, y, flip ? -hd : hd, -hw, yNext, flip ? hd : -hd, 0.16, COLORS.steel, steelMat);
+        brace(strongback, hw, y, flip ? hd : -hd, hw, yNext, flip ? -hd : hd, 0.16, COLORS.steel, steelMat);
+      }
+    }
+    // Upper Falcon 9 umbilical cradle arms & quick-disconnect hood reaching toward the rocket (-Z).
+    box(strongback, 4.4, 2.2, 2.6, COLORS.steel, 0, 56, -2.2, steelMat);
+    box(strongback, 0.6, 1.4, 4.4, COLORS.steel, -2.0, 56, -4.4, steelMat);
+    box(strongback, 0.6, 1.4, 4.4, COLORS.steel, 2.0, 56, -4.4, steelMat);
+    // Mid-height stage-2 umbilical swing arm.
+    box(strongback, 0.8, 1.2, 5.2, COLORS.steelDark, 0, 44, -3.2, darkSteelMat);
+    // Base hydraulic tilt hinge blocks & service pipe riser.
+    box(strongback, 5.4, 3.2, 5.0, COLORS.pedestal, 0, 1.6, 0.4);
+    pole(strongback, 0.35, 0.35, 62, COLORS.tank, 1.2, 31, 0, { roughness: 0.42, metalness: 0.25 });
+
+    // ---- 4 Lightning Protection Masts with Concrete Plinths & Red Aviation Beacons ----
     const masts = [];
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        masts.push(pole(group, 0.35, 0.85, 78, COLORS.mast, sx * 30, 39, sz * 30));
+        const mx = sx * 32;
+        const mz = sz * 32;
+        box(group, 2.6, 2.2, 2.6, COLORS.pedestal, mx, 1.1, mz);
+        masts.push(pole(group, 0.28, 0.78, 78, COLORS.mast, mx, 40, mz, steelMat));
+        if (THREE.SphereGeometry) {
+          const beacon = mesh(new THREE.SphereGeometry(0.45, 8, 6), COLORS.beacon, {
+            emissive: COLORS.beacon,
+            emissiveIntensity: 1.5,
+            roughness: 0.3,
+          });
+          beacon.position.set(mx, 79.4, mz);
+          group.add(beacon);
+        }
       }
     }
 
+    // ---- Propellant Tank Farm: White Hortonsphere + Horizontal Cryo Bullets on Support Legs ----
     const tankFarm = new THREE.Group();
     tankFarm.name = 'tank-farm';
-    tankFarm.position.set(-55, 0, 0);
+    tankFarm.position.set(-58, 0, 0);
     group.add(tankFarm);
-    const lox = pole(tankFarm, 3.2, 3.2, 18, COLORS.tank, 0, 3.2, 0);
-    lox.rotation.z = Math.PI / 2;
-    const rp1 = pole(tankFarm, 3.2, 3.2, 18, COLORS.tank, 0, 3.2, 12);
-    rp1.rotation.z = Math.PI / 2;
-    disc(tankFarm, 3.4, 6.2, COLORS.tank, 0, 3.2, -14, 20);
+    const cryoMat = { roughness: 0.32, metalness: 0.14 };
+    if (THREE.SphereGeometry) {
+      const loxSphere = mesh(new THREE.SphereGeometry(6.8, 24, 16), COLORS.tank, cryoMat);
+      loxSphere.position.set(0, 8.2, -14);
+      tankFarm.add(loxSphere);
+      for (let k = 0; k < 6; k += 1) {
+        const a = (Math.PI * 2 * k) / 6;
+        pole(tankFarm, 0.28, 0.34, 8.2, COLORS.steelDark, Math.cos(a) * 5.8, 4.1, -14 + Math.sin(a) * 5.8, darkSteelMat);
+      }
+    } else {
+      disc(tankFarm, 3.4, 6.2, COLORS.tank, 0, 3.2, -14, 20);
+    }
+    for (const zOff of [2, 12]) {
+      const bullet = pole(tankFarm, 2.6, 2.6, 18, COLORS.tank, 0, 3.8, zOff, cryoMat);
+      bullet.rotation.z = Math.PI / 2;
+      box(tankFarm, 1.2, 2.4, 4.6, COLORS.pedestal, -5.5, 1.2, zOff);
+      box(tankFarm, 1.2, 2.4, 4.6, COLORS.pedestal, 5.5, 1.2, zOff);
+    }
 
+    // ---- Toggleable Showoff Vehicle ----
     const showoff = new THREE.Group();
     showoff.name = 'showoff-vehicle';
     showoff.position.set(45, 0, 0);
@@ -186,13 +306,9 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     group.add(showoff);
     box(showoff, 7, 1, 7, COLORS.displayStand, 0, 0.5, 0);
     const fuselage = pole(showoff, 1.83, 1.83, 42, COLORS.rocket, 0, 22, 0);
-    pole(showoff, 2.1, 2.1, 4, COLORS.rocketDark, 0, 21, 0);
-    const nose = pole(showoff, 0.35, 1.83, 7, COLORS.rocket, 0, 46.5, 0);
+    pole(showoff, 1.88, 1.88, 5, COLORS.rocketDark, 0, 28, 0);
+    const nose = pole(showoff, 0.35, 2.5, 8, COLORS.rocket, 0, 47, 0);
     nose.rotation.x = 0;
-    for (const sx of [-1, 0, 1]) {
-      box(showoff, 0.9, 0.9, 2.4, COLORS.rocketDark, sx * 1.6, 0.9, 2.6);
-    }
-    // Keep a reference so the static mesh cannot be dead-code-eliminated by a future refactor.
     fuselage.name = 'showoff-fuselage';
 
     group.userData = {
@@ -208,8 +324,8 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
   function buildLandingZone(site) {
     const group = new THREE.Group();
     group.name = `site:${site.id}`;
-
-    disc(group, 45, 0.5, COLORS.lzPad, 0, 0.25, 0);
+    const apronMatExtra = concreteTex ? { map: concreteTex, roughness: 0.9, metalness: 0.05 } : { roughness: 0.9, metalness: 0.05 };
+    disc(group, 45, 0.5, COLORS.lzPad, 0, 0.25, 0, 48, apronMatExtra);
     disc(group, 34, 0.12, COLORS.lzRing, 0, 0.53, 0);
     disc(group, 31, 0.1, COLORS.lzPad, 0, 0.56, 0);
     const cross = targetCross(group, 24, 2.4, COLORS.lzCross, 0.62);
@@ -234,14 +350,12 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
   function buildDroneship(site) {
     const group = new THREE.Group();
     group.name = `site:${site.id}`;
-
     const length = Number.isFinite(site.deckLengthM) ? site.deckLengthM : 91;
     const width = Number.isFinite(site.deckWidthM) ? site.deckWidthM : 52;
     const hullDepth = 4.5;
-
     const deckY = hullDepth;
-    box(group, width, hullDepth, length, COLORS.hull, 0, hullDepth / 2, 0);
 
+    box(group, width, hullDepth, length, COLORS.hull, 0, hullDepth / 2, 0, { roughness: 0.68, metalness: 0.42 });
     const hazardStrips = [];
     hazardStrips.push(box(group, 1.2, 0.2, length, COLORS.hazard, -width / 2 + 0.6, deckY + 0.1, 0));
     hazardStrips.push(box(group, 1.2, 0.2, length, COLORS.hazard, width / 2 - 0.6, deckY + 0.1, 0));
@@ -288,8 +402,6 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     entries.push({ site, group: built.group, showoffGroup: built.showoffGroup });
   }
 
-  /* ── placement and visibility ─────────────────────────────────────── */
-
   function categoryVisible(type) {
     if (type === 'launchPad') return Boolean(opts.pads);
     if (type === 'landingZone') return Boolean(opts.landingZones);
@@ -310,8 +422,6 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     const h = Number.isFinite(site.heading) ? site.heading : 0;
     const ch = Math.cos(h);
     const sh = Math.sin(h);
-    // Rotate the ENU basis by the heading (clockwise from North): E' = cos h E - sin h N,
-    // N' = sin h E + cos h N, U' = U. Local Three.js axes are (East', Up', -North').
     _eastEnu[0] = ch; _eastEnu[1] = -sh; _eastEnu[2] = 0;
     _northEnu[0] = sh; _northEnu[1] = ch; _northEnu[2] = 0;
     _upEnu[0] = 0; _upEnu[1] = 0; _upEnu[2] = 1;
@@ -338,11 +448,6 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     }
   }
 
-  /**
-   * Place every site group from the current tick and hide the ground scenery above the cull
-   * altitude. Read-only with respect to `sim.state`.
-   * @returns {{visible:boolean, activeSites:number, showoffVehicles:boolean}}
-   */
   function update(sim, focusBody, origin) {
     if (disposed) return { visible: false, activeSites: 0, showoffVehicles: Boolean(opts.showoffVehicles) };
     if (!origin || typeof origin.eciToRenderPos !== 'function') {
@@ -405,6 +510,7 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     for (const geometry of seenGeometry) geometry.dispose?.();
     const seenMaterial = new Set(materials);
     for (const mat of seenMaterial) mat.dispose?.();
+    concreteTex?.dispose?.();
     geometries.length = 0;
     materials.length = 0;
     entries.length = 0;

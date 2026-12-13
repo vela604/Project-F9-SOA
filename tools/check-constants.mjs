@@ -28,6 +28,16 @@ const PHYSICAL_EXPORTS = ['G0', 'R_GAS', 'EARTH', 'SOLAR', 'AIR'];
 const PLAN_TIME_LITERALS = ['80', '0.0125'];
 const MIN_DIGITS = 3;
 const FLOAT_SLACK = 1e-12;
+// Numeric literals that merely coincide with a simulation rate but are a local sampling
+// resolution. Kept to an exact file + literal + line shape so an accidental SIM_HZ copy in the
+// same file is still caught.
+const CONTEXT_ALLOW = [
+  {
+    file: 'src/render/vehicle-mesh.js',
+    literal: '80',
+    line: /^\s*const samples = 80;\s*$/,
+  },
+];
 
 function numericLeaves(name, value) {
   if (typeof value === 'number') return [{ name, value }];
@@ -98,10 +108,16 @@ export function checkConstants(root = REPO_ROOT) {
         problems.push({ file: rel, line: firstLine, text: `cannot scan: ${error.message}` });
         continue;
       }
+      const lines = code.split('\n');
       for (const token of tokens) {
         if (token.type !== 'num') continue;
         const name = matchLiteral(token.value, { time });
         if (name === null) continue;
+        const lineText = lines[token.line - 1] ?? '';
+        const allowed = CONTEXT_ALLOW.some((entry) => (
+          entry.file === rel && entry.literal === token.value && entry.line.test(lineText)
+        ));
+        if (allowed) continue;
         problems.push({
           file: rel,
           line: firstLine + token.line - 1,

@@ -305,6 +305,37 @@ export function createCameraRig({
     return focusBody;
   }
 
+  function visualCenterZ(body) {
+    if (!body?.assembly?.nodes) return 0;
+    let maxZ = 0;
+    for (const part of body.assembly.nodes.values()) {
+      const pose = body.assembly.transformOf?.(part.id);
+      const z = pose?.position?.[2] ?? 0;
+      const len = part.capabilities?.propellantTank?.tank?.geometry?.outer?.length
+        ?? part.capabilities?.geometry?.params?.length
+        ?? ((part.capabilities?.geometry?.params?.cylinderLength ?? 0) + (part.capabilities?.geometry?.params?.ogiveLength ?? 0))
+        ?? 0;
+      if (z + len > maxZ) maxZ = z + len;
+    }
+    return maxZ > 4 ? maxZ * 0.46 : 0;
+  }
+  function onboardMountZ(body) {
+    if (!body?.assembly?.nodes) return ONBOARD_OFFSET_BODY[2];
+    let finZ = 0;
+    let interstageTopZ = 0;
+    for (const part of body.assembly.nodes.values()) {
+      const pose = body.assembly.transformOf?.(part.id);
+      const z = pose?.position?.[2] ?? 0;
+      if (part.kind === 'gridfin' && z > finZ) finZ = z;
+      if (part.kind === 'interstage') {
+        const len = Math.max(part.capabilities?.geometry?.params?.length ?? 5, 6.5);
+        if (z + len > interstageTopZ) interstageTopZ = z + len;
+      }
+    }
+    if (finZ > 0) return Math.max(finZ + 1.4, interstageTopZ - 0.4);
+    return ONBOARD_OFFSET_BODY[2];
+  }
+
   function update(sim, focusBody, options = {}) {
     if (!sim?.state?.bodies) throw new TypeError('cameraRig.update: pass a simulation');
     if (!focusBody) return { mode, viewMode, targetBodyId: null, distance: state.distance };
@@ -316,7 +347,16 @@ export function createCameraRig({
     lastTargetBodyId = targetBody?.id ?? null;
 
     bodyRootEci(_root, targetBody);
-    origin.eciToRenderPos(_target, _root);
+    const midZ = visualCenterZ(targetBody);
+    if (midZ > 0 && targetBody.q) {
+      quat.rotate(_offsetEci, targetBody.q, Float64Array.of(0, 0, midZ));
+      _offset[0] = _root[0] + _offsetEci[0];
+      _offset[1] = _root[1] + _offsetEci[1];
+      _offset[2] = _root[2] + _offsetEci[2];
+      origin.eciToRenderPos(_target, _offset);
+    } else {
+      origin.eciToRenderPos(_target, _root);
+    }
     origin.localUpRender(_up, _root, theta);
 
     switch (mode) {
@@ -341,8 +381,9 @@ export function createCameraRig({
 
       case 'onboard': {
         applyFov(72);
-        quat.rotate(_offset, targetBody.q, Float64Array.from(ONBOARD_OFFSET_BODY));
-        quat.rotate(_look, targetBody.q, Float64Array.from(ONBOARD_LOOK_BODY));
+        const mountZ = onboardMountZ(targetBody);
+        quat.rotate(_offset, targetBody.q, Float64Array.of(2.15, 0, mountZ));
+        quat.rotate(_look, targetBody.q, Float64Array.of(1.1, 0, -4));
         for (let i = 0; i < 3; i += 1) {
           _offset[i] += _root[i];
           _look[i] += _root[i];
@@ -350,8 +391,6 @@ export function createCameraRig({
         origin.eciToRenderPos(_target, _offset);
         origin.eciToRenderPos(_siteRender, _look);
         camera.position.set(_target[0], _target[1], _target[2]);
-        // Looking straight down the body axis on the pad would make `up` antiparallel to the view
-        // direction. Use the body's lateral +Y as the camera up instead of the geodetic up.
         quat.rotate(_offset, targetBody.q, Float64Array.of(0, 1, 0));
         origin.eciDirToRenderDir(_offset, _offset);
         setUp(_offset);
@@ -417,11 +456,11 @@ export function createCameraRig({
       }
 
       case 'cinematic': {
-        applyFov(42);
+        applyFov(46);
         const t = SECONDS(sim.state.tick ?? 0);
-        const cinematicYaw = 0.4 + 0.08 * t;
-        const cinematicPitch = 0.18 + 0.12 * Math.sin(0.05 * t);
-        const cinematicDistance = clamp(state.distance, 35, 300);
+        const cinematicYaw = state.yaw + 0.08 * t;
+        const cinematicPitch = clamp(state.pitch + 0.06 * Math.sin(0.05 * t), -1.45, 1.45);
+        const cinematicDistance = clamp(state.distance, 20, 400);
         localOrbit(_target, cinematicDistance, cinematicYaw, cinematicPitch);
         break;
       }
@@ -451,44 +490,72 @@ export function createCameraRig({
   // Pointer / wheel controls. S16 attached these in scene.js; S17 owns them here.
   let detachControls = () => {};
   if (canvas && typeof canvas.addEventListener === 'function') {
-    let dragging = false;
-    let lastX = 0;
-    let lastY = 0;
+    if (canvas.style) canvas.style.touchAction = 'none';
+    const activePointers = new Map();
+    let prevPinchDist = null;
+
+    const pinchDistance = () => {
+      if (activePointers.size < 2) return null;
+      const pts = [...activePointers.values()];
+      return Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+    };
+
     const down = (event) => {
-      dragging = true;
-      lastX = event.clientX ?? 0;
-      lastY = event.clientY ?? 0;
+      const id = event.pointerId ?? 0;
+      activePointers.set(id, { x: event.clientX ?? 0, y: event.clientY ?? 0 });
+      canvas.setPointerCapture?.(id);
+      prevPinchDist = pinchDistance();
     };
     const move = (event) => {
-      if (!dragging) return;
-      const dx = (event.clientX ?? 0) - lastX;
-      const dy = (event.clientY ?? 0) - lastY;
-      lastX = event.clientX ?? 0;
-      lastY = event.clientY ?? 0;
+      const id = event.pointerId ?? 0;
+      const prev = activePointers.get(id);
+      if (!prev) return;
+      const nx = event.clientX ?? 0;
+      const ny = event.clientY ?? 0;
+      const dx = nx - prev.x;
+      const dy = ny - prev.y;
+      prev.x = nx;
+      prev.y = ny;
+
+      if (activePointers.size >= 2) {
+        const dist = pinchDistance();
+        if (prevPinchDist && dist && dist > 10) {
+          clampDistance(state.distance * (prevPinchDist / dist));
+        }
+        prevPinchDist = dist;
+        return;
+      }
       if (mode === 'free') {
-        freeYaw -= dx * 0.005;
-        freePitch = clamp(freePitch + dy * 0.005, -1.45, 1.45);
+        freeYaw += dx * 0.006;
+        freePitch = clamp(freePitch + dy * 0.006, -1.45, 1.45);
       } else {
-        state.yaw -= dx * 0.005;
-        state.pitch = clamp(state.pitch + dy * 0.005, -1.45, 1.45);
+        state.yaw += dx * 0.006;
+        state.pitch = clamp(state.pitch + dy * 0.006, -1.45, 1.45);
       }
     };
-    const up = () => { dragging = false; };
+    const up = (event) => {
+      const id = event.pointerId ?? 0;
+      activePointers.delete(id);
+      prevPinchDist = pinchDistance();
+    };
     const wheel = (event) => {
+      event.preventDefault?.();
       const scale = Math.exp((event.deltaY ?? 0) * 0.001);
       clampDistance(state.distance * scale);
     };
     canvas.addEventListener('pointerdown', down);
     canvas.addEventListener('pointermove', move);
     canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
     canvas.addEventListener('pointerleave', up);
-    canvas.addEventListener('wheel', wheel, { passive: true });
+    canvas.addEventListener('wheel', wheel, { passive: false });
     detachControls = () => {
       if (controlsDetached) return;
       controlsDetached = true;
       canvas.removeEventListener?.('pointerdown', down);
       canvas.removeEventListener?.('pointermove', move);
       canvas.removeEventListener?.('pointerup', up);
+      canvas.removeEventListener?.('pointercancel', up);
       canvas.removeEventListener?.('pointerleave', up);
       canvas.removeEventListener?.('wheel', wheel);
     };

@@ -12,8 +12,9 @@
  * The controller never writes simulation state on a read path (`getUiState`, `getTanksSummary`).
  */
 
-import { EARTH, SECONDS, SIM_HZ, TICKS } from '../config/constants.js';
+import { SECONDS, SIM_HZ, TICKS } from '../config/constants.js';
 import { stepSimulation } from '../sim/core.js';
+import { measureBody } from '../sim/events.js';
 import { SCENARIO_IDS, createScenario } from '../sim/scenarios.js';
 import { fastForwardYielding } from '../sim/fastforward.js';
 import { createSnapshot, deserializeSnapshot, restoreSnapshot, serializeSnapshot } from '../sim/snapshot.js';
@@ -80,6 +81,7 @@ export function createMissionController({
   let paused = true;
   let timeScale = 1;
   let cheated = false;
+  let lastFrameError = null;
   let windConfig = { mode: 'none', speedMps: 0, azimuthDeg: 0 };
   let atmoTempOffsetK = 0;
   let sloshEnabled = false;
@@ -184,6 +186,14 @@ export function createMissionController({
   function setLegsDeploy(deploy, bodyId = null) {
     if (typeof deploy !== 'boolean') fail('bad_deploy', 'setLegsDeploy: deploy must be a boolean');
     return enqueue({ type: 'legs.deploy', bodyId: resolveBody(bodyId).id, deploy });
+  }
+
+  function setFinsDeploy(deploy) {
+    session.finsDeployed = Boolean(deploy);
+    if (!deploy) {
+      setFinCollective({ rollRad: 0, pitchRad: 0, yawRad: 0 });
+    }
+    return { finsDeployed: session.finsDeployed };
   }
 
   function setFinDeflection({ finId = null, angle = null, deflections = null, bodyId = null } = {}) {
@@ -340,10 +350,25 @@ export function createMissionController({
     if (paused) return 0;
     const dt = Number.isFinite(wallDtSeconds) && wallDtSeconds > 0 ? wallDtSeconds : 0;
     const ticks = Math.min(MAX_FRAME_TICKS, Math.floor(dt * SIM_HZ * timeScale));
-    for (let i = 0; i < ticks; i += 1) stepSimulation(sim);
+    try {
+      for (let i = 0; i < ticks; i += 1) stepSimulation(sim);
+    } catch (error) {
+      // M1-FIX-1: an unexpected tick error must never freeze the browser silently. Pause the
+      // controller, expose the error for the page overlay, then rethrow so the caller's rAF loop
+      // can flash a readable banner instead of spinning on a dead simulation.
+      paused = true;
+      lastFrameError = { message: String(error?.message ?? error), name: error?.name ?? 'Error', tick: sim.state.tick };
+      notify('error');
+      throw error;
+    }
     if (ticks > 0 && sync) syncRender();
     notify('frame');
     return ticks;
+  }
+
+  /** M1-FIX-1: the last unrecoverable frame error (null while healthy). */
+  function getLastFrameError() {
+    return lastFrameError ? { ...lastFrameError } : null;
   }
 
   async function runFastForward({ seconds = 30, stopOnEvent = null } = {}) {
@@ -494,10 +519,11 @@ export function createMissionController({
       activeBodyId: body?.id ?? null,
       focusBodyId,
       bodyIds: [...sim.state.bodies.keys()],
-      altitudeM: body ? norm(body.r) - EARTH.a : 0,
+      altitudeM: body ? measureBody(sim, body).altitudeM : 0,
       speedMps: body ? norm(body.v) : 0,
       throttleAvg: records.length > 0 ? flowSum / records.length : 0,
       legsDeploy: hardware && typeof hardware.legDeployFraction === 'function' ? hardware.legDeployFraction(body) : 0,
+      finsDeployed: Boolean(session.finsDeployed),
       enginesRunning: running,
       totalMassKg,
       propellantMassKg,
@@ -579,6 +605,7 @@ export function createMissionController({
     separateStage,
     splitFairing,
     setLegsDeploy,
+    setFinsDeploy,
     setFinDeflection,
     setFinCollective,
     fireRcs,
@@ -621,5 +648,6 @@ export function createMissionController({
     loadScenario,
     // read-only state
     getUiState,
+    getLastFrameError,
   };
 }

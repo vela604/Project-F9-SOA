@@ -80,8 +80,14 @@ export const commandDeckPanel = {
   render(container, ctx) {
     const controller = ctx.controller;
     const targets = engineTargets(controller);
-    let target = 'all';
+    let target = targets.stages.length > 0 ? `stage:${targets.stages[0]}` : 'all';
     const duties = rcsDuties(RCS_LAYOUT_ID);
+
+    const focusBadge = badge(container, '');
+    const update = (state) => {
+      focusBadge.textContent = `Body: ${state.focusBodyId ?? state.activeBodyId ?? '—'} · Target: ${target}`;
+    };
+    update(controller.getUiState());
 
     const engineSelect = select(container, {
       label: 'Target',
@@ -163,14 +169,26 @@ export const commandDeckPanel = {
       { label: 'DEPLOY LEGS', onClick: () => controller.setLegsDeploy(true), className: 'ui-button ui-primary' },
       { label: 'STOW LEGS', onClick: () => controller.setLegsDeploy(false) },
     ]));
+    landing.append(buttonStrip(landing, [
+      { label: 'DEPLOY FINS', onClick: () => controller.setFinsDeploy?.(true), className: 'ui-button ui-primary' },
+      { label: 'STOW FINS', onClick: () => {
+        roll.set(0); pitch.set(0); yaw.set(0);
+        controller.setFinsDeploy?.(false);
+      } },
+    ]));
     const roll = slider(landing, { label: 'Fin roll', min: -20, max: 20, step: 0.5, value: 0, unit: '°' });
     const pitch = slider(landing, { label: 'Fin pitch', min: -20, max: 20, step: 0.5, value: 0, unit: '°' });
     const yaw = slider(landing, { label: 'Fin yaw', min: -20, max: 20, step: 0.5, value: 0, unit: '°' });
-    const applyFins = () => controller.setFinCollective({
-      rollRad: Number(roll.input.value) * DEG,
-      pitchRad: Number(pitch.input.value) * DEG,
-      yawRad: Number(yaw.input.value) * DEG,
-    });
+    const applyFins = () => {
+      if (Number(roll.input.value) !== 0 || Number(pitch.input.value) !== 0 || Number(yaw.input.value) !== 0) {
+        controller.setFinsDeploy?.(true);
+      }
+      controller.setFinCollective({
+        rollRad: Number(roll.input.value) * DEG,
+        pitchRad: Number(pitch.input.value) * DEG,
+        yawRad: Number(yaw.input.value) * DEG,
+      });
+    };
     for (const control of [roll, pitch, yaw]) {
       control.input.addEventListener('input', applyFins);
       landing.append(control.wrap);
@@ -194,6 +212,8 @@ export const commandDeckPanel = {
     container.append(landing);
 
     container.append(badge(container, 'MANUAL · source=manual', 'accent'));
+
+    return () => update(controller.getUiState());
   },
 };
 

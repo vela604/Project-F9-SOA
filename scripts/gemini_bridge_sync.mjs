@@ -29,7 +29,9 @@ const MANIFEST = 'MANIFEST.txt';
 const PROTOCOL = 'GEMINI_OPENCODE_SYMBIOSIS.md';
 const REPLY_GLOB = /^GEMINI_TO_OPENCODE.*\.md$/i;
 
-const INCLUDE_DIRS = ['src', 'data', 'tests', 'tools'];
+// M1-FIX-1: `web/` is mirrored too, so Gemini can audit every HTML entry point line by line.
+// `web/sim-full.html` → `web__sim-full.html.txt`, etc.
+const INCLUDE_DIRS = ['src', 'data', 'tests', 'tools', 'web'];
 const INCLUDE_FILES = ['package.json', 'README.md'];
 const PNI_DIR = 'PnI';
 
@@ -112,9 +114,9 @@ function usage() {
   --repo-stamp <s>    override the "repo:" line in MANIFEST.txt
   --help, -h          show this help
 
-Mirrors src/, data/, tests/, tools/, package.json, README.md and PnI/*.md
-into mirror_code/ as flat UTF-8 .txt files, writes MANIFEST.txt, copies the
-protocol and prunes older GEMINI_TO_OPENCODE*.md replies.`);
+Mirrors src/, data/, tests/, tools/, web/, package.json, README.md and
+PnI/*.md into mirror_code/ as flat UTF-8 .txt files, writes MANIFEST.txt,
+copies the protocol and prunes older GEMINI_TO_OPENCODE*.md replies.`);
 }
 
 function toPosix(rel) {

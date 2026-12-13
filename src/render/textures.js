@@ -44,7 +44,7 @@ function disposeAll(textures) {
  * @param {object} THREE injected namespace
  * @param {{size?:number, sootStrength?:number, seed?:string}} [options]
  */
-export function createHullTextures(THREE, { size = 512, sootStrength = 0.45, seed = 'f9-hull' } = {}) {
+export function createHullTextures(THREE, { size = 512, sootStrength = 0.45, markings = false, seed = 'f9-hull' } = {}) {
   const base = canvasOf(size, size);
   const rough = canvasOf(size, size);
   const bump = canvasOf(size, size);
@@ -57,84 +57,118 @@ export function createHullTextures(THREE, { size = 512, sootStrength = 0.45, see
 
   /* albedo */
   let ctx = base.ctx;
-  ctx.fillStyle = '#eef2f6';
+  ctx.fillStyle = '#f3f6fa';
   ctx.fillRect(0, 0, S, S);
-  // Circumferential barrel weld seams.
+
+  // Subtle friction-stir circumferential barrel weld seams (hairline, not heavy stripes).
   for (let i = 1; i < 8; i += 1) {
     const y = (S * i) / 8;
-    ctx.fillStyle = 'rgba(122, 132, 148, 0.35)';
-    ctx.fillRect(0, y, S, Math.max(1, S / 512));
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.fillRect(0, y + Math.max(1, S / 512), S, Math.max(1, S / 1024));
+    ctx.fillStyle = 'rgba(155, 165, 178, 0.07)';
+    ctx.fillRect(0, y, S, Math.max(1, S / 700));
   }
-  // Micro panel lines.
-  for (let i = 0; i < 16; i += 1) {
-    const x = (S * i) / 16 + S / 64;
-    ctx.fillStyle = 'rgba(176, 186, 200, 0.22)';
-    ctx.fillRect(x, 0, Math.max(1, S / 900), S);
-  }
-  // Cable / propellant raceway stripe.
-  ctx.fillStyle = 'rgba(30, 34, 41, 0.94)';
-  ctx.fillRect(S * 0.055, 0, S * 0.05, S);
-  ctx.fillStyle = 'rgba(58, 64, 74, 0.7)';
-  ctx.fillRect(S * 0.105, 0, Math.max(1, S / 400), S);
-  // Reentry thermal soot gradient toward the aft 55%.
+
+  // Authentic Block 5 reentry thermal soot gradient toward aft end (y -> S).
   if (soot > 0.001) {
-    const gradient = ctx.createLinearGradient(0, S * 0.45, 0, S);
-    gradient.addColorStop(0, 'rgba(28, 30, 35, 0)');
-    gradient.addColorStop(0.55, `rgba(26, 28, 33, ${0.35 * soot})`);
-    gradient.addColorStop(1, `rgba(20, 22, 26, ${0.88 * soot})`);
+    const startY = S * 0.35;
+    const gradient = ctx.createLinearGradient(0, startY, 0, S);
+    gradient.addColorStop(0, 'rgba(30, 32, 36, 0)');
+    gradient.addColorStop(0.55, `rgba(26, 28, 32, ${0.38 * soot})`);
+    gradient.addColorStop(1, `rgba(18, 20, 24, ${0.86 * soot})`);
     ctx.fillStyle = gradient;
-    ctx.fillRect(0, S * 0.45, S, S * 0.55);
-    // Deterministic fBm-style vertical streaks.
-    for (let i = 0; i < 220; i += 1) {
+    ctx.fillRect(0, startY, S, S - startY);
+
+    // Deterministic aerodynamic reentry soot streaks.
+    for (let i = 0; i < 240; i += 1) {
       const x = rng.next() * S;
-      const w = 1 + rng.next() * Math.max(1.5, S / 160);
-      const y = S * (0.42 + 0.55 * rng.next());
-      const h = S * (0.08 + 0.5 * rng.next());
-      const alpha = (0.02 + 0.12 * rng.next()) * soot;
+      const w = 1 + rng.next() * Math.max(1.5, S / 150);
+      const y = startY + (S - startY) * rng.next() * 0.75;
+      const h = (S - y) * (0.25 + 0.75 * rng.next());
+      const alpha = (0.02 + 0.10 * rng.next()) * soot;
       ctx.fillStyle = `rgba(16, 18, 22, ${alpha})`;
       ctx.fillRect(x, y, w, h);
     }
   }
-  // Stencil banding: vertical charcoal accent stripe + flag/ring accents.
-  ctx.fillStyle = 'rgba(38, 42, 48, 0.9)';
-  ctx.fillRect(S * 0.7, S * 0.08, S * 0.065, S * 0.84);
-  ctx.fillStyle = 'rgba(236, 240, 245, 0.85)';
-  ctx.fillRect(S * 0.7, S * 0.52, S * 0.065, S * 0.012);
-  ctx.fillStyle = 'rgba(196, 58, 46, 0.8)';
-  ctx.fillRect(S * 0.7, S * 0.545, S * 0.065, S * 0.02);
-  ctx.fillStyle = 'rgba(38, 42, 48, 0.9)';
-  ctx.fillRect(S * 0.7, S * 0.57, S * 0.065, S * 0.012);
 
-  /* roughness: painted tank 0.55, weld bands 0.32, soot streaks 0.82 */
-  ctx = rough.ctx;
-  ctx.fillStyle = '#8c8c8c';
-  ctx.fillRect(0, 0, S, S);
-  for (let i = 1; i < 8; i += 1) {
-    ctx.fillStyle = '#525252';
-    ctx.fillRect(0, (S * i) / 8, S, Math.max(2, S / 180));
+  // Authentic SpaceX markings ONLY on Stage 1 upper LOX barrel, placed at u = 0.50 (-Y) and
+  // u = 0.00/1.00 (+Y) so they sit cleanly 90 deg away from the +/-X cable raceways (u = 0.25/0.75).
+  // Compensates for the 2.26x vertical UV stretch of the 11.5 m circumference x 26 m tall cylinder!
+  if (markings) {
+    const drawSideMarkings = (cx) => {
+      // Exact official 1.9:1 US flag aspect ratio on the 11.5 m x 26 m LOX cylinder.
+      const flagW = S * 0.145;
+      const flagH = S * 0.034;
+      const flagX = cx - flagW / 2;
+      const flagY = S * 0.08;
+      ctx.fillStyle = '#f5f7fa';
+      ctx.fillRect(flagX, flagY, flagW, flagH);
+      for (let i = 0; i < 13; i += 1) {
+        if (i % 2 === 0) {
+          ctx.fillStyle = '#b82e28';
+          ctx.fillRect(flagX, flagY + (flagH * i) / 13, flagW, flagH / 13);
+        }
+      }
+      const cantonW = flagW * 0.40;
+      const cantonH = flagH * (7 / 13);
+      ctx.fillStyle = '#1b3872';
+      ctx.fillRect(flagX, flagY, cantonW, cantonH);
+      // Subtle star grid in canton
+      ctx.fillStyle = 'rgba(245, 248, 255, 0.85)';
+      for (let r = 0; r < 5; r += 1) {
+        for (let c = 0; c < 6; c += 1) {
+          ctx.fillRect(
+            flagX + cantonW * (0.10 + (c * 0.80) / 5),
+            flagY + cantonH * (0.12 + (r * 0.76) / 4),
+            Math.max(1, S / 320),
+            Math.max(1, S / 640),
+          );
+        }
+      }
+
+      // Bold, wide SpaceX vertical lettering (2.15x horizontal scale cancels 2.26x cylinder stretch).
+      const letters = ['S', 'P', 'A', 'C', 'E', 'X'];
+      ctx.fillStyle = '#1d497f';
+      ctx.font = `700 ${Math.max(11, Math.round(S * 0.036))}px "Helvetica Neue", Arial, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (typeof ctx.fillText === 'function') {
+        for (let i = 0; i < letters.length; i += 1) {
+          const cy = S * (0.21 + i * 0.085);
+          if (typeof ctx.save === 'function' && typeof ctx.scale === 'function') {
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(2.15, 1.0);
+            ctx.fillText(letters[i], 0, 0);
+            ctx.restore();
+          } else {
+            ctx.fillText(letters[i], cx, cy);
+          }
+        }
+      }
+    };
+    drawSideMarkings(S * 0.50);
+    drawSideMarkings(0);
+    drawSideMarkings(S);
   }
-  ctx.fillStyle = '#4a4a4a';
-  ctx.fillRect(S * 0.055, 0, S * 0.05, S);
+
+  /* roughness: satin-white paint 0.44, soot 0.84 */
+  ctx = rough.ctx;
+  ctx.fillStyle = '#707070';
+  ctx.fillRect(0, 0, S, S);
   if (soot > 0.001) {
+    const startY = S * 0.35;
     for (let i = 0; i < 160; i += 1) {
-      ctx.fillStyle = `rgba(209, 209, 209, ${(0.15 + 0.5 * rng.next()) * soot})`;
-      ctx.fillRect(rng.next() * S, S * (0.45 + 0.55 * rng.next()), 1 + rng.next() * 3, S * (0.05 + 0.4 * rng.next()));
+      ctx.fillStyle = `rgba(214, 214, 214, ${(0.18 + 0.5 * rng.next()) * soot})`;
+      ctx.fillRect(rng.next() * S, startY + (S - startY) * rng.next(), 1 + rng.next() * 3, S * 0.22);
     }
   }
 
-  /* bump: weld ridges + longitudinal stringer ribs */
+  /* bump: subtle weld ridges */
   ctx = bump.ctx;
   ctx.fillStyle = '#808080';
   ctx.fillRect(0, 0, S, S);
   for (let i = 1; i < 8; i += 1) {
-    ctx.fillStyle = '#e8e8e8';
-    ctx.fillRect(0, (S * i) / 8, S, Math.max(1, S / 300));
-  }
-  for (let i = 0; i < 12; i += 1) {
-    ctx.fillStyle = 'rgba(190, 190, 190, 0.6)';
-    ctx.fillRect((S * i) / 12, 0, Math.max(1, S / 700), S);
+    ctx.fillStyle = '#8c8c8c';
+    ctx.fillRect(0, (S * i) / 8, S, Math.max(1, S / 500));
   }
 
   return {

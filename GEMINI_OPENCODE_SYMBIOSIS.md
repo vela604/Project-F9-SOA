@@ -216,8 +216,8 @@ node scripts/gemini_bridge_sync.mjs --bridge "G:\My Drive\Project-F9-SOA_Gemini_
 
 The sync:
 
-1. Mirrors `src/`, `data/`, `tests/`, `tools/`, `package.json`, `README.md` and every Markdown
-   document under `PnI/` into `mirror_code/` as flat UTF-8 text:
+1. Mirrors `src/`, `data/`, `tests/`, `tools/`, `web/`, `package.json`, `README.md` and every
+   Markdown document under `PnI/` into `mirror_code/` as flat UTF-8 text:
    `src/sim/core.js` → `src__sim__core.js.txt`, `PnI/STATE.md` → `PnI__STATE.md.txt`.
 2. Regenerates `mirror_code/MANIFEST.txt` with source path, byte size and sha256 per file.
 3. Copies this protocol from the repository root into the bridge if it changed.

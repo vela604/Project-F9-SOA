@@ -2,7 +2,7 @@
 
 **Current milestone:** M1 (Simulator) — **100% COMPLETE (`m1-complete`)**
 **Milestone M1 status:** CLEARED & COMPLETE — all S01–S22 steps delivered, audited and closed (tag `m1-complete`); next milestone M2 (Autonomous GNC) awaits user go-ahead.
-**Current step:** S22 — 1:1 photorealistic Falcon 9 & high-fidelity Earth (closed; `[L16]`/`[L17]` CLEAR AND OUT, `G23` CLEAR AND OUT)
+**Current step:** `[M1-FIX-1]` — real-browser stabilization & 3D visual fix sprint (in progress; uncommitted for `[L18]` review + user visual verification). M2 is PAUSED until the three web pages boot with zero console errors in a real browser.
 **Repository:** `Project-F9-SOA` (sibling of `PnI/`)
 **Branch:** `project-z`
 **Verified S09 code commit:** `35b069121f47101c80aae731c880454557cb0ae8` **2D reference repo:**
@@ -659,6 +659,37 @@ the tests pass.
     broad globs or exceed the configured bundle budget.
 
 ## Change log
+
+### 2026-12-12 · M1-FIX-1 · Real-browser stabilization & 3D visual fixes (`[L18]`)
+
+Did: mirrored `web/` into `mirror_code/` (`web__*.txt`) by adding it to the bridge sync include
+list. Fixed the `web/sim-full.html` `ReferenceError: scenario is not defined` by hoisting the
+scenario binding across both boot paths (normal + `?launch=1` handoff) and made both rAF loops pause
+and surface a visible red overlay on any unexpected error. Removed the three `runner-node.js`
+(`node:fs`) imports from `web/fleet.html` — the black-screen root cause — since the page already
+fetches its JSON. Made `.minimal-root` transparent/`z-index:1` over the `z-index:0` canvas (the
+opaque root was hiding `sim-minimal.html`'s WebGL output) and added the same boot-error overlay to
+all three pages. `session.applyCommand` now catches `SeparationError` from `stage.separate` /
+`fairing.split` while pad clamps are active and records a warning `anomaly` instead of killing
+`stepSimulation()`; the direct `separateStage`/`splitFairing` API still throws for S13 tests. Fixed
+all six real-WebGL visual bugs: engine bells use an ascending `y` lathe (outward normals) and
+`DoubleSide` engine/niobium materials; landing legs fold upward (`+Z`) against Stage 1 and swing
+outward/downward on deploy via an inboard azimuth frame; grid fins are hollow 4-bar perimeter frames
+with open waffle cells and serrated teeth; the 900 m pad disc and ocean patch sit below `y = 0`; the
+sun light is a 220 m near light with a ±70 m shadow frustum, a brighter hemisphere fill and an
+altitude/sun-driven deep-space→Florida-blue background blend; and the hull texture carries a clean
+vertical `F A L C O N   9` wordmark + USA-flag emblem instead of a random dark rectangle/red stripe.
+Added `tests/render/s22-browser-audit.test.mjs` (browser graph node-free/missing/syntax guard,
+pad-clamp separation warning, 3D invariants).
+Files: `web/{sim-full,sim-minimal,fleet}.html`, `src/ui/minimal.css`, `src/sim/session.js`,
+`src/ui/controller.js`, `src/render/{vehicle-mesh,earth-sky,scene,textures}.js`,
+`scripts/gemini_bridge_sync.mjs`, `tests/render/{s22,s22-browser-audit}.test.mjs`,
+`tests/render/three-stub.mjs`, `ARCHITECTURE_MAP.md`, `PnI/STATE.md`.
+Tests: `node tests/run.mjs s22` 8/8; chained s16 6/6 + s17 5/5 + s20 9/9 + s21 5/5; `npm run check`
+constants 103 files / 0 problems, boundaries 97 files / 0 problems. Full `npm test` not run per the
+mobile speed rule. Not committed until Gemini audits all four mirrored `web/*.html` files and
+`src/render/*`, and the user verifies visually in a real browser.
+Next: Gemini review of `[L18]` then real-browser user verification.
 
 ### 2026-12-11 · S22 · 1:1 photorealistic Falcon 9, high-fidelity Earth & Milestone M1 exit
 

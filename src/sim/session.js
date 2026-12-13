@@ -394,11 +394,36 @@ export function createFlightSession(sim, options = {}) {
         if (typeof stageId !== 'string' || stageId.length === 0) {
           fail('bad_stage', `stage.separate: body "${target.id}" has no root stage tag; give command.stageId`);
         }
-        runStageSeparation(target, stageId);
+        // M1-FIX-1: a UI click can enqueue separation while the pad clamps are still active (or
+        // after the stage already left). A typed SeparationError is a recoverable operational
+        // condition, not a reason to kill the fixed-tick loop: log a warning anomaly and continue.
+        // The direct `session.separateStage()` API keeps throwing for S13 unit tests.
+        try {
+          runStageSeparation(target, stageId);
+        } catch (err) {
+          if (err?.name !== 'SeparationError') throw err;
+          events.log.record('anomaly', {
+            tick: sim.state.tick,
+            severity: 'warning',
+            message: `${command.type} blocked: ${err.message}`,
+            data: { kind: 'separation_blocked', command: command.type, code: err.code ?? 'separation_error' },
+          });
+        }
         break;
       }
       case 'fairing.split': {
-        runFairingSplit(targetBodyFor(command));
+        const target = targetBodyFor(command);
+        try {
+          runFairingSplit(target);
+        } catch (err) {
+          if (err?.name !== 'SeparationError') throw err;
+          events.log.record('anomaly', {
+            tick: sim.state.tick,
+            severity: 'warning',
+            message: `${command.type} blocked: ${err.message}`,
+            data: { kind: 'separation_blocked', command: command.type, code: err.code ?? 'separation_error' },
+          });
+        }
         break;
       }
       case 'legs.deploy': {

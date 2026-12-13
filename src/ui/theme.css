@@ -43,12 +43,17 @@ html, body {
   pointer-events: none;
 }
 
+.cr-root #view,
+.cr-root .cr-canvas,
+.cr-root canvas,
 .cr-root button,
 .cr-root select,
 .cr-root input,
 .cr-root textarea,
 .cr-root .cr-panel,
-.cr-root .cr-topbar {
+.cr-root .cr-topbar,
+.cr-root .cr-tabbar,
+.cr-root .cr-sheet {
   pointer-events: auto;
 }
 
@@ -108,6 +113,7 @@ html, body {
 .cr-dock {
   position: fixed;
   z-index: 20;
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   gap: 10px;

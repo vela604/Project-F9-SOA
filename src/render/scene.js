@@ -27,7 +27,9 @@ import { createSceneryManager } from './scenery.js';
 const CAMERA_FOV_DEG = 55;
 const CAMERA_NEAR_M = 0.2;
 const CAMERA_FAR_M = 5e8;
-const BACKGROUND = 0x05070a;
+// Matches earth-sky's deep-space background; earth-sky.update() blends it to daytime blue near
+// the ground (M1-FIX-1).
+const BACKGROUND = 0x04070d;
 
 const isNumber = (x) => typeof x === 'number' && Number.isFinite(x);
 
@@ -67,6 +69,38 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   renderer.setPixelRatio(Math.min(pixelRatio(), qualityState.pixelRatioCap));
   renderer.setSize(width, height, false);
   applyRendererQuality();
+  // M1-FIX-3: Procedural sky/ground IBL environment map so metallic, titanium, carbon-fiber and
+  // glossy white PBR materials reflect real daylight instead of pitch black.
+  let envRenderTarget = null;
+  if (typeof THREE.PMREMGenerator === 'function' && typeof THREE.MeshBasicMaterial === 'function' && typeof THREE.SphereGeometry === 'function') {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const skyGeo = new THREE.SphereGeometry(50, 24, 12);
+      const skyMat = new THREE.MeshBasicMaterial({ color: 0x6ea8e8, side: THREE.BackSide });
+      envScene.add(new THREE.Mesh(skyGeo, skyMat));
+      const gndGeo = new THREE.PlaneGeometry(120, 120);
+      gndGeo.rotateX(-Math.PI / 2);
+      const gndMat = new THREE.MeshBasicMaterial({ color: 0x3b4248 });
+      const gnd = new THREE.Mesh(gndGeo, gndMat);
+      gnd.position.y = -2;
+      envScene.add(gnd);
+      const sunGeo = new THREE.SphereGeometry(5, 12, 8);
+      const sunMat = new THREE.MeshBasicMaterial({ color: 0xfff4d8 });
+      const sunBlob = new THREE.Mesh(sunGeo, sunMat);
+      sunBlob.position.set(22, 28, 18);
+      envScene.add(sunBlob);
+      envRenderTarget = pmrem.fromScene(envScene, 0.04);
+      scene.environment = envRenderTarget.texture;
+      if ('environmentIntensity' in scene) scene.environmentIntensity = 0.85;
+      skyGeo.dispose(); skyMat.dispose();
+      gndGeo.dispose(); gndMat.dispose();
+      sunGeo.dispose(); sunMat.dispose();
+      pmrem.dispose();
+    } catch {
+      // Headless or software WebGL fallback — safely ignore.
+    }
+  }
 
   const vehicles = createVehicleMeshManager({
     THREE,
@@ -227,6 +261,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     plumes.dispose();
     vehicles.disposeAll();
     earthSky.dispose();
+    envRenderTarget?.dispose?.();
     renderer.dispose?.();
   }
 

@@ -174,8 +174,21 @@ export class DirectionalLight extends Object3D {
     this.shadow = { mapSize: { set() {} }, camera: {} };
   }
 }
-export class HemisphereLight extends Object3D {}
-export class AmbientLight extends Object3D {}
+export class HemisphereLight extends Object3D {
+  constructor(skyColor, groundColor, intensity = 1) {
+    super();
+    this.skyColor = skyColor;
+    this.groundColor = groundColor;
+    this.intensity = intensity;
+  }
+}
+export class AmbientLight extends Object3D {
+  constructor(color, intensity = 1) {
+    super();
+    this.color = color;
+    this.intensity = intensity;
+  }
+}
 
 export const THREE = {
   Vector2,

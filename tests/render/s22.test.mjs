@@ -51,12 +51,12 @@ function countNamed(node, name) {
   return count;
 }
 
-/** Collect every mesh named `name` in a rig tree. */
+/** Collect every node named `name` in a rig tree (groups count: leg fairings are Groups). */
 function collectNamed(node, name) {
   const found = [];
   const walk = (current) => {
     if (!current) return;
-    if (current.isMesh && current.name === name) found.push(current);
+    if (current.name === name) found.push(current);
     for (const child of current.children ?? []) walk(child);
   };
   walk(node);
@@ -203,12 +203,12 @@ test('S22 1:1 anatomy: low keeps the exact silhouette, high adds lattice/serrati
       assert.equal(latheBells.length, 10, 'every bell is a parabolic LatheGeometry');
     }
 
-    assert.equal(countNamed(lowRig.group, 'leg-strut'), 0, 'low keeps the single-strut silhouette');
-    assert.ok(countNamed(highRig.group, 'leg-strut') >= 8, 'high adds the dual A-frame struts');
+    assert.equal(countNamed(lowRig.group, 'leg-strut'), 4, 'one telescoping outer strut per leg');
+    assert.equal(countNamed(highRig.group, 'leg-strut'), 4, 'one telescoping outer strut per leg');
     assert.equal(countNamed(lowRig.group, 'grid-fin-tooth'), 0);
-    assert.equal(countNamed(highRig.group, 'grid-fin-tooth'), 24, 'six serrated teeth on each of four fins');
-    assert.equal(countNamed(lowRig.group, 'grid-fin-rib'), 8, 'low: 2x2 lattice per fin');
-    assert.equal(countNamed(highRig.group, 'grid-fin-rib'), 24, 'high: 4x4 lattice per fin');
+    assert.equal(countNamed(highRig.group, 'grid-fin-tooth'), 56, 'fourteen side-rail scalloped teeth on each of four fins');
+    assert.equal(countNamed(lowRig.group, 'grid-fin-rib'), 64, 'low: 9 sampled intercepts per direction, 8 survive clipping (16 ribs per fin)');
+    assert.equal(countNamed(highRig.group, 'grid-fin-rib'), 112, 'high: 15 sampled intercepts per direction, 14 survive clipping (28 ribs per fin)');
     assert.ok(highRig.meshCount > lowRig.meshCount, `high detail must be richer (${highRig.meshCount} vs ${lowRig.meshCount})`);
 
     // MVac is detected from the physical exit radius, never from a vehicle id.
@@ -219,13 +219,15 @@ test('S22 1:1 anatomy: low keeps the exact silhouette, high adds lattice/serrati
     assert.notEqual(vacuumEngines[0].mesh.material, seaEngine.mesh.material, 'MVac uses the niobium material');
     assert.equal(countNamed(highRig.group, 'mvac-rib'), 5, 'niobium stiffening ribs');
 
-    // [G23] orientation: narrow throat at z = 0 (profile y = length), wide exit at z = -length (y = 0).
+    // [G23]/[M1-FIX-1] orientation: wide exit at z = -length (profile y = 0), narrow throat at
+    // z = 0 (profile y = length). The profile must ASCEND in y so Three.js builds outward normals.
     for (const rig of [lowRig, highRig]) {
       for (const [engineId, engine] of rig.engines) {
         const points = engine.mesh.geometry?.points;
         assert.ok(Array.isArray(points) && points.length >= 2, `${engineId}: lathe profile present`);
-        assert.ok(points[0].x < points[points.length - 1].x, `${engineId}: throat is narrower than the exit`);
-        assert.ok(points[0].y > points[points.length - 1].y, `${engineId}: throat sits at the top of the profile`);
+        assert.ok(points[0].x > points[points.length - 1].x, `${engineId}: wide exit starts the profile`);
+        assert.ok(points[0].y < points[points.length - 1].y, `${engineId}: profile ascends to the narrow throat`);
+        assert.equal(engine.mesh.material.side, THREE.DoubleSide, `${engineId}: bell is visible from inside too`);
       }
     }
 

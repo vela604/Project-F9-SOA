@@ -6,6 +6,39 @@
   <title>F9 · S20 Fleet Pages</title>
   <link rel="stylesheet" href="../src/ui/theme.css" />
   <link rel="stylesheet" href="../src/ui/fleet/fleet.css" />
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #080c12; color: #e8eef6; }
+    #fleet { width: 100%; min-height: 100vh; }
+  </style>
+  <script>
+  (function bootErrorOverlay() {
+    function paint(message) {
+      var mount = function () {
+        var box = document.getElementById('f9-boot-error');
+        if (!box) {
+          box = document.createElement('pre');
+          box.id = 'f9-boot-error';
+          box.setAttribute('style', 'position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;margin:0;padding:12px;border:1px solid #ff6b6b;border-radius:8px;background:rgba(40,8,10,0.96);color:#ffb3b3;font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;max-height:45vh;overflow:auto;pointer-events:auto');
+          (document.body || document.documentElement).appendChild(box);
+        }
+        box.textContent = 'BOOT / RUNTIME ERROR\n' + String(message);
+        if (document.body) document.body.setAttribute('data-f9-error', '1');
+      };
+      if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
+      if (window.console && console.error) console.error('[f9]', message);
+    }
+    window.f9ShowError = function (err) {
+      paint((err && (err.stack || err.message)) || String(err));
+    };
+    window.addEventListener('error', function (event) {
+      paint((event.error && (event.error.stack || event.error.message)) || event.message || 'unknown error');
+    });
+    window.addEventListener('unhandledrejection', function (event) {
+      var reason = event.reason;
+      paint((reason && (reason.stack || reason.message)) || String(reason));
+    });
+  })();
+  </script>
 </head>
 <body>
   <div id="fleet"></div>
@@ -17,9 +50,8 @@
   }
   </script>
   <script type="module">
-    import { loadVehicleFile } from '../src/sim/runner-node.js';
-    import { loadStructureDefinitionsNode } from '../src/sim/runner-node.js';
-    import { loadSitesFile } from '../src/sim/runner-node.js';
+    // M1-FIX-1: never import the Node runner from a browser page. `runner-node.js` pulls in
+    // `node:fs` and killed the whole module graph (black screen); the page fetches JSON directly.
     import { createSitesRegistry } from '../src/world/sites.js';
     import { createFleetStore } from '../src/ui/fleet/mission-store.js';
     import { mountFleetPage } from '../src/ui/fleet/fleet-shell.js';
