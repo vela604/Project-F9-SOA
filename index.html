@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Project F9 · Mission Console</title>
+  <meta http-equiv="refresh" content="0; url=./web/index.html" />
+  <style>
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: #060912; color: #d8e2f0;
+      font: 14px/1.6 system-ui, -apple-system, sans-serif;
+    }
+    a { color: #35d6ff; }
+  </style>
+  <script>
+    (function () {
+      var target = './web/index.html' + (location.search || '') + (location.hash || '');
+      location.replace(target);
+    })();
+  </script>
+</head>
+<body>
+  <p>Launching Mission Console… <a href="./web/index.html">Open Hub</a></p>
+</body>
+</html>
