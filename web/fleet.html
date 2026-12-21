@@ -3,13 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>ZADS · Vehicle Control</title>
-  <link rel="stylesheet" href="../src/ui/theme.css" />
+  <title>ZADS · Vehicle Control — 3D Engineering Hangar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Michroma&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../src/ui/zads-theme.css" />
   <link rel="stylesheet" href="../src/ui/fleet/fleet.css" />
-  <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #080c12; color: #e8eef6; }
-    #fleet { width: 100%; min-height: 100vh; }
-  </style>
   <script>
   (function bootErrorOverlay() {
     function paint(message) {
@@ -52,6 +51,7 @@
   <script type="module">
     // M1-FIX-1: never import the Node runner from a browser page. `runner-node.js` pulls in
     // `node:fs` and killed the whole module graph (black screen); the page fetches JSON directly.
+    import * as THREE from 'three';
     import { createSitesRegistry } from '../src/world/sites.js';
     import { createFleetStore } from '../src/ui/fleet/mission-store.js';
     import { mountFleetPage } from '../src/ui/fleet/fleet-shell.js';
@@ -82,20 +82,31 @@
       readJson('../data/sites.json'),
     ]);
 
+    // f9-vehicles.json carries shared structure definitions (e.g. FH nose cone) that must stay
+    // resolvable alongside the f9b5 structure parts for both rendering and launch handoffs.
     const baseData = {
       vehicles: vehiclesFile.vehicles,
-      structures: structuresFile.parts,
+      structures: [...(structuresFile.parts ?? []), ...(vehiclesFile.structureDefinitions ?? [])],
       templates: vehiclesFile.templates,
       engineEnvelopes: vehiclesFile.engineEnvelopes,
     };
     const sites = createSitesRegistry(sitesFile);
     const store = createFleetStore({ baseData, sites, storage: safeStorage });
 
-    const shell = mountFleetPage({ root, store, sites, storage: safeStorage, initialSlide: 'families', onLaunch: (result) => {
-      const safe = { ...safeStorage };
-      safe.setItem(result.key, JSON.stringify(result.handoff));
-      window.location.href = result.url;
-    }});
+    const shell = mountFleetPage({
+      root,
+      store,
+      sites,
+      storage: safeStorage,
+      THREE,
+      initialSlide: 'families',
+      onLaunch: (result) => {
+        const safe = { ...safeStorage };
+        safe.setItem(result.key, JSON.stringify(result.handoff));
+        window.location.href = result.url;
+      },
+    });
+    window.fleetShell = shell;
   </script>
 </body>
 </html>

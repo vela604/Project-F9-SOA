@@ -16,6 +16,7 @@ import { createPlumeManager } from '../../src/render/plume.js';
 import { createSceneryManager } from '../../src/render/scenery.js';
 import { createShowcaseStage } from '../../src/render/showcase-stage.js';
 import { createComponentStage } from '../../src/render/component-stage.js';
+import { createHangarStage } from '../../src/render/hangar-stage.js';
 import { resolveQuality } from '../../src/render/quality.js';
 import { createHullTextures, createEarthTextures, createCloudTexture } from '../../src/render/textures.js';
 import { createFleetStore, loadLaunchHandoff, createControllerFromHandoff } from '../../src/ui/fleet/mission-store.js';
@@ -570,4 +571,144 @@ test('S22 ZADS components library: component stage builds all 8 categories, anim
   assert.equal(stage.getState().disposed, true, 'stage marks itself disposed');
   assert.doesNotThrow(() => stage.dispose(), 'dispose is idempotent');
   assert.equal(stage.setComponent({ id: 'after-dispose', category: 'metal' }), false, 'disposed stage refuses new components');
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 8. ZADS Vehicle Control: 3D Engineering Hangar stage (real f9b5 + fh assemblies, live toggles, dispose).
+
+test('S22 ZADS hangar: real f9b5 + fh mount, articulate, split fairing, explode, wireframe, switch and dispose', async () => {
+  const combined = {
+    ...DATA,
+    structures: [...DATA.structures, ...(DATA.vehicles.structureDefinitions ?? [])],
+  };
+  const f9 = buildOne(combined, 'f9b5');
+  const fh = buildOne(combined, 'fh');
+  const stage = createHangarStage({ THREE, canvas: null, autoStart: false });
+
+  let firstDispose = null;
+  try {
+    const f9State = stage.setVehicle({
+      assembly: f9.assembly,
+      summary: {
+        id: 'f9b5',
+        name: f9.info.name,
+        heightM: f9.info.heightM,
+        centerOfMass: [0, 0, 31.9],
+      },
+      centerOfMassZ: 31.9,
+    });
+    assert.equal(f9State.vehicleId, 'f9b5', 'hangar tracks the mounted vehicle id');
+    assert.equal(f9State.error, null, 'real f9b5 builds with zero mesh errors');
+    assert.ok(f9State.meshCount > 0, 'f9b5 mount creates real vehicle meshes');
+    assert.ok(f9State.nodeCount > 0, 'f9b5 mount collects part nodes for articulation');
+    assert.ok(Math.abs(f9State.heightM - f9.info.heightM) < 1e-6, 'height framing uses the built vehicle height');
+    assert.equal(f9State.centerOfMassZ, 31.9, 'CoM marker follows centerOfMassZ');
+    assert.ok(f9State.hasRenderer, 'stub WebGLRenderer is retained as the single context');
+
+    const fairingA = collectNamed(stage.scene, 'fairing-a')[0];
+    const fairingB = collectNamed(stage.scene, 'fairing-b')[0];
+    assert.ok(fairingA && fairingB, 'f9b5 exposes both clamshell fairing halves');
+
+    stage.setLegsDeployed(true);
+    stage.setFinsDeployed(true);
+    stage.setFairingSplit(true);
+    stage.setExploded(true);
+    stage.setWireframe(true);
+    stage.setShowCom(true);
+    assert.equal(stage.getState().wireframe, true, 'wireframe toggles on');
+    assert.equal(stage.getState().showCom, true, 'CoM marker toggles on');
+
+    for (let i = 0; i < 30; i += 1) stage.update(0.25);
+    const posed = stage.getState();
+    assert.equal(posed.legsDeployed, true, 'legs toggle state is on');
+    assert.equal(posed.finsDeployed, true, 'fins toggle state is on');
+    assert.equal(posed.fairingSplit, true, 'fairing split state is on');
+    assert.equal(posed.exploded, true, 'exploded state is on');
+    assert.ok(posed.deploy.legsFraction > 0.99, 'legs animate to deployed at live SSOT rate');
+    assert.ok(posed.deploy.finsFraction > 0.99, 'grid fins animate to deployed at live SSOT rate');
+    assert.ok(posed.deploy.fairingFraction > 0.99, 'fairing halves split smoothly');
+    assert.ok(posed.deploy.explodeFraction > 0.99, 'stage tiers separate by +6 m smoothly');
+    assert.ok(posed.turntable.spin > 0, 'auto-spin turns the turntable');
+    assert.ok(posed.frameCount >= 30, 'update(dt) advances the hangar simulation');
+    assert.equal(stage.render(), true, 'the hangar renders on its single renderer');
+
+    // Symmetric 2-half clamshell split: the halves move to opposite X sides (never together).
+    assert.ok(
+      fairingA.position.x * fairingB.position.x < 0,
+      `fairing halves must split to opposite X sides, got ${fairingA.position.x} / ${fairingB.position.x}`,
+    );
+    assert.ok(Math.abs(fairingA.position.x) > 2.5 && Math.abs(fairingB.position.x) > 2.5, 'fairing halves separate by the clamshell gap');
+
+    stage.setWireframe(false);
+    stage.setShowCom(false);
+    assert.equal(stage.getState().wireframe, false, 'wireframe toggles off');
+    assert.equal(stage.getState().showCom, false, 'CoM marker toggles off');
+
+    const fhState = stage.setVehicle({
+      assembly: fh.assembly,
+      summary: {
+        id: 'fh',
+        name: fh.info.name,
+        heightM: fh.info.heightM,
+        centerOfMass: [0, 0, 27.34],
+      },
+      centerOfMassZ: 27.34,
+    });
+    assert.equal(fhState.vehicleId, 'fh', 'hangar switches to the Falcon Heavy assembly');
+    assert.equal(fhState.error, null, 'real fh builds with zero mesh errors');
+    assert.ok(fhState.meshCount > f9State.meshCount, 'Falcon Heavy side boosters add real meshes');
+    assert.ok(fhState.nodeCount > f9State.nodeCount, 'Falcon Heavy exposes more part nodes');
+    assert.ok(Math.abs(fhState.heightM - fh.info.heightM) < 1e-6, 'resetCamera auto-frames FH via heightM');
+    assert.equal(fhState.centerOfMassZ, 27.34, 'FH CoM marker updates to its own centerOfMassZ');
+
+    // Sideways radial explode for FH side boosters (sl-skirt / sr-skirt move ±5.8 m along X).
+    const sideLeft = collectNamed(stage.scene, 'sl-skirt')[0];
+    const sideRight = collectNamed(stage.scene, 'sr-skirt')[0];
+    assert.ok(sideLeft && sideRight, 'fh exposes both side booster groups');
+    stage.setExploded(false);
+    for (let i = 0; i < 20; i += 1) stage.update(0.25);
+    const leftBaseX = sideLeft.position.x;
+    const rightBaseX = sideRight.position.x;
+    stage.setExploded(true);
+    stage.update(2);
+    for (let i = 0; i < 20; i += 1) stage.update(0.25);
+    assert.ok(
+      Math.abs(sideLeft.position.x) > Math.abs(leftBaseX) + 4,
+      `sl side booster must explode sideways: base ${leftBaseX} -> ${sideLeft.position.x}`,
+    );
+    assert.ok(
+      Math.abs(sideRight.position.x) > Math.abs(rightBaseX) + 4,
+      `sr side booster must explode sideways: base ${rightBaseX} -> ${sideRight.position.x}`,
+    );
+    assert.ok(sideLeft.position.x > leftBaseX && sideRight.position.x < rightBaseX, 'side boosters explode radially outward on opposite sides');
+
+    // Focus zones, vertical pan and lighting modes update state cleanly.
+    assert.equal(stage.getState().lightMode, 'studio', 'hangar boots in Studio lighting by default');
+    assert.equal(stage.setLightMode('bright').lightMode, 'bright', 'bright lighting preset applies');
+    assert.equal(stage.setLightMode('dim').lightMode, 'dim', 'dim lighting preset applies');
+    assert.equal(stage.setLightMode('studio').lightMode, 'studio', 'studio lighting preset restores');
+    assert.equal(stage.setLightMode('not-a-mode').lightMode, 'studio', 'unknown lighting modes are ignored');
+
+    for (const zone of ['engines', 'interstage', 'payload']) {
+      const focused = stage.focusZone(zone);
+      assert.equal(focused.focusZone, zone, `focusZone('${zone}') updates state`);
+      for (let i = 0; i < 14; i += 1) stage.update(0.25);
+      const orbitState = stage.getState().orbit;
+      assert.ok(Number.isFinite(orbitState.radius) && orbitState.radius > 0, `${zone} focus keeps a finite zoom radius`);
+      assert.ok(Number.isFinite(orbitState.targetY), `${zone} focus keeps a finite vertical target`);
+    }
+    assert.equal(stage.focusZone('full').focusZone, 'full', 'full focus zone restores the overview');
+    for (let i = 0; i < 10; i += 1) stage.update(0.25);
+    const panBefore = stage.getState().orbit.targetY;
+    stage.panVertical(4);
+    for (let i = 0; i < 10; i += 1) stage.update(0.25);
+    assert.ok(stage.getState().orbit.targetY > panBefore + 1, 'panVertical(4) raises the camera target vertically');
+  } finally {
+    firstDispose = stage.dispose();
+  }
+
+  assert.equal(firstDispose, true, 'first dispose reports true');
+  assert.equal(stage.getState().disposed, true, 'stage marks itself disposed');
+  assert.doesNotThrow(() => stage.dispose(), 'dispose is idempotent');
+  assert.equal(stage.setVehicle({ assembly: f9.assembly }).disposed, true, 'disposed stage refuses remounts');
 });

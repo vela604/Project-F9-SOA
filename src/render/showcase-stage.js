@@ -844,6 +844,23 @@ export function createShowcaseStage({
     const shipBarrelCenter = shipBottom + shipBarrelHeight / 2;
     // Procedural 304L brushed steel texture carries ring/weld detail — zero extra geometry rings.
     cyl(ship, boosterRadius, boosterRadius, shipBarrelHeight, 40, mats.stainless, 0, shipBarrelCenter, 0, 'starship-barrel');
+    // Starship aft engine bay: dark recessed bulkhead + 3 inner SL Raptors + 3 outer RVac bells.
+    cyl(ship, boosterRadius - 0.18, boosterRadius - 0.18, 0.24, 32, mats.trench, 0, shipBottom + 2.55, 0, 'ship-engine-bulkhead');
+    for (let k = 0; k < 3; k += 1) {
+      const a = (Math.PI * 2 * k) / 3;
+      const sx = Math.cos(a) * 0.88;
+      const sz = Math.sin(a) * 0.88;
+      cyl(ship, 0.24, 0.56, 1.72, 16, mats.steelDark, sx, shipBottom + 1.42, sz, 'ship-raptor-sl');
+      cyl(ship, 0.20, 0.48, 0.14, 14, mats.trench, sx, shipBottom + 0.58, sz, 'ship-raptor-sl-cavity');
+    }
+    for (let k = 0; k < 3; k += 1) {
+      const a = (Math.PI * 2 * k) / 3 + Math.PI / 3;
+      const vx = Math.cos(a) * 2.48;
+      const vz = Math.sin(a) * 2.48;
+      cyl(ship, 0.28, 1.14, 2.38, 20, mats.steelWarm, vx, shipBottom + 1.32, vz, 'ship-raptor-vac');
+      cyl(ship, 0.86, 0.90, 0.10, 20, mats.steelDark, vx, shipBottom + 0.72, vz, 'ship-raptor-vac-hoop');
+      cyl(ship, 0.24, 1.04, 0.14, 18, mats.trench, vx, shipBottom + 0.14, vz, 'ship-raptor-vac-cavity');
+    }
     // 2 parallel leeward dorsal raceways on the -X silver barrel.
     for (const raceZ of [-0.85, 0.85]) {
       const raceX = -Math.sqrt(Math.max(0, boosterRadius * boosterRadius - raceZ * raceZ));

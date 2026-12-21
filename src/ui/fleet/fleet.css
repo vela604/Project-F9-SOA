@@ -1,17 +1,20 @@
-/* S20 Fleet Pages — dark mission-control theme */
+/* S20/S22 Fleet Pages — ZADS Vehicle Control · 3D Engineering Hangar */
 
 :root {
-  --bg: #080c12;
-  --panel: rgba(15, 21, 31, 0.92);
-  --border: #223044;
-  --border-soft: #1a2534;
-  --text: #dbe4f0;
-  --muted: #8494a9;
-  --accent: #38d9a9;
-  --danger: #ff6b6b;
+  --bg: #050810;
+  --panel: rgba(11, 18, 30, 0.82);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-soft: rgba(255, 255, 255, 0.075);
+  --text: #dbe6f5;
+  --muted: #7f92ad;
+  --accent: #35d6ff;
+  --accent-soft: rgba(53, 214, 255, 0.14);
+  --danger: #ff5f7e;
+  --warn: #ffd23f;
   --shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
-  --mono: "SFMono-Regular", "JetBrains Mono", "Fira Code", ui-monospace, monospace;
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, monospace;
+  --sans: "Space Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --tech: "Michroma", "Space Grotesk", system-ui, sans-serif;
 }
 
 * { box-sizing: border-box; }
@@ -19,75 +22,199 @@
 html, body {
   margin: 0;
   height: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font-family: var(--sans);
-  overflow: hidden;
 }
+
+body { overflow: hidden; overflow-x: clip; }
 
 .fleet-root {
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 100%;
+  width: 100%;
+  max-width: 100%;
+  height: 100dvh;
+  min-height: 0;
+  overflow-x: clip;
+  background:
+    radial-gradient(1200px 700px at 18% -10%, rgba(53, 214, 255, 0.09), transparent 60%),
+    radial-gradient(900px 600px at 100% 110%, rgba(255, 146, 72, 0.06), transparent 60%),
+    var(--bg);
 }
 
-/* ── top nav ── */
+/* ── shared buttons (zads-theme compatibility without legacy theme.css) ── */
+
+.ui-button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  background: rgba(9, 16, 30, 0.58);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  text-decoration: none;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.ui-button:hover { border-color: var(--accent); color: #fff; }
+.ui-button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.ui-button.ui-primary { background: var(--accent-soft); border-color: rgba(53, 214, 255, 0.48); color: var(--accent); }
+.ui-button.ui-danger { border-color: rgba(255, 95, 126, 0.5); color: var(--danger); }
+.ui-button.ui-warn { border-color: rgba(255, 210, 63, 0.5); color: var(--warn); }
+.ui-button.ui-small { padding: 4px 8px; font-size: 10px; }
+
+/* ── ZADS unified topbar ── */
 
 .fleet-nav {
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 40;
   display: flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-height: 46px;
-  padding: 6px 12px;
-  background: linear-gradient(180deg, rgba(8, 12, 18, 0.96), rgba(8, 12, 18, 0.78));
+  min-width: 0;
+  max-width: 100%;
+  gap: clamp(10px, 1.8vw, 22px);
+  min-height: var(--zads-topbar-h, 62px);
+  padding: 8px clamp(12px, 2.2vw, 28px);
+  background: linear-gradient(180deg, rgba(4, 7, 13, 0.92), rgba(4, 7, 13, 0.66));
   border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+          backdrop-filter: blur(16px) saturate(150%);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+  flex-wrap: wrap;
 }
 
-.fleet-brand {
+.fleet-brand.zads-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-right: 0;
+  font-family: var(--zads-font-display, "SpaceXFont", "Michroma", sans-serif);
+  font-size: 19px;
+  letter-spacing: 0.16em;
+  padding-right: 0.18em;
+  color: #fff;
+  text-shadow: 0 0 22px rgba(53, 214, 255, 0.42);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fleet-brand .zads-brand-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 12px var(--accent);
+}
+
+.fleet-page-links {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin-right: 10px;
-  letter-spacing: 0.04em;
+  align-items: center;
+  gap: clamp(8px, 1.4vw, 16px);
+  flex-wrap: wrap;
 }
 
-.fleet-brand b {
-  color: var(--accent);
-  font-size: 13px;
+.fleet-page-links a {
+  position: relative;
+  padding: 6px 2px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.fleet-page-links a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.fleet-page-links a:hover,
+.fleet-page-links a:focus-visible,
+.fleet-page-links a.active {
+  color: #eaf7ff;
+}
+
+.fleet-page-links a:hover::after,
+.fleet-page-links a:focus-visible::after,
+.fleet-page-links a.active::after {
+  transform: scaleX(1);
 }
 
 .fleet-tabs {
   display: flex;
-  gap: 2px;
+  align-items: center;
+  gap: 4px;
   flex-wrap: wrap;
+  margin-left: auto;
+  padding: 3px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: rgba(9, 16, 30, 0.48);
 }
 
 .fleet-tab {
   appearance: none;
   border: 1px solid transparent;
-  background: rgba(255, 255, 255, 0.03);
+  background: transparent;
   color: var(--muted);
-  border-radius: 6px;
-  padding: 6px 10px;
+  border-radius: 999px;
+  padding: 5px 12px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
   cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
 
-.fleet-tab:hover { border-color: var(--accent); color: #fff; }
+.fleet-tab:hover { color: #fff; border-color: rgba(53, 214, 255, 0.34); }
 .fleet-tab.active {
-  border-color: var(--accent);
-  background: rgba(56, 217, 169, 0.16);
+  border-color: rgba(53, 214, 255, 0.58);
+  background: var(--accent-soft);
   color: var(--accent);
+  box-shadow: 0 0 16px rgba(53, 214, 255, 0.16) inset;
 }
+
+.fleet-tab.fleet-tab-secondary {
+  padding: 4px 9px;
+  font-size: 9px;
+  opacity: 0.62;
+  border-style: dashed;
+  border-color: var(--border-soft);
+}
+
+.fleet-tab.fleet-tab-secondary:hover,
+.fleet-tab.fleet-tab-secondary.active { opacity: 1; }
 
 .fleet-nav-actions {
   display: flex;
   gap: 6px;
-  margin-left: auto;
+  margin-left: 0;
   flex-wrap: wrap;
 }
 
@@ -96,7 +223,7 @@ html, body {
 .fleet-flash {
   position: fixed;
   left: 50%;
-  top: 60px;
+  top: calc(var(--zads-topbar-h, 62px) + 14px);
   transform: translateX(-50%);
   z-index: 60;
   padding: 6px 12px;
@@ -107,45 +234,351 @@ html, body {
   font-size: 11px;
   opacity: 0;
   transition: opacity 0.2s;
+  pointer-events: none;
+  background: rgba(8, 13, 24, 0.86);
 }
 
-.fleet-flash-accent { color: var(--accent); border-color: var(--accent); background: rgba(56, 217, 169, 0.1); }
-.fleet-flash-danger { color: var(--danger); border-color: var(--danger); background: rgba(255, 107, 107, 0.1); }
+.fleet-flash-accent { color: var(--accent); border-color: var(--accent); background: rgba(53, 214, 255, 0.12); }
+.fleet-flash-danger { color: var(--danger); border-color: var(--danger); background: rgba(255, 95, 126, 0.12); }
 
-/* ── panels ── */
+/* ── 2-column engineering hangar workspace ── */
+
+.fleet-workspace {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  padding: 14px clamp(12px, 2vw, 24px) 18px;
+}
+
+.fleet-hangar-col {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  max-height: calc(100dvh - var(--zads-topbar-h, 62px) - 32px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(53, 214, 255, 0.28) transparent;
+}
+
+.fleet-hangar-viewport {
+  position: relative;
+  width: 100%;
+  height: clamp(360px, 56vh, 600px);
+  min-height: 320px;
+  border-radius: 16px;
+  border: 1px solid rgba(53, 214, 255, 0.22);
+  background: #050810;
+  overflow: hidden;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+  touch-action: none;
+}
+
+.fleet-hangar-viewport::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(53, 214, 255, 0.08), transparent 22%),
+    radial-gradient(80% 60% at 50% 100%, rgba(53, 214, 255, 0.08), transparent 70%);
+  z-index: 1;
+}
+
+.fleet-hangar-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+.fleet-hangar-canvas:active { cursor: grabbing; }
+
+.fleet-hangar-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.6;
+  background:
+    repeating-linear-gradient(135deg, rgba(53, 214, 255, 0.04) 0 1px, transparent 1px 12px),
+    #050810;
+  z-index: 2;
+}
+
+.fleet-hangar-hud {
+  position: absolute;
+  left: 14px;
+  top: 12px;
+  right: 14px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  pointer-events: none;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.85);
+}
+
+.fleet-hangar-kicker {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: rgba(53, 214, 255, 0.82);
+  text-transform: uppercase;
+}
+
+.fleet-hangar-vehicle {
+  font-family: var(--zads-font-display, "SpaceXFont", "Michroma", sans-serif);
+  font-size: clamp(15px, 1.5vw, 19px);
+  font-weight: 400;
+  letter-spacing: 0.08em;
+  color: #f2fbff;
+}
+
+.fleet-hangar-meta {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+/* ── floating on-canvas inspection mini-controls ── */
+
+.fleet-hangar-zones,
+.fleet-hangar-cam-pad {
+  position: absolute;
+  bottom: 10px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 32px;
+  min-height: 28px;
+  padding: 3px 5px;
+  background: rgba(6, 12, 24, 0.72);
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+          backdrop-filter: blur(10px) saturate(140%);
+  border: 1px solid rgba(126, 178, 224, 0.22);
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+}
+
+.fleet-hangar-zones { left: 10px; }
+.fleet-hangar-cam-pad { right: 10px; gap: 2px; padding: 3px 4px; }
+
+.fleet-zone-btn,
+.fleet-cam-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  min-width: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: #9fb6cf;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  touch-action: manipulation;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.fleet-zone-btn:hover,
+.fleet-cam-btn:hover {
+  color: #eaf7ff;
+  border-color: rgba(53, 214, 255, 0.36);
+}
+
+.fleet-zone-btn.is-active {
+  color: var(--accent);
+  border-color: rgba(53, 214, 255, 0.58);
+  background: rgba(53, 214, 255, 0.14);
+  box-shadow: 0 0 12px rgba(53, 214, 255, 0.14);
+}
+
+.fleet-cam-btn {
+  width: 28px;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* ── hangar controls bar ── */
+
+.fleet-hangar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.fleet-ctrl-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: rgba(9, 16, 30, 0.62);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s, border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+
+.fleet-ctrl-btn:hover {
+  color: #eaf7ff;
+  border-color: rgba(53, 214, 255, 0.42);
+}
+
+.fleet-ctrl-btn.is-active {
+  color: var(--accent);
+  border-color: rgba(53, 214, 255, 0.62);
+  background: var(--accent-soft);
+  box-shadow: 0 0 14px rgba(53, 214, 255, 0.14);
+}
+
+.fleet-ctrl-btn.fleet-ctrl-primary {
+  margin-left: auto;
+  color: #fff2d6;
+  border-color: rgba(255, 146, 72, 0.62);
+  background: linear-gradient(135deg, rgba(255, 146, 72, 0.24), rgba(255, 210, 63, 0.14));
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.fleet-ctrl-btn.fleet-ctrl-primary:hover {
+  border-color: rgba(255, 210, 63, 0.85);
+  color: #fff;
+}
+
+/* ── live performance metrics strip ── */
+
+.fleet-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.fleet-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(11, 18, 30, 0.72), rgba(7, 12, 21, 0.6));
+  min-width: 0;
+}
+
+.fleet-metric-label {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fleet-metric-value {
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: #eaf7ff;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.fleet-metric.fleet-metric-warn {
+  border-color: rgba(255, 210, 63, 0.62);
+  background: linear-gradient(180deg, rgba(255, 210, 63, 0.14), rgba(255, 95, 126, 0.08));
+}
+
+.fleet-metric.fleet-metric-warn .fleet-metric-label { color: var(--warn); }
+.fleet-metric.fleet-metric-warn .fleet-metric-value { color: var(--warn); }
+
+/* ── active slide container (right column) ── */
 
 .fleet-slide-container {
   display: flex;
   gap: 10px;
-  padding: 10px;
+  padding: 0;
   overflow-y: auto;
-  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  height: 100%;
+  max-height: calc(100dvh - var(--zads-topbar-h, 62px) - 32px);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(53, 214, 255, 0.28) transparent;
 }
 
+.fleet-slide-container > .fleet-panel { flex: 1; }
+
+/* ── panels ── */
+
 .fleet-panel {
+  min-width: 0;
+  max-width: 100%;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 14px;
   box-shadow: var(--shadow);
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  -webkit-backdrop-filter: blur(12px);
+          backdrop-filter: blur(12px);
 }
 
 .fleet-panel-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   gap: 8px;
-  padding: 7px 10px;
+  padding: 9px 12px;
   background: rgba(255, 255, 255, 0.025);
   border-bottom: 1px solid var(--border-soft);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #cfe9ff;
 }
 
 .fleet-panel-body {
-  padding: 10px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px;
   overflow-y: auto;
   display: flex;
-  gap: 10px;
+  gap: 12px;
 }
 
 .fleet-col {
@@ -153,12 +586,14 @@ html, body {
   flex-direction: column;
   gap: 10px;
   flex: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 
-.fleet-col-parts-list { min-width: 220px; }
-.fleet-col-stack-tree { min-width: 260px; }
-.fleet-col-payload-list { min-width: 220px; }
-.fleet-col-mission-list { min-width: 220px; }
+.fleet-col-parts-list { min-width: 200px; }
+.fleet-col-stack-tree { min-width: 230px; }
+.fleet-col-payload-list { min-width: 200px; }
+.fleet-col-mission-list { min-width: 200px; }
 
 /* ── lists ── */
 
@@ -168,7 +603,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 300px;
+  max-height: 340px;
   overflow-y: auto;
 }
 
@@ -180,10 +615,16 @@ html, body {
   gap: 8px;
   padding: 6px 8px;
   border: 1px solid var(--border-soft);
-  border-radius: 6px;
+  border-radius: 7px;
   background: rgba(255, 255, 255, 0.02);
   cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
 }
+
+.fleet-part-row:hover,
+.fleet-payload-row:hover,
+.fleet-mission-row:hover,
+.fleet-stack-node:hover { border-color: rgba(53, 214, 255, 0.36); }
 
 .fleet-part-row.selected,
 .fleet-payload-row.selected,
@@ -209,7 +650,9 @@ html, body {
 .fleet-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .fleet-form-row {
@@ -217,13 +660,118 @@ html, body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .fleet-form-row label {
   font-size: 11px;
   color: var(--muted);
   font-family: var(--mono);
-  min-width: 110px;
+  min-width: 104px;
+}
+
+.fleet-form > label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: -5px;
+}
+
+.fleet-form > input[type="text"],
+.fleet-form > input[type="number"],
+.fleet-form > select,
+.fleet-col > select,
+.fleet-stack-controls select {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 38px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(126, 178, 224, 0.20);
+  background: linear-gradient(180deg, rgba(6, 12, 24, 0.86), rgba(4, 9, 18, 0.92));
+  color: #eaf5ff;
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
+}
+
+.fleet-form textarea {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(126, 178, 224, 0.20);
+  background: linear-gradient(180deg, rgba(6, 12, 24, 0.86), rgba(4, 9, 18, 0.92));
+  color: #eaf5ff;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  line-height: 1.45;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+
+.fleet-form-row input[type="text"],
+.fleet-form-row input[type="number"],
+.fleet-form-row select,
+.fleet-member-form .fleet-form-row input[type="text"],
+.fleet-member-form .fleet-form-row input[type="number"],
+.fleet-member-form .fleet-form-row select {
+  flex: 1 1 140px;
+  height: 36px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(126, 178, 224, 0.20);
+  background: linear-gradient(180deg, rgba(6, 12, 24, 0.86), rgba(4, 9, 18, 0.92));
+  color: #eaf5ff;
+  font-family: var(--mono);
+  font-size: 12px;
+  transition: border-color 0.16s, box-shadow 0.16s;
+}
+
+.fleet-form input:hover,
+.fleet-form select:hover,
+.fleet-form textarea:hover,
+.fleet-col > select:hover {
+  border-color: rgba(53, 214, 255, 0.36);
+}
+
+.fleet-form input:focus,
+.fleet-form select:focus,
+.fleet-form textarea:focus,
+.fleet-col > select:focus {
+  outline: none;
+  border-color: rgba(53, 214, 255, 0.72);
+  box-shadow: 0 0 0 3px rgba(53, 214, 255, 0.14);
+}
+
+.fleet-form select option,
+.fleet-col > select option {
+  background: #0a1324;
+  color: #eaf5ff;
+}
+
+.fleet-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.fleet-form-actions .ui-button {
+  flex: 1 1 110px;
+  height: 36px;
+  font-size: 11px;
 }
 
 .fleet-error {
@@ -235,10 +783,10 @@ html, body {
 
 .fleet-preview {
   margin-top: 10px;
-  padding: 8px;
+  padding: 8px 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.03);
+  border-radius: 8px;
+  background: rgba(53, 214, 255, 0.045);
 }
 
 .fleet-preview b {
@@ -260,7 +808,7 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 320px;
+  max-height: 360px;
   overflow-y: auto;
 }
 
@@ -268,12 +816,17 @@ html, body {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
+  padding: 5px 7px;
   border: 1px solid var(--border-soft);
-  border-radius: 6px;
+  border-radius: 7px;
   background: rgba(255, 255, 255, 0.02);
   font-size: 11px;
   font-family: var(--mono);
+}
+
+.fleet-stack-node.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .fleet-stack-sub {
@@ -300,26 +853,12 @@ html, body {
 
 .fleet-eval {
   margin-top: 8px;
-  padding: 6px;
+  padding: 6px 8px;
   border: 1px solid var(--border-soft);
-  border-radius: 6px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.03);
   font-size: 11px;
   font-family: var(--mono);
-}
-
-/* ── responsive ── */
-
-@media (max-width: 899px) {
-  .fleet-slide-container {
-    flex-direction: column;
-  }
-  .fleet-col {
-    min-width: auto;
-  }
-  .fleet-panel-body {
-    flex-direction: column;
-  }
 }
 
 /* ── Hardware slide (live SSOT editor) ── */
@@ -333,7 +872,7 @@ html, body {
 
 .fleet-hardware-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 10px;
 }
 
@@ -343,7 +882,7 @@ html, body {
   gap: 8px;
   padding: 12px;
   border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.02);
 }
 
@@ -364,7 +903,7 @@ html, body {
   width: 92px;
   justify-self: end;
   padding: 5px 7px;
-  border-radius: 5px;
+  border-radius: 6px;
   border: 1px solid var(--border-soft);
   background: rgba(0, 0, 0, 0.35);
   color: var(--text);
@@ -384,9 +923,10 @@ html, body {
   gap: 8px;
   flex-wrap: wrap;
 }
+
 /* ── Vehicles slide (families → base + members) ── */
 
-.fleet-col-families-list { min-width: 250px; }
+.fleet-col-families-list { min-width: 230px; }
 .fleet-col-family-detail { flex: 1 1 420px; min-width: 0; }
 
 .fleet-family-actions,
@@ -405,14 +945,14 @@ html, body {
 
 .fleet-family-row {
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.02);
   overflow: hidden;
 }
 
 .fleet-family-row.selected {
   border-color: var(--accent);
-  background: rgba(64, 200, 255, 0.07);
+  background: rgba(53, 214, 255, 0.07);
 }
 
 .fleet-family-head {
@@ -439,7 +979,7 @@ html, body {
 }
 
 .fleet-family-member:hover { background: rgba(255, 255, 255, 0.04); }
-.fleet-family-member.selected { background: rgba(64, 200, 255, 0.12); }
+.fleet-family-member.selected { background: rgba(53, 214, 255, 0.12); }
 .fleet-family-member-name { flex: 1 1 auto; }
 
 .fleet-role-badge,
@@ -461,7 +1001,7 @@ html, body {
 .fleet-role-badge.role-payloadSpace { color: #7ef0c0; border-color: rgba(126, 240, 192, 0.45); }
 
 .fleet-lock-badge { color: var(--muted); }
-.fleet-base-badge { color: var(--accent); border-color: rgba(64, 200, 255, 0.45); }
+.fleet-base-badge { color: var(--accent); border-color: rgba(53, 214, 255, 0.45); }
 
 .fleet-family-detail-head {
   display: flex;
@@ -474,7 +1014,7 @@ html, body {
 .fleet-base-wrap,
 .fleet-member-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 8px;
 }
 
@@ -484,13 +1024,14 @@ html, body {
   gap: 4px;
   padding: 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.02);
   cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
 }
 
 .fleet-member-card:hover { border-color: var(--accent); }
-.fleet-member-card.selected { border-color: var(--accent); background: rgba(64, 200, 255, 0.08); }
+.fleet-member-card.selected { border-color: var(--accent); background: rgba(53, 214, 255, 0.08); }
 
 .fleet-member-card-head {
   display: flex;
@@ -512,7 +1053,7 @@ html, body {
   align-items: flex-start;
   padding: 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.02);
   color: var(--text);
   text-align: left;
@@ -527,7 +1068,7 @@ html, body {
   gap: 3px;
   padding: 8px 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.02);
 }
 
@@ -548,20 +1089,93 @@ html, body {
   gap: 6px;
   padding: 10px;
   border: 1px solid var(--border-soft);
-  border-radius: 7px;
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.02);
 }
 
-.fleet-member-form .fleet-form-row input[type="text"],
-.fleet-member-form .fleet-form-row input[type="number"],
-.fleet-member-form .fleet-form-row select {
-  flex: 1 1 150px;
-  min-width: 0;
-  padding: 5px 7px;
-  border-radius: 5px;
-  border: 1px solid var(--border-soft);
-  background: rgba(0, 0, 0, 0.35);
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: 11px;
+/* ── responsive: tablet / mobile stacks the 3D hangar above the workspace ── */
+
+@media (max-width: 1079px) {
+  body { overflow-y: auto; overflow-x: clip; }
+  .fleet-root { height: auto; min-height: 100dvh; max-width: 100%; overflow-x: clip; }
+  .fleet-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    gap: 12px;
+    padding: 10px 12px 20px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .fleet-hangar-col {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    min-width: 0;
+    max-width: 100%;
+    z-index: 2;
+  }
+  .fleet-hangar-viewport {
+    height: clamp(340px, 48vh, 380px);
+    max-width: 100%;
+  }
+  .fleet-slide-container {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .fleet-panel-body {
+    flex-direction: column;
+  }
+  .fleet-col {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .fleet-col-parts-list,
+  .fleet-col-stack-tree,
+  .fleet-col-payload-list,
+  .fleet-col-mission-list {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 899px) {
+  .fleet-nav {
+    gap: 8px 12px;
+  }
+  .fleet-tabs {
+    order: 3;
+    margin-left: 0;
+    width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+  }
+  .fleet-nav-actions {
+    margin-left: auto;
+  }
+  .fleet-page-links {
+    order: 2;
+    width: 100%;
+  }
+  .fleet-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .fleet-brand.zads-brand { font-size: 16px; }
+  .fleet-page-links a { font-size: 9.5px; }
+  .fleet-ctrl-btn { font-size: 9px; padding: 5px 8px; }
+  .fleet-ctrl-btn.fleet-ctrl-primary { margin-left: 0; }
+  .fleet-metric-value { font-size: 12.5px; }
+  .fleet-hangar-zones {
+    max-width: calc(100% - 148px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .fleet-hangar-zones::-webkit-scrollbar { display: none; }
+  .fleet-zone-btn { padding: 0 6px; font-size: 8.5px; }
+  .fleet-cam-btn { width: 26px; min-width: 26px; }
 }

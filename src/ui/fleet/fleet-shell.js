@@ -10,6 +10,7 @@ import { el } from '../panels/dom.js';
 import { buildSchemaFields, validatePartParams, previewPartMass } from './part-editor.js';
 import { listStackTree, mutateStack, injectPayloadIntoVehicle, evaluateVehicleStack } from './stack-editor.js';
 import { createFamilyStore, MEMBER_ROLES, ROLE_LABELS } from './families.js';
+import { createHangarStage } from '../../render/hangar-stage.js';
 import { getComponentsByCategory, commitComponentFieldUpdates, resetHardwareOverrides } from '../components/registry.js';
 import { listMaterials } from '../../parts/materials.js';
 import { listPropellants } from '../../parts/propellants.js';
@@ -28,6 +29,18 @@ const SLIDE_LABELS = Object.freeze({
   payloads: 'Payloads',
   missions: 'Missions',
   parts: 'Parts (Raw)',
+});
+const LIGHT_MODE_CYCLE = Object.freeze(['studio', 'bright', 'dim']);
+const LIGHT_MODE_LABELS = Object.freeze({
+  studio: '☀ Studio',
+  bright: '☀ Bright',
+  dim: '☾ Dim',
+});
+const FOCUS_ZONE_LABELS = Object.freeze({
+  full: 'Full',
+  engines: 'Engines',
+  interstage: 'Interstage',
+  payload: 'Payload',
 });
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -85,10 +98,19 @@ function withUpdatedDefaults(definition, values) {
  * @param {object} options.store  createFleetStore() result
  * @param {object|null} options.sites  sites registry
  * @param {object|null} options.storage  localStorage-compatible store for SSOT overrides
+ * @param {object|null} options.THREE    injected Three.js namespace (optional — WebGL is skipped headless)
  * @param {string} options.initialSlide  first slide to render (defaults to `parts`)
- * @param {function|null} options.onLaunch  called with { key, url, handoff } on "Fly This"
+ * @param {function|null} options.onLaunch  called with { key, url, handoff } on "Fly This" / "Send to Pad"
  */
-export function mountFleetPage({ root, store, sites = null, storage = null, initialSlide = 'parts', onLaunch = null }) {
+export function mountFleetPage({
+  root,
+  store,
+  sites = null,
+  storage = null,
+  THREE = null,
+  initialSlide = 'parts',
+  onLaunch = null,
+}) {
   const doc = root.ownerDocument ?? globalThis.document;
   root.replaceChildren();
   root.classList.add('fleet-root');
@@ -106,17 +128,42 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
 
   let currentSlide = SLIDES.includes(initialSlide) ? initialSlide : 'parts';
 
+  // Selection state shared by the slides and the 3D engineering hangar context sync.
+  let selectedFamilyId = null;
+  let selectedMemberId = null;
+  let memberMode = 'detail';
+  let showRolePicker = false;
+  let selectedPartId = null;
+  let selectedVehicleId = null;
+  let selectedItemId = null;
+  let selectedPayloadId = null;
+  let selectedMissionId = null;
+
   /* ── top nav ───────────────────────────────────────────────────── */
 
+  // The broadcast Minimal view (sim-minimal.html) is intentionally reached only from the full
+  // control room; Vehicle Control keeps a clean ZADS topbar without a stray "Minimal →" link.
   const nav = appendEl(root, 'nav', { class: 'fleet-nav' });
-  const brand = appendEl(nav, 'div', { class: 'fleet-brand' });
-  appendEl(brand, 'b', { text: 'ZADS · Vehicle Control' });
+  const brand = appendEl(nav, 'a', {
+    class: 'fleet-brand zads-brand',
+    href: 'index.html',
+    'aria-label': 'ZADS Aerospace Command Hub',
+  });
+  appendEl(brand, 'span', { class: 'zads-brand-dot', 'aria-hidden': 'true' });
+  appendEl(brand, 'span', { text: 'ZADS' });
+
+  const pageLinks = appendEl(nav, 'div', { class: 'fleet-page-links' });
+  appendEl(pageLinks, 'a', { href: 'sim-full.html', text: 'Flight Simulation' });
+  appendEl(pageLinks, 'a', {
+    class: 'active', href: 'fleet.html', 'aria-current': 'page', text: 'Vehicle Control',
+  });
+  appendEl(pageLinks, 'a', { href: 'components.html', text: 'Components Library' });
 
   const slideTabs = appendEl(nav, 'div', { class: 'fleet-tabs' });
   const tabButtons = {};
   for (const slide of SLIDES) {
     const btn = appendEl(slideTabs, 'button', {
-      class: `fleet-tab${slide === currentSlide ? ' active' : ''}`,
+      class: `fleet-tab${slide === currentSlide ? ' active' : ''}${slide === 'parts' ? ' fleet-tab-secondary' : ''}`,
       type: 'button',
       text: SLIDE_LABELS[slide],
     });
@@ -131,23 +178,11 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
   }
 
   const navActions = appendEl(nav, 'div', { class: 'fleet-nav-actions' });
-  const homeLink = appendEl(navActions, 'a', {
-    class: 'ui-button ui-small', href: 'index.html', text: 'Home',
-  });
-  const componentsLink = appendEl(navActions, 'a', {
-    class: 'ui-button ui-small', href: 'components.html', text: 'Components',
-  });
   const exportBtn = appendEl(navActions, 'button', {
     class: 'ui-button ui-small', type: 'button', text: 'Export JSON',
   });
   const importBtn = appendEl(navActions, 'button', {
     class: 'ui-button ui-small', type: 'button', text: 'Import JSON',
-  });
-  const controlRoomLink = appendEl(navActions, 'a', {
-    class: 'ui-button ui-small', href: 'sim-full.html', text: 'Control Room →',
-  });
-  const minimalLink = appendEl(navActions, 'a', {
-    class: 'ui-button ui-small', href: 'sim-minimal.html', text: 'Minimal →',
   });
 
   exportBtn.addEventListener('click', () => {
@@ -194,9 +229,395 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
     return true;
   }
 
+  /* ── workspace: sticky 3D engineering hangar + active slide panel ── */
+
+  const reducedMotion = Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
+  const workspace = appendEl(root, 'div', { class: 'fleet-workspace' });
+  const hangarColumn = appendEl(workspace, 'section', {
+    class: 'fleet-hangar-col', 'aria-label': '3D engineering hangar',
+  });
+  const hangarViewport = appendEl(hangarColumn, 'div', { class: 'fleet-hangar-viewport' });
+  const hangarCanvas = appendEl(hangarViewport, 'canvas', {
+    class: 'fleet-hangar-canvas',
+    'aria-label': 'Interactive 3D engineering hangar viewport',
+  });
+  hangarCanvas.style.touchAction = 'none';
+  const hangarFallbackEl = appendEl(hangarViewport, 'div', { class: 'fleet-hangar-fallback' });
+  hangarFallbackEl.style.display = 'none';
+  const hangarHud = appendEl(hangarViewport, 'div', { class: 'fleet-hangar-hud' });
+  appendEl(hangarHud, 'span', { class: 'fleet-hangar-kicker', text: 'ZADS // ENGINEERING HANGAR' });
+  const hangarVehicleEl = appendEl(hangarHud, 'b', { class: 'fleet-hangar-vehicle', text: 'Vehicle Control' });
+  const hangarMetaEl = appendEl(hangarHud, 'span', { class: 'fleet-hangar-meta', text: 'initializing…' });
+
+  let hangarStage = null;
+  let activeZone = 'full';
+  const zoneButtons = {};
+
+  function syncZoneButtons() {
+    for (const [id, btn] of Object.entries(zoneButtons)) {
+      const active = id === activeZone;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }
+  }
+
+  /* ── floating on-canvas inspection controls ────────────────────── */
+
+  const zoneBar = appendEl(hangarViewport, 'div', {
+    class: 'fleet-hangar-zones',
+    role: 'group',
+    'aria-label': 'Focus zone presets',
+  });
+  zoneBar.addEventListener('pointerdown', (event) => event?.stopPropagation?.());
+  zoneBar.addEventListener('click', (event) => event?.stopPropagation?.());
+  for (const zoneId of ['full', 'engines', 'interstage', 'payload']) {
+    const btn = appendEl(zoneBar, 'button', {
+      class: `fleet-zone-btn${zoneId === activeZone ? ' is-active' : ''}`,
+      type: 'button',
+      text: FOCUS_ZONE_LABELS[zoneId],
+      'aria-pressed': zoneId === activeZone ? 'true' : 'false',
+    });
+    zoneButtons[zoneId] = btn;
+    btn.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      activeZone = zoneId;
+      hangarStage?.focusZone(zoneId);
+      syncZoneButtons();
+    });
+  }
+
+  const camPad = appendEl(hangarViewport, 'div', {
+    class: 'fleet-hangar-cam-pad',
+    role: 'group',
+    'aria-label': 'Camera zoom and vertical pan',
+  });
+  camPad.addEventListener('pointerdown', (event) => event?.stopPropagation?.());
+  camPad.addEventListener('click', (event) => event?.stopPropagation?.());
+  const camInBtn = appendEl(camPad, 'button', {
+    class: 'fleet-cam-btn', type: 'button', text: '+', 'aria-label': 'Zoom in',
+  });
+  const camOutBtn = appendEl(camPad, 'button', {
+    class: 'fleet-cam-btn', type: 'button', text: '−', 'aria-label': 'Zoom out',
+  });
+  const camUpBtn = appendEl(camPad, 'button', {
+    class: 'fleet-cam-btn', type: 'button', text: '▲', 'aria-label': 'Pan camera up',
+  });
+  const camDownBtn = appendEl(camPad, 'button', {
+    class: 'fleet-cam-btn', type: 'button', text: '▼', 'aria-label': 'Pan camera down',
+  });
+  camInBtn.addEventListener('click', (event) => {
+    event?.stopPropagation?.();
+    hangarStage?.zoomBy(-0.22);
+  });
+  camOutBtn.addEventListener('click', (event) => {
+    event?.stopPropagation?.();
+    hangarStage?.zoomBy(0.22);
+  });
+  camUpBtn.addEventListener('click', (event) => {
+    event?.stopPropagation?.();
+    hangarStage?.panVertical(5);
+  });
+  camDownBtn.addEventListener('click', (event) => {
+    event?.stopPropagation?.();
+    hangarStage?.panVertical(-5);
+  });
+
+  if (THREE) {
+    try {
+      hangarStage = createHangarStage({
+        THREE,
+        canvas: hangarCanvas,
+        orbitElement: hangarViewport,
+        autoStart: true,
+        reducedMotion,
+      });
+      if (!hangarStage.getState().hasRenderer) {
+        hangarCanvas.style.display = 'none';
+        hangarFallbackEl.style.display = '';
+        hangarFallbackEl.textContent = 'WebGL renderer unavailable — live SSOT metrics remain active below.';
+      }
+    } catch (error) {
+      hangarStage = null;
+      hangarFallbackEl.textContent = `3D hangar unavailable: ${error.message}`;
+    }
+  }
+  if (!THREE) {
+    hangarCanvas.style.display = 'none';
+    hangarFallbackEl.style.display = '';
+    hangarFallbackEl.textContent = '3D hangar requires WebGL — live SSOT metrics remain active below.';
+  }
+
+  /* ── hangar controls ───────────────────────────────────────────── */
+
+  let legsOn = false;
+  let finsOn = false;
+  let fairingOn = false;
+  let explodeOn = false;
+  let comOn = true;
+  let wireOn = false;
+  let spinOn = !reducedMotion;
+  let lightMode = 'studio';
+  let lastHangarKey = '';
+
+  const hangarControls = appendEl(hangarColumn, 'div', { class: 'fleet-hangar-controls' });
+  const ctrlFins = appendEl(hangarControls, 'button', { class: 'fleet-ctrl-btn', type: 'button', text: 'Fins' });
+  const ctrlLegs = appendEl(hangarControls, 'button', { class: 'fleet-ctrl-btn', type: 'button', text: 'Legs' });
+  const ctrlFairing = appendEl(hangarControls, 'button', { class: 'fleet-ctrl-btn', type: 'button', text: 'Fairing' });
+  const ctrlExplode = appendEl(hangarControls, 'button', { class: 'fleet-ctrl-btn', type: 'button', text: 'Explode' });
+  const ctrlCom = appendEl(hangarControls, 'button', { class: 'fleet-ctrl-btn', type: 'button', text: 'CoM' });
+  const ctrlWire = appendEl(hangarControls, 'button', { class: 'fleet-ctrl-btn', type: 'button', text: 'Wire' });
+  const ctrlSpin = appendEl(hangarControls, 'button', { class: 'fleet-ctrl-btn', type: 'button', text: 'Spin' });
+  const ctrlLight = appendEl(hangarControls, 'button', {
+    class: 'fleet-ctrl-btn', type: 'button', text: LIGHT_MODE_LABELS[lightMode],
+  });
+  const ctrlReset = appendEl(hangarControls, 'button', { class: 'fleet-ctrl-btn', type: 'button', text: 'Reset Cam' });
+  const ctrlSend = appendEl(hangarControls, 'button', {
+    class: 'fleet-ctrl-btn fleet-ctrl-primary', type: 'button', text: '🚀 Send to Pad →',
+  });
+
+  function syncHangarControls() {
+    const setState = (btn, active) => {
+      btn.classList.toggle('is-active', Boolean(active));
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    };
+    setState(ctrlFins, finsOn);
+    setState(ctrlLegs, legsOn);
+    setState(ctrlFairing, fairingOn);
+    setState(ctrlExplode, explodeOn);
+    setState(ctrlCom, comOn);
+    setState(ctrlWire, wireOn);
+    setState(ctrlSpin, spinOn);
+  }
+
+  ctrlFins.addEventListener('click', () => {
+    finsOn = !finsOn;
+    hangarStage?.setFinsDeployed(finsOn);
+    syncHangarControls();
+  });
+  ctrlLegs.addEventListener('click', () => {
+    legsOn = !legsOn;
+    hangarStage?.setLegsDeployed(legsOn);
+    syncHangarControls();
+  });
+  ctrlFairing.addEventListener('click', () => {
+    fairingOn = !fairingOn;
+    hangarStage?.setFairingSplit(fairingOn);
+    syncHangarControls();
+  });
+  ctrlExplode.addEventListener('click', () => {
+    explodeOn = !explodeOn;
+    hangarStage?.setExploded(explodeOn);
+    syncHangarControls();
+  });
+  ctrlCom.addEventListener('click', () => {
+    comOn = !comOn;
+    hangarStage?.setShowCom(comOn);
+    syncHangarControls();
+  });
+  ctrlWire.addEventListener('click', () => {
+    wireOn = !wireOn;
+    hangarStage?.setWireframe(wireOn);
+    syncHangarControls();
+  });
+  ctrlSpin.addEventListener('click', () => {
+    spinOn = !spinOn;
+    hangarStage?.setAutoSpin(spinOn);
+    syncHangarControls();
+  });
+  ctrlLight.addEventListener('click', () => {
+    const idx = LIGHT_MODE_CYCLE.indexOf(lightMode);
+    lightMode = LIGHT_MODE_CYCLE[(idx + 1) % LIGHT_MODE_CYCLE.length];
+    ctrlLight.textContent = LIGHT_MODE_LABELS[lightMode];
+    hangarStage?.setLightMode(lightMode);
+  });
+  ctrlReset.addEventListener('click', () => {
+    activeZone = 'full';
+    syncZoneButtons();
+    hangarStage?.resetCamera();
+  });
+  ctrlSend.addEventListener('click', () => {
+    sendActiveToPad();
+  });
+  syncHangarControls();
+
+  /* ── live performance metrics strip ────────────────────────────── */
+
+  const metricsStrip = appendEl(hangarColumn, 'div', { class: 'fleet-metrics', 'aria-live': 'polite' });
+
+  function makeMetric(label) {
+    const card = appendEl(metricsStrip, 'div', { class: 'fleet-metric' });
+    appendEl(card, 'span', { class: 'fleet-metric-label', text: label });
+    const value = appendEl(card, 'b', { class: 'fleet-metric-value', text: '—' });
+    return { card, value };
+  }
+
+  const metricHeight = makeMetric('Height (m)');
+  const metricMass = makeMetric('Liftoff Mass (t)');
+  const metricThrust = makeMetric('SL Thrust (kN)');
+  const metricTwr = makeMetric('TWR (SL)');
+  const metricDv = makeMetric('Ideal Δv (m/s)');
+  const metricParts = makeMetric('Parts / Burns');
+  const metrics = [metricHeight, metricMass, metricThrust, metricTwr, metricDv, metricParts];
+
+  /* ── hangar context sync (Vehicles / Stacks / Payloads / Missions / Parts) ── */
+
+  function resolveHangarContext() {
+    const vehicles = store.listVehicles();
+    const ids = [...vehicles.keys()];
+    const firstVehicleId = ids.length > 0 ? ids[0] : null;
+    const defaultVehicleId = vehicles.has('f9b5') ? 'f9b5' : firstVehicleId;
+    let vehicleId = selectedVehicleId && vehicles.has(selectedVehicleId) ? selectedVehicleId : defaultVehicleId;
+    let payloadId = null;
+    let missionId = null;
+
+    if (currentSlide === 'families') {
+      const familyMap = { 'falcon-9-b5': 'f9b5', 'falcon-heavy': 'fh' };
+      const mapped = selectedFamilyId ? familyMap[selectedFamilyId] : null;
+      if (mapped && vehicles.has(mapped)) vehicleId = mapped;
+      else if (selectedFamilyId && vehicles.has(selectedFamilyId)) vehicleId = selectedFamilyId;
+      else vehicleId = defaultVehicleId;
+    } else if (currentSlide === 'stack') {
+      vehicleId = selectedVehicleId && vehicles.has(selectedVehicleId) ? selectedVehicleId : defaultVehicleId;
+    } else if (currentSlide === 'payloads') {
+      vehicleId = selectedVehicleId && vehicles.has(selectedVehicleId) ? selectedVehicleId : defaultVehicleId;
+      payloadId = selectedPayloadId;
+    } else if (currentSlide === 'missions') {
+      const missions = store.listMissions();
+      if (selectedMissionId && missions.has(selectedMissionId)) {
+        const mission = store.getMission(selectedMissionId);
+        if (mission.vehicleId && vehicles.has(mission.vehicleId)) vehicleId = mission.vehicleId;
+        payloadId = mission.payloadId ?? null;
+        missionId = selectedMissionId;
+      }
+    }
+    if (payloadId && !store.listPayloads().has(payloadId)) payloadId = null;
+    return { vehicleId, payloadId, missionId };
+  }
+
+  function updateHangarMetrics(evaluation) {
+    const set = (metric, text, warn = false) => {
+      metric.value.textContent = text;
+      metric.card.classList.toggle('fleet-metric-warn', Boolean(warn));
+    };
+    if (!evaluation?.ok || !evaluation.summary) {
+      for (const metric of metrics) set(metric, '—');
+      const reason = evaluation?.errors?.length ? evaluation.errors.join('; ') : 'select a valid vehicle stack';
+      hangarMetaEl.textContent = `stack error: ${reason}`;
+      return;
+    }
+    const s = evaluation.summary;
+    const slBurn = (s.burns ?? []).find((burn) => Number.isFinite(burn.thrustSlN));
+    const slKn = slBurn ? slBurn.thrustSlN / 1000 : null;
+    const twr = Number.isFinite(s.twrSl) ? s.twrSl : null;
+    set(metricHeight, Number.isFinite(s.heightM) ? s.heightM.toFixed(1) : '—');
+    set(metricMass, Number.isFinite(s.massKg) ? (s.massKg / 1000).toFixed(1) : '—');
+    set(metricThrust, slKn !== null ? slKn.toFixed(0) : '—');
+    set(metricTwr, twr !== null ? `${twr.toFixed(2)}${twr < 1.05 ? ' ⚠' : ''}` : '—', twr !== null && twr < 1.05);
+    set(metricDv, Number.isFinite(s.totalDvVacMps) ? s.totalDvVacMps.toFixed(0) : '—');
+    set(metricParts, `${s.partCount ?? 0} / ${(s.burns ?? []).length}`);
+    hangarMetaEl.textContent = `${s.name ?? s.id} · ${Number(s.heightM).toFixed(1)} m · ${(Number(s.massKg) / 1000).toFixed(1)} t · CoM ${Number(s.centerOfMass?.[2] ?? 0).toFixed(1)} m`;
+  }
+
+  function syncHangar() {
+    const ctx = resolveHangarContext();
+    const vehicles = store.listVehicles();
+    const vehicleDef = ctx.vehicleId && vehicles.has(ctx.vehicleId) ? store.getVehicle(ctx.vehicleId) : null;
+    const payloadDef = ctx.payloadId && store.listPayloads().has(ctx.payloadId) ? store.getPayload(ctx.payloadId) : null;
+    const vehicleName = vehicleDef?.name ?? ctx.vehicleId ?? 'No vehicle';
+    hangarVehicleEl.textContent = payloadDef ? `${vehicleName} · ${payloadDef.name ?? ctx.payloadId}` : vehicleName;
+
+    let evaluation = null;
+    if (ctx.vehicleId) {
+      try {
+        evaluation = evaluateVehicleStack(store.resolveVehicleData(ctx.vehicleId, ctx.payloadId ?? null), ctx.vehicleId);
+      } catch (error) {
+        evaluation = { ok: false, built: null, summary: null, errors: [String(error?.message ?? error)] };
+      }
+    }
+    updateHangarMetrics(evaluation);
+
+    if (!hangarStage) return;
+    const key = JSON.stringify([
+      ctx.vehicleId,
+      ctx.payloadId ?? null,
+      vehicleDef?.stack ?? null,
+      payloadDef,
+      liveSpecsSnapshot(),
+    ]);
+    if (key !== lastHangarKey) {
+      lastHangarKey = key;
+      if (evaluation?.ok && evaluation.built?.assembly) {
+        hangarStage.setVehicle({
+          assembly: evaluation.built.assembly,
+          summary: evaluation.summary,
+          centerOfMassZ: evaluation.summary?.centerOfMass?.[2] ?? null,
+          payloadSpec: payloadDef,
+        });
+      } else {
+        hangarStage.setVehicle({ assembly: null });
+      }
+      activeZone = 'full';
+      syncZoneButtons();
+    }
+    hangarStage.setLegsDeployed(legsOn);
+    hangarStage.setFinsDeployed(finsOn);
+    hangarStage.setFairingSplit(fairingOn || (currentSlide === 'payloads' && Boolean(ctx.payloadId)));
+    hangarStage.setExploded(explodeOn);
+    hangarStage.setWireframe(wireOn);
+    hangarStage.setShowCom(comOn);
+    hangarStage.setAutoSpin(spinOn);
+  }
+
+  function sendActiveToPad() {
+    try {
+      const ctx = resolveHangarContext();
+      if (!ctx.vehicleId) {
+        flash('no vehicle available for launch', 'danger');
+        return;
+      }
+      let missionId = ctx.missionId;
+      if (!missionId) {
+        const missions = store.listMissions();
+        for (const [id, mission] of missions) {
+          if (mission.vehicleId === ctx.vehicleId && (mission.payloadId ?? null) === (ctx.payloadId ?? null)) {
+            missionId = id;
+            break;
+          }
+        }
+        if (!missionId) {
+          let id = `custom-mission-pad-${ctx.vehicleId}`;
+          let suffix = 1;
+          while (missions.has(id)) {
+            id = `custom-mission-pad-${ctx.vehicleId}-${suffix}`;
+            suffix += 1;
+          }
+          const vehicle = store.getVehicle(ctx.vehicleId);
+          store.saveMission({
+            id,
+            name: `${vehicle.name ?? ctx.vehicleId} Pad Launch`,
+            vehicleId: ctx.vehicleId,
+            payloadId: ctx.payloadId ?? null,
+            siteId: 'launch-f9-fl',
+            recoverySiteId: 'droneship-atlantic',
+            scenarioId: 'pad-ready',
+            targetOrbit: { altitudeKm: 250, inclinationDeg: 28.5, eccentricity: 0 },
+          });
+          missionId = id;
+        }
+      }
+      const result = store.saveLaunchHandoff(missionId);
+      if (onLaunch) onLaunch(result);
+      else if (globalThis.location) globalThis.location.href = result.url;
+      flash('launch handoff ready — opening flight simulation', 'accent');
+    } catch (error) {
+      flash(`launch failed: ${error.message}`, 'danger');
+    }
+  }
+
   /* ── slide container ───────────────────────────────────────────── */
 
-  const slideContainer = appendEl(root, 'div', { class: 'fleet-slide-container' });
+  const slideContainer = appendEl(workspace, 'div', { class: 'fleet-slide-container' });
 
   function renderSlide(slide) {
     slideContainer.replaceChildren();
@@ -205,14 +626,10 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
     else if (slide === 'payloads') renderPayloadsSlide();
     else if (slide === 'missions') renderMissionsSlide();
     else if (slide === 'parts') renderPartsSlide();
+    syncHangar();
   }
 
   /* ── Slide 1: Vehicles — Families, Base & typed Members ─────────── */
-
-  let selectedFamilyId = null;
-  let selectedMemberId = null;
-  let memberMode = 'detail';
-  let showRolePicker = false;
 
   /** Snapshot the live SSOT in the same shape stored on every family member. */
   function liveSpecsSnapshot() {
@@ -720,8 +1137,6 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
 
   /* ── Slide 1: Parts Editor ─────────────────────────────────────── */
 
-  let selectedPartId = null;
-
   function renderPartsSlide() {
     const box = appendEl(slideContainer, 'div', { class: 'fleet-panel fleet-parts' });
 
@@ -880,9 +1295,6 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
   }
 
   /* ── Slide 2: Stack Builder ────────────────────────────────────── */
-
-  let selectedVehicleId = null;
-  let selectedItemId = null;
 
   function renderStackSlide() {
     const box = appendEl(slideContainer, 'div', { class: 'fleet-panel fleet-stack' });
@@ -1099,8 +1511,6 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
 
   /* ── Slide 3: Payloads ─────────────────────────────────────────── */
 
-  let selectedPayloadId = null;
-
   function renderPayloadsSlide() {
     const box = appendEl(slideContainer, 'div', { class: 'fleet-panel fleet-payloads' });
 
@@ -1128,8 +1538,29 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
       class: 'ui-button ui-small ui-primary', type: 'button', text: 'New Payload',
     });
     newBtn.addEventListener('click', () => {
-      selectedPayloadId = null;
-      renderSlide('payloads');
+      const existing = store.listPayloads();
+      const stamp = Date.now().toString(36);
+      let id = `custom-payload-${stamp}`;
+      let suffix = 1;
+      while (existing.has(id)) {
+        id = `custom-payload-${stamp}-${suffix}`;
+        suffix += 1;
+      }
+      try {
+        store.savePayload({
+          id,
+          name: 'New Payload',
+          massKg: 2500,
+          radiusM: 1.4,
+          lengthM: 4,
+          description: 'Custom payload — edit fields to morph the 3D hangar.',
+        });
+        selectedPayloadId = id;
+        flash('payload created — edit fields live', 'accent');
+        renderSlide('payloads');
+      } catch (error) {
+        flash(`create failed: ${error.message}`, 'danger');
+      }
     });
 
     if (selectedPayloadId) {
@@ -1139,7 +1570,8 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
       const massIn = appendEl(form, 'input', { type: 'number', step: 'any', value: String(spec.massKg ?? 0) });
       const radiusIn = appendEl(form, 'input', { type: 'number', step: 'any', value: String(spec.radiusM ?? 0) });
       const lengthIn = appendEl(form, 'input', { type: 'number', step: 'any', value: String(spec.lengthM ?? 0) });
-      const descIn = appendEl(form, 'textarea', { value: spec.description ?? '', rows: 3 });
+      const descIn = appendEl(form, 'textarea', { rows: 3 });
+      descIn.value = spec.description ?? '';
 
       appendEl(form, 'label', { text: 'Name' });
       form.append(nameIn);
@@ -1152,10 +1584,11 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
       appendEl(form, 'label', { text: 'Description' });
       form.append(descIn);
 
-      const saveBtn = appendEl(form, 'button', {
+      const formActions = appendEl(form, 'div', { class: 'fleet-form-actions' });
+      const saveBtn = appendEl(formActions, 'button', {
         class: 'ui-button ui-small ui-primary', type: 'button', text: 'Save Payload',
       });
-      const delBtn = appendEl(form, 'button', {
+      const delBtn = appendEl(formActions, 'button', {
         class: 'ui-button ui-small ui-danger', type: 'button', text: 'Delete',
       });
 
@@ -1189,8 +1622,6 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
 
   /* ── Slide 4: Missions ─────────────────────────────────────────── */
 
-  let selectedMissionId = null;
-
   function renderMissionsSlide() {
     const box = appendEl(slideContainer, 'div', { class: 'fleet-panel fleet-missions' });
 
@@ -1218,8 +1649,40 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
       class: 'ui-button ui-small ui-primary', type: 'button', text: 'New Mission',
     });
     newBtn.addEventListener('click', () => {
-      selectedMissionId = null;
-      renderSlide('missions');
+      const existing = store.listMissions();
+      const stamp = Date.now().toString(36);
+      let id = `custom-mission-${stamp}`;
+      let suffix = 1;
+      while (existing.has(id)) {
+        id = `custom-mission-${stamp}-${suffix}`;
+        suffix += 1;
+      }
+      const vehicles = store.listVehicles();
+      const vehicleId = selectedVehicleId && vehicles.has(selectedVehicleId)
+        ? selectedVehicleId
+        : (vehicles.has('f9b5') ? 'f9b5' : vehicles.keys().next().value);
+      if (!vehicleId) {
+        flash('no vehicle available for mission', 'danger');
+        return;
+      }
+      const payloadId = selectedPayloadId && store.listPayloads().has(selectedPayloadId) ? selectedPayloadId : null;
+      try {
+        store.saveMission({
+          id,
+          name: 'New Mission',
+          vehicleId,
+          payloadId,
+          siteId: 'launch-f9-fl',
+          recoverySiteId: 'droneship-atlantic',
+          scenarioId: 'pad-ready',
+          targetOrbit: { altitudeKm: 250, inclinationDeg: 28.5, eccentricity: 0 },
+        });
+        selectedMissionId = id;
+        flash('mission created — edit fields live', 'accent');
+        renderSlide('missions');
+      } catch (error) {
+        flash(`create failed: ${error.message}`, 'danger');
+      }
     });
 
     if (selectedMissionId) {
@@ -1249,18 +1712,54 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
       form.append(payloadIn);
 
       appendEl(form, 'label', { text: 'Launch Site' });
-      const siteIn = appendEl(form, 'input', { type: 'text', value: spec.siteId ?? 'launch-f9-fl' });
+      const siteIn = appendEl(form, 'select');
+      const siteList = sites?.sites ?? [];
+      const launchTypes = new Set(['launchPad', 'tower', 'base']);
+      const launchSiteOpts = [];
+      for (const s of siteList) {
+        if (!s || !launchTypes.has(s.type)) continue;
+        launchSiteOpts.push({ value: s.id, text: `${s.name} (${s.id})` });
+      }
+      for (const opt of launchSiteOpts) appendEl(siteIn, 'option', opt);
+      if (spec.siteId && !launchSiteOpts.some((opt) => opt.value === spec.siteId)) {
+        appendEl(siteIn, 'option', { value: spec.siteId, text: spec.siteId });
+      }
+      siteIn.value = spec.siteId ?? '';
       form.append(siteIn);
 
       appendEl(form, 'label', { text: 'Recovery Site' });
-      const recIn = appendEl(form, 'input', { type: 'text', value: spec.recoverySiteId ?? '' });
+      const recIn = appendEl(form, 'select');
+      appendEl(recIn, 'option', { value: '', text: 'None (Expendable)' });
+      const recSiteOpts = [];
+      for (const s of siteList) {
+        if (!s) continue;
+        if (s.type === 'landingZone') {
+          recSiteOpts.push({ value: s.id, text: `LZ · ${s.name}` });
+        } else if (s.type === 'droneship') {
+          recSiteOpts.push({
+            value: s.id,
+            text: `ASDS · ${s.name}${s.positionMode === 'dynamic' ? ' [Dynamic Ocean]' : ''}`,
+          });
+        } else if (
+          (s.type === 'launchPad' || s.type === 'tower')
+          && (s.parts?.includes('catchArms') || s.parts?.includes('catchTower') || s.padStyle === 'mechazilla')
+        ) {
+          recSiteOpts.push({ value: s.id, text: `Tower Catch · ${s.name}` });
+        }
+      }
+      for (const opt of recSiteOpts) appendEl(recIn, 'option', opt);
+      if (spec.recoverySiteId && !recSiteOpts.some((opt) => opt.value === spec.recoverySiteId)) {
+        appendEl(recIn, 'option', { value: spec.recoverySiteId, text: spec.recoverySiteId });
+      }
+      recIn.value = spec.recoverySiteId ?? '';
       form.append(recIn);
 
       appendEl(form, 'label', { text: 'Starting Scenario' });
-      const scenarioIn = appendEl(form, 'select', { value: spec.scenarioId ?? 'pad-ready' });
+      const scenarioIn = appendEl(form, 'select');
       for (const sid of ['pad-ready', 'landing-approach', 'orbit', 'apogee', 'entry-interface', 'mid-ascent', 'staging-gate']) {
         appendEl(scenarioIn, 'option', { value: sid, text: sid });
       }
+      scenarioIn.value = spec.scenarioId ?? 'pad-ready';
       form.append(scenarioIn);
 
       appendEl(form, 'label', { text: 'Target Altitude (km)' });
@@ -1275,10 +1774,11 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
       const eccIn = appendEl(form, 'input', { type: 'number', step: 'any', value: String((spec.targetOrbit ?? {}).eccentricity ?? 0) });
       form.append(eccIn);
 
-      const saveBtn = appendEl(form, 'button', {
+      const formActions = appendEl(form, 'div', { class: 'fleet-form-actions' });
+      const saveBtn = appendEl(formActions, 'button', {
         class: 'ui-button ui-small ui-primary', type: 'button', text: 'Save Mission',
       });
-      const delBtn = appendEl(form, 'button', {
+      const delBtn = appendEl(formActions, 'button', {
         class: 'ui-button ui-small ui-danger', type: 'button', text: 'Delete',
       });
 
@@ -1313,7 +1813,7 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
       });
 
       /* Fly This */
-      const flyBtn = appendEl(form, 'button', {
+      const flyBtn = appendEl(formActions, 'button', {
         class: 'ui-button ui-small ui-danger', type: 'button', text: '🚀 Fly This',
       });
       flyBtn.addEventListener('click', () => {
@@ -1349,9 +1849,13 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
       }
     },
     destroy: () => {
+      try { hangarStage?.dispose?.(); } catch { /* ignore */ }
+      hangarStage = null;
+      lastHangarKey = '';
       root.replaceChildren();
       root.classList.remove('fleet-root');
     },
     get currentSlide() { return currentSlide; },
+    get hangarStage() { return hangarStage; },
   });
 }
