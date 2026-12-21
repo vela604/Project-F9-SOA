@@ -110,7 +110,7 @@ export function mountFleetPage({ root, store, sites = null, storage = null, init
 
   const nav = appendEl(root, 'nav', { class: 'fleet-nav' });
   const brand = appendEl(nav, 'div', { class: 'fleet-brand' });
-  appendEl(brand, 'b', { text: 'F9 · Fleet' });
+  appendEl(brand, 'b', { text: 'ZADS · Vehicle Control' });
 
   const slideTabs = appendEl(nav, 'div', { class: 'fleet-tabs' });
   const tabButtons = {};

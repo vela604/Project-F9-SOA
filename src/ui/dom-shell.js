@@ -107,7 +107,7 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     class: 'ui-button ui-small', href: 'index.html', text: 'Home',
   }));
   actions.append(el(topbar, 'a', {
-    class: 'ui-button ui-small', href: 'fleet.html', text: 'Fleet',
+    class: 'ui-button ui-small', href: 'fleet.html', text: 'Vehicle Control',
   }));
   actions.append(el(topbar, 'a', {
     class: 'ui-button ui-small', href: 'components.html', text: 'Components',

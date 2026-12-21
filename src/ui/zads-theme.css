@@ -1,0 +1,366 @@
+/* ============================================================================
+   ZADS Aerospace Command Hub — Unified Design System
+   Dark frosted-glass panels, top-edge sheen, reticle-bracket cards, consistent
+   ZADS topbar and responsive mobile + desktop layout tokens.
+
+   Typography:
+     --zads-font-display : SpaceXFont (embedded via src/ui/zads-font.js) + Michroma
+     --zads-font-sans    : Space Grotesk
+     --zads-font-mono    : JetBrains Mono
+     --zads-font-tech    : Michroma
+   ============================================================================ */
+
+:root {
+  /* palette */
+  --zads-bg: #04060b;
+  --zads-bg-2: #070b14;
+  --zads-ink: #e9f1fb;
+  --zads-text: #dbe6f5;
+  --zads-dim: #7f92ad;
+  --zads-faint: #4b5d78;
+  --zads-ice: #dff4ff;
+  --zads-cyan: #35d6ff;
+  --zads-cyan-soft: rgba(53, 214, 255, 0.14);
+  --zads-green: #4ade80;
+  --zads-green-soft: rgba(74, 222, 128, 0.14);
+  --zads-amber: #ffd23f;
+  --zads-orange: #ff9248;
+  --zads-orange-soft: rgba(255, 146, 72, 0.14);
+  --zads-purple: #a78bfa;
+  --zads-danger: #ff5f7e;
+
+  /* frosted glass */
+  --zads-glass: rgba(9, 16, 30, 0.56);
+  --zads-glass-strong: rgba(8, 13, 24, 0.78);
+  --zads-glass-soft: rgba(14, 23, 42, 0.38);
+  --zads-border: rgba(255, 255, 255, 0.11);
+  --zads-border-strong: rgba(53, 214, 255, 0.34);
+  --zads-sheen: rgba(255, 255, 255, 0.34);
+  --zads-shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
+  --zads-shadow-soft: 0 8px 28px rgba(0, 0, 0, 0.34);
+  --zads-blur: 14px;
+
+  /* typography */
+  --zads-font-display: 'SpaceXFont', 'Michroma', 'Space Grotesk', system-ui, sans-serif;
+  --zads-font-tech: 'Michroma', 'Space Grotesk', system-ui, sans-serif;
+  --zads-font-sans: 'Space Grotesk', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --zads-font-mono: 'JetBrains Mono', 'Share Tech Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+
+  /* layout tokens */
+  --zads-topbar-h: 62px;
+  --zads-shell-max: 1240px;
+  --zads-gutter: clamp(18px, 4vw, 56px);
+  --zads-radius: 16px;
+  --zads-radius-sm: 10px;
+  --zads-gap: clamp(14px, 2.2vw, 24px);
+  --zads-reticle: 14px;
+  --zads-reticle-color: rgba(53, 214, 255, 0.72);
+  --zads-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html {
+  margin: 0;
+  padding: 0;
+  background: var(--zads-bg);
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--zads-bg);
+  color: var(--zads-text);
+  font-family: var(--zads-font-sans);
+  line-height: 1.55;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+a { color: inherit; text-decoration: none; }
+button { font: inherit; }
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--zads-cyan);
+  outline-offset: 3px;
+}
+
+::selection { background: rgba(53, 214, 255, 0.32); color: #fff; }
+
+/* ── Shared glass panel ─────────────────────────────────────────────────── */
+
+.zads-glass {
+  position: relative;
+  background: var(--zads-glass);
+  border: 1px solid var(--zads-border);
+  border-radius: var(--zads-radius);
+  -webkit-backdrop-filter: blur(var(--zads-blur)) saturate(150%);
+          backdrop-filter: blur(var(--zads-blur)) saturate(150%);
+  box-shadow: var(--zads-shadow);
+}
+
+/* top-edge sheen + hairline rim */
+.zads-glass::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--zads-sheen), transparent);
+  pointer-events: none;
+}
+
+.zads-glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.015) 42%, rgba(255, 255, 255, 0.06));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* ── Reticle-bracket cards ─────────────────────────────────────────────── */
+
+.zads-reticle {
+  --zads-reticle-color: rgba(53, 214, 255, 0.72);
+  position: relative;
+  background-image:
+    linear-gradient(var(--zads-reticle-color), var(--zads-reticle-color)),
+    linear-gradient(var(--zads-reticle-color), var(--zads-reticle-color)),
+    linear-gradient(var(--zads-reticle-color), var(--zads-reticle-color)),
+    linear-gradient(var(--zads-reticle-color), var(--zads-reticle-color)),
+    linear-gradient(var(--zads-reticle-color), var(--zads-reticle-color)),
+    linear-gradient(var(--zads-reticle-color), var(--zads-reticle-color)),
+    linear-gradient(var(--zads-reticle-color), var(--zads-reticle-color)),
+    linear-gradient(var(--zads-reticle-color), var(--zads-reticle-color));
+  background-repeat: no-repeat;
+  background-size:
+    var(--zads-reticle) 1.5px, 1.5px var(--zads-reticle),
+    var(--zads-reticle) 1.5px, 1.5px var(--zads-reticle),
+    var(--zads-reticle) 1.5px, 1.5px var(--zads-reticle),
+    var(--zads-reticle) 1.5px, 1.5px var(--zads-reticle);
+  background-position:
+    left top, left top,
+    right top, right top,
+    left bottom, left bottom,
+    right bottom, right bottom;
+}
+
+/* ── Light-sweep hover treatment ───────────────────────────────────────── */
+
+.zads-sweep {
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.zads-sweep::after {
+  content: '';
+  position: absolute;
+  inset: -40% -20%;
+  z-index: 0;
+  background: linear-gradient(105deg, transparent 35%, rgba(223, 244, 255, 0.16) 50%, transparent 65%);
+  transform: translateX(-120%);
+  transition: transform 0.9s var(--zads-ease);
+  pointer-events: none;
+}
+
+.zads-sweep:hover::after,
+.zads-sweep:focus-visible::after {
+  transform: translateX(120%);
+}
+
+/* ── Consistent ZADS topbar ────────────────────────────────────────────── */
+
+.zads-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  height: var(--zads-topbar-h);
+  padding: 0 var(--zads-gutter);
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 3vw, 36px);
+  background: linear-gradient(180deg, rgba(4, 7, 13, 0.88), rgba(4, 7, 13, 0.58));
+  border-bottom: 1px solid var(--zads-border);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+          backdrop-filter: blur(16px) saturate(150%);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.35);
+}
+
+.zads-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--zads-font-display);
+  font-size: 21px;
+  letter-spacing: 0.16em;
+  color: #fff;
+  text-shadow: 0 0 22px rgba(53, 214, 255, 0.45);
+  white-space: nowrap;
+}
+
+.zads-brand-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--zads-cyan);
+  box-shadow: 0 0 12px var(--zads-cyan);
+}
+
+.zads-nav {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: clamp(6px, 1.6vw, 18px);
+  font-family: var(--zads-font-mono);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.zads-nav a {
+  position: relative;
+  padding: 9px 10px;
+  color: var(--zads-dim);
+  white-space: nowrap;
+  transition: color 0.2s;
+}
+
+.zads-nav a::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 4px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--zads-cyan), transparent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.3s var(--zads-ease);
+}
+
+.zads-nav a:hover,
+.zads-nav a:focus-visible { color: var(--zads-ice); }
+.zads-nav a:hover::after,
+.zads-nav a:focus-visible::after { transform: scaleX(1); }
+
+/* ── Buttons ───────────────────────────────────────────────────────────── */
+
+.zads-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 12px 20px;
+  border-radius: 10px;
+  border: 1px solid var(--zads-border);
+  background: var(--zads-glass-soft);
+  color: var(--zads-ink);
+  font-family: var(--zads-font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  overflow: hidden;
+  -webkit-backdrop-filter: blur(10px);
+          backdrop-filter: blur(10px);
+  transition: border-color 0.2s, transform 0.2s, background 0.2s, box-shadow 0.2s;
+}
+
+.zads-btn:hover {
+  border-color: var(--zads-border-strong);
+  background: rgba(53, 214, 255, 0.1);
+  transform: translateY(-1px);
+}
+
+.zads-btn-primary {
+  border-color: rgba(53, 214, 255, 0.55);
+  background: linear-gradient(135deg, rgba(53, 214, 255, 0.24), rgba(53, 214, 255, 0.08));
+  color: #fff;
+  box-shadow: 0 0 26px rgba(53, 214, 255, 0.18);
+}
+
+.zads-btn-primary:hover {
+  background: linear-gradient(135deg, rgba(53, 214, 255, 0.34), rgba(53, 214, 255, 0.12));
+  box-shadow: 0 0 34px rgba(53, 214, 255, 0.3);
+}
+
+/* ── Ambient overlays ──────────────────────────────────────────────────── */
+
+.zads-scanlines {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.022) 0 1px, transparent 1px 3px),
+    radial-gradient(120% 90% at 50% 45%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+  mix-blend-mode: normal;
+}
+
+/* ── Layout helpers ────────────────────────────────────────────────────── */
+
+.zads-shell {
+  width: min(100%, var(--zads-shell-max));
+  margin: 0 auto;
+  padding: 0 var(--zads-gutter);
+}
+
+.zads-kicker {
+  font-family: var(--zads-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--zads-cyan);
+}
+
+.zads-section-title {
+  margin: 6px 0 0;
+  font-family: var(--zads-font-tech);
+  font-size: clamp(20px, 3vw, 32px);
+  line-height: 1.18;
+  letter-spacing: 0.04em;
+  color: #fff;
+}
+
+.zads-muted { color: var(--zads-dim); }
+
+@media (max-width: 760px) {
+  :root {
+    --zads-topbar-h: 56px;
+    --zads-radius: 13px;
+    --zads-reticle: 11px;
+  }
+  .zads-brand { font-size: 17px; letter-spacing: 0.12em; }
+  .zads-nav { font-size: 10px; gap: 2px; }
+  .zads-nav a { padding: 8px 6px; }
+  .zads-nav .zads-nav-long { display: none; }
+}
+
+@media (max-width: 520px) {
+  .zads-brand-dot { display: none; }
+  .zads-nav { font-size: 9px; letter-spacing: 0.03em; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -14,6 +14,7 @@ import { createRenderEngine } from '../../src/render/scene.js';
 import { buildVehicleMesh } from '../../src/render/vehicle-mesh.js';
 import { createPlumeManager } from '../../src/render/plume.js';
 import { createSceneryManager } from '../../src/render/scenery.js';
+import { createShowcaseStage } from '../../src/render/showcase-stage.js';
 import { resolveQuality } from '../../src/render/quality.js';
 import { createHullTextures, createEarthTextures, createCloudTexture } from '../../src/render/textures.js';
 import { createFleetStore, loadLaunchHandoff, createControllerFromHandoff } from '../../src/ui/fleet/mission-store.js';
@@ -451,4 +452,62 @@ test('S22 M1 end-to-end: fleet handoff launches, quicksave/quickload is bit-iden
   } finally {
     engine.dispose();
   }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 6. ZADS hub showcase: one scene builds all 3 launch bases, switches cleanly and disposes.
+
+test('S22 ZADS showcase: builds LC-39A, Pad 39A-H and Starbase Pad A in one scene, switches and disposes', () => {
+  const stage = createShowcaseStage({
+    THREE,
+    canvas: null,
+    data: DATA,
+    structures: DATA.structures,
+    activeBase: 'lc-39a',
+    autoStart: false,
+    reducedMotion: true,
+  });
+
+  try {
+    const bases = stage.listBases();
+    assert.deepEqual(bases.map((base) => base.id), ['lc-39a', 'pad-39a-h', 'starbase-a']);
+    assert.ok(bases[0].hasVehicleRig, 'LC-39A uses the live f9b5 mesh rig');
+    assert.ok(bases[1].hasVehicleRig, 'Pad 39A-H uses the live fh mesh rig');
+    assert.equal(bases[2].hasVehicleRig, false, 'Starbase Pad A is a procedural Starship/Super Heavy');
+
+    const names = (id) => {
+      const found = [];
+      stage.getBaseGroup(id).traverse((node) => { if (node.name) found.push(node.name); });
+      return found;
+    };
+    const lcNames = names('lc-39a');
+    assert.ok(lcNames.includes('lightning-mast'), 'LC-39A has lightning masts');
+    assert.ok(lcNames.includes('transporter-erector'), 'LC-39A has a strongback');
+    const sbNames = names('starbase-a');
+    for (const name of ['orbital-launch-mount', 'super-heavy-booster', 'starship-upper-stage', 'mechazilla-tower', 'starship-aft-flap']) {
+      assert.ok(sbNames.includes(name), `Starbase Pad A has ${name}`);
+    }
+
+    for (const id of ['pad-39a-h', 'starbase-a', 'lc-39a']) {
+      assert.equal(stage.setActiveBase(id), true, `switch to ${id}`);
+      assert.equal(stage.getActiveBase(), id);
+      for (const other of ['lc-39a', 'pad-39a-h', 'starbase-a']) {
+        assert.equal(stage.getBaseGroup(other).visible, other === id, `${other} visibility with ${id} active`);
+      }
+      stage.update(0.016);
+      assert.equal(stage.getState().activeBase, id);
+    }
+
+    stage.orbitBy(30, -10);
+    stage.update(0.016);
+    assert.ok(Number.isFinite(stage.getState().orbit.theta), 'orbit theta stays finite');
+    assert.equal(stage.render(), true, 'the single renderer renders the shared scene');
+    assert.equal(stage.setActiveBase('does-not-exist'), false, 'unknown base ids are rejected');
+  } finally {
+    stage.dispose();
+  }
+
+  assert.equal(stage.getState().disposed, true, 'stage marks itself disposed');
+  assert.doesNotThrow(() => stage.dispose(), 'dispose is idempotent');
+  assert.equal(stage.setActiveBase('lc-39a'), false, 'disposed stage refuses switches');
 });

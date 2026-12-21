@@ -105,7 +105,7 @@ export function mountMinimalShell({
   const showoffBtn = appendEl(controls, 'button', { class: 'minimal-btn', type: 'button', text: 'Showoff' });
   const hudBtn = appendEl(controls, 'button', { class: 'minimal-btn', type: 'button', text: 'HUD' });
   appendEl(controls, 'a', { class: 'minimal-btn minimal-link', href: 'sim-full.html', text: 'Control Room' });
-  appendEl(controls, 'a', { class: 'minimal-btn minimal-link', href: 'fleet.html', text: 'Fleet' });
+  appendEl(controls, 'a', { class: 'minimal-btn minimal-link', href: 'fleet.html', text: 'Vehicle Control' });
 
   const statusEl = appendEl(top, 'div', { class: 'minimal-status' });
 

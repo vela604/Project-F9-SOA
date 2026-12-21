@@ -87,7 +87,14 @@
 
     let engine;
     try {
-      engine = createRenderEngine({ THREE, canvas, quality: 'medium', ephemeris, sites });
+      engine = createRenderEngine({
+        THREE,
+        canvas,
+        quality: 'medium',
+        ephemeris,
+        sites,
+        earthTextureUrl: '../data/textures/earth-day.jpg',
+      });
     } catch (error) {
       document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;inset:60px 10px auto;z-index:99;color:#ff8787;white-space:pre-wrap">${String(error?.message ?? error)}</pre>`);
       throw error;
