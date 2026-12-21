@@ -4,12 +4,15 @@
 // Everything runs headless on the shared zero-dependency Three.js stub. Procedural canvas textures
 // fall back to `null` without a DOM, so the geometry/anatomy assertions are deterministic.
 import { test, assert } from '../harness.mjs';
+import { readFileSync } from 'node:fs';
 import { AIR, TICKS } from '../../src/config/constants.js';
 import { hashState } from '../../src/sim/state.js';
 import { createScenario } from '../../src/sim/scenarios.js';
 import { loadSitesFile } from '../../src/sim/runner-node.js';
 import { buildOne, loadVehicleData } from '../vehicle/vehicle-data.mjs';
 import { createEphemeris } from '../../src/world/ephemeris.js';
+import { createSitesRegistry } from '../../src/world/sites.js';
+import { loadSitesData, createGroundStore, SITES_STORAGE_KEY } from '../../src/world/sites-store.js';
 import { createRenderEngine } from '../../src/render/scene.js';
 import { buildVehicleMesh } from '../../src/render/vehicle-mesh.js';
 import { createPlumeManager } from '../../src/render/plume.js';
@@ -17,6 +20,8 @@ import { createSceneryManager } from '../../src/render/scenery.js';
 import { createShowcaseStage } from '../../src/render/showcase-stage.js';
 import { createComponentStage } from '../../src/render/component-stage.js';
 import { createHangarStage } from '../../src/render/hangar-stage.js';
+import { createPadStage } from '../../src/render/pad-stage.js';
+import { mountBasesPage } from '../../src/ui/bases/bases-shell.js';
 import { resolveQuality } from '../../src/render/quality.js';
 import { createHullTextures, createEarthTextures, createCloudTexture } from '../../src/render/textures.js';
 import { createFleetStore, loadLaunchHandoff, createControllerFromHandoff } from '../../src/ui/fleet/mission-store.js';
@@ -500,6 +505,17 @@ test('S22 ZADS showcase: builds LC-39A, Pad 39A-H and Starbase Pad A in one scen
       assert.equal(stage.getState().activeBase, id);
     }
 
+    stage.setLightMode('bright');
+    assert.equal(stage.getLightMode(), 'bright');
+    assert.equal(stage.getState().lightMode, 'bright');
+    assert.equal(stage.getState().activePadLights, 0, 'bright mode keeps active pad floodlights off');
+    stage.setLightMode('night');
+    assert.equal(stage.getLightMode(), 'night');
+    assert.equal(stage.getState().lightMode, 'night');
+    assert.ok(stage.getState().activePadLights > 0, 'night mode activates the active base floodlights');
+    stage.setLightMode('studio');
+    assert.equal(stage.getState().lightMode, 'studio');
+
     stage.orbitBy(30, -10);
     stage.update(0.016);
     assert.ok(Number.isFinite(stage.getState().orbit.theta), 'orbit theta stays finite');
@@ -711,4 +727,577 @@ test('S22 ZADS hangar: real f9b5 + fh mount, articulate, split fairing, explode,
   assert.equal(stage.getState().disposed, true, 'stage marks itself disposed');
   assert.doesNotThrow(() => stage.dispose(), 'dispose is idempotent');
   assert.equal(stage.setVehicle({ assembly: f9.assembly }).disposed, true, 'disposed stage refuses remounts');
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 9. ZADS Ground Control store: presets, dynamic ASDS snapping, persistence, guards and JSON round-trip.
+
+test('S22 ZADS Ground Control store: presets, dynamic ASDS placement, persistence, guards and JSON round-trip', () => {
+  const baseData = JSON.parse(readFileSync(new URL('../../data/sites.json', import.meta.url), 'utf8'));
+  const backing = new Map();
+  const storage = {
+    getItem(key) { return backing.has(key) ? backing.get(key) : null; },
+    setItem(key, value) { backing.set(key, String(value)); },
+    removeItem(key) { backing.delete(key); },
+  };
+  const events = [];
+  const store = createGroundStore({ baseData, storage });
+  const unsubscribe = store.subscribe((event) => events.push(event.type));
+  try {
+    assert.equal(store.storageKey, SITES_STORAGE_KEY);
+    const baseCount = store.listSites().length;
+    const strong = store.createSiteFromPreset('strongbackPad');
+    const mech = store.createSiteFromPreset('mechazillaPad');
+    const lz = store.createSiteFromPreset('landingZone');
+    const ship = store.createSiteFromPreset('droneship');
+
+    assert.ok(strong.id.startsWith('pad-'), `strongback id ${strong.id}`);
+    assert.equal(strong.type, 'launchPad');
+    assert.equal(strong.padStyle, 'strongback');
+    assert.equal(strong.custom, true);
+    assert.ok(mech.id.startsWith('mechazilla-'), `mechazilla id ${mech.id}`);
+    assert.equal(mech.padStyle, 'mechazilla');
+    assert.ok(mech.parts.includes('catchTower') && mech.parts.includes('catchArms'));
+    assert.ok(lz.id.startsWith('lz-'), `LZ id ${lz.id}`);
+    assert.equal(lz.type, 'landingZone');
+    assert.ok(ship.id.startsWith('asds-'), `ASDS id ${ship.id}`);
+    assert.equal(ship.type, 'droneship');
+    assert.equal(ship.positionMode, 'dynamic');
+    assert.equal(ship.oceanAreaId, baseData.oceanAreas[0].id);
+    assert.ok(Math.abs(ship.lat - baseData.oceanAreas[0].lat) < 1e-9, 'dynamic ship spawns at zone center lat');
+    assert.ok(Math.abs(ship.lon - baseData.oceanAreas[0].lon) < 1e-9, 'dynamic ship spawns at zone center lon');
+    assert.equal(store.listSites('launchPad').length, 5, '3 shipped pads + strongback + mechazilla');
+    assert.equal(store.listSites('droneship').length, 2, 'shipped ship + new ASDS');
+
+    // Dynamic smart placement: coords outside every ocean area snap to the selected zone center.
+    const area = baseData.oceanAreas[0];
+    const snapped = store.saveSite({
+      ...ship,
+      id: 'asds-snapped',
+      lat: 10,
+      lon: 10,
+      positionMode: 'dynamic',
+      oceanAreaId: area.id,
+    });
+    assert.equal(snapped.positionMode, 'dynamic');
+    assert.ok(Math.abs(snapped.lat - area.lat) < 1e-9, `snapped lat ${snapped.lat}`);
+    assert.ok(Math.abs(snapped.lon - area.lon) < 1e-9, `snapped lon ${snapped.lon}`);
+
+    // Persisted storage reloads through loadSitesData and passes createSitesRegistry.
+    assert.equal(backing.has(SITES_STORAGE_KEY), true);
+    const loaded = loadSitesData(baseData, storage);
+    assert.equal(loaded.sites.length, baseCount + 5);
+    const reg = createSitesRegistry(loaded);
+    assert.equal(reg.get(mech.id).padStyle, 'mechazilla');
+    assert.equal(reg.get(strong.id).padStyle, 'strongback');
+    assert.equal(reg.get(lz.id).type, 'landingZone');
+    assert.equal(reg.get(ship.id).positionMode, 'dynamic');
+    assert.equal(reg.get(snapped.id).oceanAreaId, area.id);
+    assert.equal(reg.get(snapped.id).positionMode, 'dynamic');
+    assert.ok(events.length >= 5, 'store notifies subscribers on mutations');
+
+    // Corrupt or invalid override storage falls back safely to the shipped defaults.
+    backing.set(SITES_STORAGE_KEY, '{not valid json');
+    assert.equal(loadSitesData(baseData, storage).sites.length, baseData.sites.length);
+    backing.set(SITES_STORAGE_KEY, JSON.stringify({ schema: 1, sites: [{ id: 'bad' }] }));
+    assert.equal(loadSitesData(baseData, storage).sites.length, baseData.sites.length);
+
+    // Ocean zone CRUD + orphan droneship deletion guard.
+    const addedZone = store.saveOceanArea({
+      id: 'ocean-pacific', name: 'Pacific Test', lat: 20, lon: -150, radius: 400000,
+    });
+    assert.equal(store.listOceanAreas().length, 2);
+    assert.equal(store.listOceanAreas()[1].name, addedZone.name);
+    assert.equal(store.listOceanAreas()[1].radius, 400000);
+    assert.throws(() => store.deleteOceanArea(area.id), /orphan|outside/, 'deleting a zone containing droneships is blocked');
+    assert.equal(store.deleteOceanArea('ocean-pacific').id, 'ocean-pacific');
+
+    // Last launch pad deletion is protected.
+    store.deleteSite(strong.id);
+    store.deleteSite('launch-fh-fl');
+    store.deleteSite('launch-starship-tx');
+    store.deleteSite(mech.id);
+    assert.throws(() => store.deleteSite('launch-f9-fl'), /last launch pad/);
+    assert.equal(store.listSites('launchPad').length, 1);
+
+    // JSON export/import round-trips and rejects invalid payloads.
+    const exported = store.exportJson();
+    const otherBacking = new Map();
+    const otherStorage = {
+      getItem(key) { return otherBacking.get(key) ?? null; },
+      setItem(key, value) { otherBacking.set(key, String(value)); },
+      removeItem(key) { otherBacking.delete(key); },
+    };
+    const other = createGroundStore({ baseData, storage: otherStorage });
+    const imported = other.importJson(exported);
+    assert.equal(imported.sites.length, store.listSites().length);
+    assert.equal(other.listSites().length, store.listSites().length);
+    assert.throws(() => other.importJson('{"schema": 1, "sites": [{}]}'), /sites\[0\]/);
+    assert.throws(() => other.importJson('not-json'), /invalid JSON/);
+
+    // Reset restores shipped defaults and clears persisted state.
+    const reset = store.resetDefaults();
+    assert.equal(reset.sites.length, baseData.sites.length);
+    assert.equal(backing.has(SITES_STORAGE_KEY), false);
+    assert.equal(store.listSites().length, baseData.sites.length);
+  } finally {
+    unsubscribe();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 10. ZADS Ground Control 3D stage: all four ground asset types, live controls and idempotent dispose.
+
+test('S22 ZADS Ground Control 3D stage: strongback, Mechazilla, LZ and dynamic ASDS render, control and dispose', () => {
+  const stage = createPadStage({ THREE, canvas: null, autoStart: false, reducedMotion: true });
+  const samples = [
+    {
+      entry: {
+        id: 'pad-strong', name: 'Strongback Pad', type: 'launchPad', padStyle: 'strongback',
+        lat: 28.562, lon: -80.577, alt: 5, heading: 90,
+        parts: ['tower', 'strongback', 'clamps', 'flameTrench'], compatibleVehicles: ['f9b5'],
+      },
+      assetType: 'strongback', padStyle: 'strongback', positionMode: 'fixed', dynamic: false,
+    },
+    {
+      entry: {
+        id: 'pad-mech', name: 'Mechazilla Pad', type: 'launchPad', padStyle: 'mechazilla',
+        lat: 25.997, lon: -97.157, alt: 3, heading: 95,
+        parts: ['launchMount', 'catchTower', 'catchArms'], compatibleVehicles: ['starship'],
+      },
+      assetType: 'mechazilla', padStyle: 'mechazilla', positionMode: 'fixed', dynamic: false,
+    },
+    {
+      entry: {
+        id: 'lz-test', name: 'Test LZ', type: 'landingZone',
+        lat: 28.486, lon: -80.544, alt: 3, heading: 0,
+        parts: ['landingPad'], compatibleVehicles: ['f9b5', 'fh'],
+      },
+      assetType: 'landingZone', padStyle: null, positionMode: 'fixed', dynamic: false,
+    },
+    {
+      entry: {
+        id: 'asds-dyn', name: 'Dynamic ASDS', type: 'droneship', positionMode: 'dynamic',
+        oceanAreaId: 'ocean-atlantic-west', lat: 31, lon: -75, alt: 0, heading: 90,
+        parts: ['deck', 'thrusters', 'octagrabber'], compatibleVehicles: ['f9b5'],
+      },
+      assetType: 'droneship', padStyle: null, positionMode: 'dynamic', dynamic: true,
+    },
+    {
+      entry: {
+        id: 'asds-fix', name: 'Fixed ASDS', type: 'droneship', positionMode: 'fixed',
+        oceanAreaId: 'ocean-atlantic-west', lat: 31.2, lon: -75.2, alt: 0, heading: 45,
+        parts: ['deck', 'thrusters', 'octagrabber'], compatibleVehicles: ['f9b5'],
+      },
+      assetType: 'droneship', padStyle: null, positionMode: 'fixed', dynamic: false,
+    },
+  ];
+
+  let firstDispose = null;
+  try {
+    for (const sample of samples) {
+      const state = stage.setSite(sample.entry);
+      assert.equal(state.assetType, sample.assetType, `${sample.entry.id} asset type`);
+      assert.equal(state.padStyle, sample.padStyle, `${sample.entry.id} pad style`);
+      assert.equal(state.positionMode, sample.positionMode, `${sample.entry.id} position mode`);
+      assert.equal(state.dynamicStationing, sample.dynamic, `${sample.entry.id} dynamic stationing flag`);
+      assert.equal(state.hasRadarRing, sample.dynamic, `${sample.entry.id} radar ring visibility`);
+      assert.equal(state.hasRenderer, true, 'single stub WebGLRenderer is created');
+      assert.ok(state.meshCount > 0, `${sample.entry.id} builds ground geometry`);
+      assert.equal(state.compass.ticks, 36, `${sample.entry.id} heading compass has 36 ticks`);
+      assert.ok(
+        Math.abs(state.headingRad - (sample.entry.heading * Math.PI) / 180) < 1e-9,
+        `${sample.entry.id} heading converts from degrees`,
+      );
+      assert.equal(state.wireframe, false);
+      assert.equal(state.autoSpin, false);
+    }
+
+    // Controls update state cleanly and invalid modes are ignored.
+    assert.equal(stage.setLightMode('bright').lightMode, 'bright');
+    assert.equal(stage.setLightMode('dim').lightMode, 'dim');
+    assert.equal(stage.setLightMode('studio').lightMode, 'studio');
+    assert.equal(stage.setLightMode('neon').lightMode, 'studio');
+    assert.equal(stage.setWireframe(true).wireframe, true);
+    assert.equal(stage.setWireframe(false).wireframe, false);
+    assert.equal(stage.setAutoSpin(true).autoSpin, true);
+
+    stage.orbitBy(24, -12);
+    stage.zoomBy(-0.25);
+    for (let i = 0; i < 8; i += 1) stage.update(0.016);
+    const moved = stage.getState();
+    assert.ok(moved.frameCount >= 8, 'update(dt) advances the stage simulation');
+    assert.ok(Number.isFinite(moved.orbit.theta) && Number.isFinite(moved.orbit.radius), 'orbit stays finite');
+    const beforeReset = moved.orbit.radius;
+    const reset = stage.resetCamera();
+    assert.ok(Number.isFinite(reset.orbit.radius) && reset.orbit.radius > 0, 'resetCamera restores a home view');
+    assert.notEqual(reset.orbit.radius, beforeReset, 'resetCamera returns toward the preset radius');
+
+    assert.equal(stage.render(), true, 'the stage renders on its single renderer');
+    assert.ok(stage.renderer.renderCount >= 1, 'WebGLRenderer.render() is invoked');
+    assert.deepEqual(stage.resize(1024, 640), { width: 1024, height: 640 });
+    assert.equal(stage.getState().assetType, 'droneship');
+  } finally {
+    firstDispose = stage.dispose();
+  }
+
+  assert.equal(firstDispose, true, 'first dispose reports true');
+  assert.equal(stage.getState().disposed, true, 'stage marks itself disposed');
+  assert.doesNotThrow(() => stage.dispose(), 'dispose is idempotent');
+  assert.equal(stage.dispose(), false, 'repeat dispose returns false');
+  assert.equal(stage.render(), false, 'disposed stage refuses rendering');
+  assert.equal(stage.setSite(samples[0].entry).disposed, true, 'disposed stage refuses remounts');
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 11. ZADS Ground Control UI shell: 4 tabs, preset CRUD, dynamic ASDS info, stage wiring and destroy.
+
+test('S22 ZADS Ground Control UI shell: mounts 4 tabs, creates presets, persists and destroys', () => {
+  const baseData = JSON.parse(readFileSync(new URL('../../data/sites.json', import.meta.url), 'utf8'));
+  const backing = new Map();
+  const storage = {
+    getItem(key) { return backing.has(key) ? backing.get(key) : null; },
+    setItem(key, value) { backing.set(key, String(value)); },
+    removeItem(key) { backing.delete(key); },
+  };
+  const store = createGroundStore({ baseData, storage });
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const shell = mountBasesPage({ root, store, THREE });
+  const buttonByText = (label) => {
+    const found = root.querySelectorAll('button').find((button) => button.textContent.trim() === label);
+    assert.ok(found, `button "${label}" exists`);
+    return found;
+  };
+  try {
+    const tabs = root.querySelectorAll('.bases-tab');
+    assert.equal(tabs.length, 4, 'four Ground Control category tabs');
+    assert.deepEqual(
+      tabs.map((tab) => tab.textContent),
+      ['Launch Pads', 'Landing Zones', 'ASDS Droneships', 'Ocean Zones'],
+    );
+    const links = root.querySelectorAll('a');
+    assert.ok(links.some((link) => link.href === 'bases.html' && link.classList.contains('active')));
+    assert.ok(links.some((link) => link.href === 'index.html'), 'brand links home');
+    assert.ok(links.some((link) => link.href === 'fleet.html'), 'Vehicle Control link');
+    assert.equal(shell.getState().hasStage, true, 'live 3D pad stage mounted');
+    assert.equal(shell.getState().activeTab, 'launchPads');
+    const basePads = store.listSites('launchPad').length;
+    const baseLzs = store.listSites('landingZone').length;
+    const baseShips = store.listSites('droneship').length;
+    const baseZones = store.listOceanAreas().length;
+
+    // Strongback + Mechazilla quick-create presets.
+    buttonByText('+ Falcon Strongback Pad').click();
+    assert.equal(store.listSites('launchPad').length, basePads + 1, 'strongback pad created');
+    const strong = store.listSites('launchPad').at(-1);
+    assert.equal(strong.padStyle, 'strongback');
+    assert.equal(strong.custom, true);
+    buttonByText('+ Mechazilla Catch Tower').click();
+    assert.equal(store.listSites('launchPad').length, basePads + 2, 'mechazilla tower created');
+    const mech = store.listSites('launchPad').at(-1);
+    assert.equal(mech.padStyle, 'mechazilla');
+    assert.ok(mech.parts.includes('catchArms'));
+    assert.equal(shell.getState().selection.launchPads, mech.id, 'new preset becomes selected');
+    assert.equal(root.querySelectorAll('.bases-item').length, basePads + 2, 'all pads listed');
+    assert.equal(shell.padStage.getState().assetType, 'mechazilla', '3D stage follows selected pad');
+    assert.ok(root.querySelectorAll('.bases-field-caption').some((node) => node.textContent.includes('contact plane')), 'contact height helper caption rendered');
+    assert.ok(root.textContent.includes('Contact / Catch Height'), 'contact height input rendered');
+    assert.ok(root.textContent.includes('+82.0 m AGL (85.0 m MSL)'), 'contact/catch KPI shows Mechazilla catch height');
+
+    // Switch to Landing Zones and add one.
+    tabs.find((tab) => tab.textContent === 'Landing Zones').click();
+    assert.equal(shell.getState().activeTab, 'landingZones');
+    buttonByText('+ New Landing Zone').click();
+    assert.equal(store.listSites('landingZone').length, baseLzs + 1, 'landing zone created');
+    assert.equal(shell.padStage.getState().assetType, 'landingZone', '3D stage follows selected LZ');
+
+    // ASDS droneship: dynamic ocean mode info badge and stage radar ring.
+    tabs.find((tab) => tab.textContent === 'ASDS Droneships').click();
+    assert.equal(shell.getState().activeTab, 'droneships');
+    buttonByText('+ New ASDS Droneship').click();
+    assert.equal(store.listSites('droneship').length, baseShips + 1, 'ASDS droneship created');
+    const ship = store.listSites('droneship').at(-1);
+    assert.equal(ship.positionMode, 'dynamic');
+    assert.ok(ship.oceanAreaId, 'dynamic ASDS attached to an ocean recovery zone');
+    assert.equal(ship.custom, true);
+    const info = root.querySelectorAll('div').find((node) => node.dataset?.role === 'dynamic-info');
+    assert.ok(info, 'dynamic ocean mission guidance info badge is rendered');
+    assert.notEqual(info.style.display, 'none');
+    assert.equal(shell.padStage.getState().assetType, 'droneship');
+    assert.equal(shell.padStage.getState().dynamicStationing, true);
+    assert.equal(shell.padStage.getState().hasRadarRing, true, 'dynamic ASDS shows radar ring');
+
+    // Ocean zone add via programmatic tab switch: auto-switches to Earth View.
+    assert.equal(shell.setTab('oceanZones'), true);
+    assert.equal(shell.setTab('not-a-tab'), false);
+    assert.equal(shell.getState().viewMode, 'earth', 'Ocean Zones tab auto-switches to Earth View');
+    assert.equal(shell.padStage.getState().viewMode, 'earth', 'pad stage enters earth view mode');
+    assert.ok(shell.padStage.getState().globeMarkers >= store.listSites().length + store.listOceanAreas().length, 'globe renders pins + ocean caps');
+    assert.ok(buttonByText('🏗 Asset 3D'), 'Asset 3D view toggle exists');
+    assert.ok(buttonByText('🌍 Earth View'), 'Earth View toggle exists');
+    assert.ok(root.textContent.includes('Ocean Surface (0 m)'), 'ocean zone KPI shows Ocean Surface');
+    buttonByText('+ New Ocean Zone').click();
+    assert.equal(store.listOceanAreas().length, baseZones + 1, 'ocean recovery zone created');
+
+    // Stage controls toggle through the UI buttons.
+    buttonByText('Wire').click();
+    assert.equal(shell.getState().wireframe, true);
+    buttonByText('🌙 Night').click();
+    assert.equal(shell.getState().lightMode, 'night');
+    assert.equal(shell.padStage.getState().lightMode, 'night');
+    assert.equal(shell.getState().hasStage, true);
+    assert.ok(buttonByText('☀ Studio'), 'Studio light button exists');
+    assert.ok(buttonByText('☀ Bright'), 'Bright light button exists');
+    assert.ok(!root.querySelectorAll('button').some((button) => button.textContent.trim() === '☾ Dim'), 'Dim button is hidden from UI');
+
+    // Persisted overrides are visible to loadSitesData (SSOT shared with fleet/sim pages).
+    const loaded = createSitesRegistry(loadSitesData(baseData, storage));
+    assert.equal(loaded.get(mech.id).padStyle, 'mechazilla');
+    assert.equal(loaded.get(ship.id).positionMode, 'dynamic');
+    assert.equal(loaded.get(ship.id).oceanAreaId, ship.oceanAreaId);
+  } finally {
+    shell.destroy();
+  }
+  assert.equal(root.children.length, 0, 'destroy clears the mounted shell');
+  assert.equal(root.classList.contains('bases-root'), false, 'destroy removes root class');
+});
+
+
+// ---------------------------------------------------------------------------------------------------
+// 12. [ZADS-3B-UPGRADE] contactAltM / contactElevationM SSOT: defaults, elevation, round-trip & guards.
+
+test('S22 ZADS contactAltM SSOT: defaults, contactElevationM, round-trip persistence and negative rejection', () => {
+  const baseData = JSON.parse(readFileSync(new URL('../../data/sites.json', import.meta.url), 'utf8'));
+  const baseReg = createSitesRegistry(baseData);
+  assert.equal(baseReg.get('launch-f9-fl').contactAltM, 4.5, 'strongback default contactAltM 4.5 m');
+  assert.equal(baseReg.get('launch-fh-fl').contactAltM, 4.5, 'strongback FH default contactAltM 4.5 m');
+  assert.equal(baseReg.get('launch-starship-tx').contactAltM, 82.0, 'mechazilla default contactAltM 82.0 m');
+  assert.equal(baseReg.get('lz-fl-1').contactAltM, 0.5, 'landing zone default contactAltM 0.5 m');
+  assert.equal(baseReg.get('droneship-atlantic').contactAltM, 6.0, 'droneship default contactAltM 6.0 m');
+  for (const id of ['launch-f9-fl', 'launch-starship-tx', 'lz-fl-1', 'droneship-atlantic']) {
+    const site = baseReg.get(id);
+    assert.ok(
+      Math.abs(site.contactElevationM - (site.frame.alt + site.contactAltM)) < 1e-9,
+      `${id} contactElevationM = frame.alt + contactAltM`,
+    );
+  }
+
+  const backing = new Map();
+  const storage = {
+    getItem(key) { return backing.has(key) ? backing.get(key) : null; },
+    setItem(key, value) { backing.set(key, String(value)); },
+    removeItem(key) { backing.delete(key); },
+  };
+  const store = createGroundStore({ baseData, storage });
+  const strong = store.createSiteFromPreset('strongbackPad');
+  const mech = store.createSiteFromPreset('mechazillaPad');
+  const lz = store.createSiteFromPreset('landingZone');
+  const ship = store.createSiteFromPreset('droneship');
+  assert.equal(strong.contactAltM, 4.5);
+  assert.equal(mech.contactAltM, 82.0);
+  assert.equal(lz.contactAltM, 0.5);
+  assert.equal(ship.contactAltM, 6.0);
+
+  // Custom contact height persists through storage and registry reload.
+  const custom = store.saveSite({ ...strong, id: 'pad-custom-contact', contactAltM: 12.5 });
+  assert.equal(custom.contactAltM, 12.5);
+  const reloaded = createSitesRegistry(loadSitesData(baseData, storage));
+  const savedSite = reloaded.get('pad-custom-contact');
+  assert.equal(savedSite.contactAltM, 12.5, 'custom contactAltM round-trips through storage');
+  assert.ok(
+    Math.abs(savedSite.contactElevationM - (savedSite.frame.alt + 12.5)) < 1e-9,
+    'reloaded contactElevationM tracks custom contactAltM',
+  );
+
+  // Zero is valid (surface-level landing pad).
+  const zero = store.saveSite({ ...lz, id: 'lz-zero-contact', contactAltM: 0 });
+  assert.equal(zero.contactAltM, 0);
+
+  // Negative contact heights are rejected by both the registry and the store.
+  assert.throws(
+    () => createSitesRegistry({
+      ...baseData,
+      sites: [{ ...baseData.sites[0], id: 'bad-negative', contactAltM: -1 }],
+    }),
+    /contactAltM/,
+    'registry rejects negative contactAltM',
+  );
+  assert.throws(
+    () => store.saveSite({ ...strong, id: 'pad-bad-negative', contactAltM: -0.1 }),
+    /contactAltM/,
+    'store rejects negative contactAltM',
+  );
+  assert.equal(store.getSite('pad-bad-negative'), null, 'rejected negative save is not committed');
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 13. [ZADS-3B-UPGRADE] Earth globe mode, night floodlights, shadows and contact plane in pad-stage.
+
+test('S22 ZADS Ground Control 3D stage upgrade: Earth globs pins/caps, night lights & shadows, contact plane & Mechazilla carriage', () => {
+  const stage = createPadStage({ THREE, canvas: null, autoStart: false, reducedMotion: true });
+  try {
+    // Defaults and custom contact heights drive the contact-plane ring + Mechazilla carriage.
+    let state = stage.setSite({
+      id: 'pad-strong', name: 'Strongback Pad', type: 'launchPad', padStyle: 'strongback',
+      lat: 28.562, lon: -80.577, alt: 5, heading: 90, parts: ['tower', 'strongback', 'clamps', 'flameTrench'],
+    });
+    assert.equal(state.contactAltM, 4.5);
+    assert.equal(state.contactPlaneY, 4.5, 'strongback default contact plane at 4.5 m');
+
+    state = stage.setSite({
+      id: 'pad-mech', name: 'Mechazilla Pad', type: 'launchPad', padStyle: 'mechazilla',
+      lat: 25.997, lon: -97.157, alt: 3, heading: 95, parts: ['launchMount', 'catchTower', 'catchArms'],
+    });
+    assert.equal(state.contactAltM, 82.0);
+    assert.equal(state.contactPlaneY, 82.0);
+    assert.equal(state.carriageY, 82.0, 'Mechazilla carriage aligns to default catch height');
+
+    state = stage.setSite({
+      id: 'pad-mech-custom', name: 'Mechazilla Custom', type: 'launchPad', padStyle: 'mechazilla',
+      lat: 25.997, lon: -97.157, alt: 3, heading: 95, contactAltM: 65, parts: ['launchMount', 'catchTower', 'catchArms'],
+    });
+    assert.equal(state.contactAltM, 65);
+    assert.equal(state.contactPlaneY, 65, 'contact plane follows custom contactAltM');
+    assert.equal(state.carriageY, 65, 'Mechazilla carriage follows custom catch height');
+
+    state = stage.setSite({
+      id: 'pad-mech-clamp', name: 'Mechazilla High', type: 'launchPad', padStyle: 'mechazilla',
+      lat: 25.997, lon: -97.157, alt: 3, heading: 95, contactAltM: 150, parts: ['launchMount', 'catchTower', 'catchArms'],
+    });
+    assert.equal(state.contactPlaneY, 150, 'contact plane keeps exact contactAltM');
+    assert.equal(state.carriageY, 100, 'Mechazilla carriage is clamped to the 20..100 m catch band');
+
+    state = stage.setSite({
+      id: 'lz-default', name: 'LZ Default', type: 'landingZone',
+      lat: 28.486, lon: -80.544, alt: 3, heading: 0, parts: ['landingPad'],
+    });
+    assert.equal(state.contactAltM, 0.5);
+    assert.equal(state.contactPlaneY, 0.5);
+
+    state = stage.setSite({
+      id: 'asds-night', name: 'ASDS Night', type: 'droneship', positionMode: 'dynamic',
+      lat: 31, lon: -75, alt: 0, heading: 90, contactAltM: 9.25, parts: ['deck', 'thrusters', 'octagrabber'],
+    });
+    assert.equal(state.contactAltM, 9.25);
+    assert.equal(state.contactPlaneY, 9.25, 'ASDS deck contact plane follows custom contactAltM');
+    assert.ok(state.siteLights >= 4, `ASDS mounts real floodlight fixtures (${state.siteLights})`);
+
+    // Night lighting mode powers bulbs & floodlights far above bright/daytime levels.
+    const bright = stage.setLightMode('bright');
+    const night = stage.setLightMode('night');
+    assert.equal(night.lightMode, 'night');
+    assert.equal(night.padLightScale, 1.0);
+    assert.equal(night.bulbEmissive, 3.2);
+    assert.ok(night.maxBulbEmissive > bright.maxBulbEmissive, 'night bulb emissive exceeds bright mode');
+    assert.ok(night.maxBulbEmissive > 3, `night bulbs glow strongly (${night.maxBulbEmissive})`);
+    assert.equal(stage.renderer.shadowMap.enabled, true, 'real shadow maps enabled');
+    assert.equal(stage.renderer.shadowMap.type, THREE.PCFSoftShadowMap, 'PCFSoftShadowMap selected');
+    assert.ok(stage.scene.children.some((node) => node && node.castShadow === true), 'shadow-casting key light mounted');
+    assert.equal(stage.setLightMode('dim').lightMode, 'dim', 'dim remains accepted as alias preset');
+    assert.equal(stage.setLightMode('night').lightMode, 'night');
+
+    // Earth View: globe + every site pin + curved ocean spherical caps + focusLatLon slew.
+    const earth = stage.setViewMode('earth');
+    assert.equal(earth.viewMode, 'earth');
+    stage.update(0.016);
+    const earthState = stage.getState();
+    assert.equal(earthState.viewMode, 'earth');
+    assert.equal(stage.scene.fog, null, 'linear fog disabled in Earth View');
+    assert.ok(Math.abs(earthState.orbit.radius - 255) < 1e-6, `Earth View radius 255 (got ${earthState.orbit.radius})`);
+    const globeRoot = stage.scene.children.find((child) => child.name === 'earth-globe-root');
+    const assetRoot = stage.scene.children.find((child) => child.name === 'ground-asset-root');
+    assert.ok(globeRoot && globeRoot.visible, 'globe root visible in Earth View');
+    assert.ok(assetRoot && assetRoot.visible === false, 'asset root hidden in Earth View');
+
+    const globe = stage.setGlobeData({
+      sites: SITES.sites,
+      oceanAreas: SITES.oceanAreas,
+      selectedId: 'droneship-atlantic',
+      selectedKind: 'site',
+    });
+    assert.equal(globe.globePins, SITES.sites.length, 'every launch pad / LZ / ASDS has a globe pin');
+    assert.equal(globe.globeOceanCaps, SITES.oceanAreas.length, 'every ocean recovery zone has a curved spherical cap');
+    assert.equal(globe.globeMarkers, SITES.sites.length + SITES.oceanAreas.length);
+    assert.ok(globe.globeMarkers > 0);
+
+    const focused = stage.focusLatLon(31, -75);
+    assert.ok(Number.isFinite(focused.orbit.theta) && Number.isFinite(focused.orbit.phi));
+    const lat = (31 * Math.PI) / 180;
+    const lon = (-75 * Math.PI) / 180;
+    const nx = Math.cos(lat) * Math.cos(lon);
+    const ny = Math.sin(lat);
+    const nz = -Math.cos(lat) * Math.sin(lon);
+    for (let i = 0; i < 6; i += 1) stage.update(0.016);
+    const focusedState = stage.getState();
+    assert.ok(Math.abs(focusedState.orbit.theta - Math.atan2(nx, nz)) < 1e-6, 'focusLatLon theta matches lat/lon normal');
+    assert.ok(Math.abs(focusedState.orbit.phi - Math.acos(ny)) < 1e-6, 'focusLatLon phi matches lat/lon normal');
+
+    // Earth View zoom clamps to 128..460 m radius.
+    stage.zoomBy(50);
+    for (let i = 0; i < 4; i += 1) stage.update(0.016);
+    assert.equal(stage.getState().orbit.radius, 460, 'Earth View zoom max clamp 460');
+    stage.zoomBy(-50);
+    for (let i = 0; i < 4; i += 1) stage.update(0.016);
+    assert.equal(stage.getState().orbit.radius, 128, 'Earth View zoom min clamp 128');
+
+    // Back to Asset 3D restores asset visibility and home camera.
+    const asset = stage.setViewMode('asset');
+    stage.update(0.016);
+    assert.equal(asset.viewMode, 'asset');
+    assert.equal(stage.getState().viewMode, 'asset');
+    assert.equal(stage.setViewMode('not-a-mode').viewMode, 'asset');
+    assert.ok(assetRoot.visible, 'asset root visible again in Asset 3D');
+    assert.ok(!globeRoot.visible, 'globe hidden in Asset 3D');
+    assert.ok(stage.getState().orbit.radius > 0 && Number.isFinite(stage.getState().orbit.radius));
+  } finally {
+    stage.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 14. [ZADS-3B-UPGRADE] Simulator scenery auto night-time floodlights driven by earthSky dayFactor.
+
+test('S22 ZADS scenery auto night-time floodlights: nightFactor & activeLights follow dayFactor', () => {
+  const sc = scenario('pad-ready');
+  const body = sc.body;
+  const origin = {
+    eciToRenderPos(out) { out[0] = 0; out[1] = 0; out[2] = 0; },
+    eciDirToRenderDir(out, dir) { out[0] = dir[0]; out[1] = dir[1]; out[2] = dir[2]; },
+  };
+  const manager = createSceneryManager({ THREE, scene: new Scene(), sites: SITES });
+  try {
+    const day = manager.update(sc.sim, body, origin, { dayFactor: 1.0 });
+    assert.ok(day.visible, 'scenery visible on the pad');
+    assert.equal(day.nightFactor, 0, 'full daylight -> nightFactor 0');
+    assert.equal(day.activeLights, 0, 'no floodlights active in daylight');
+
+    const twilight = manager.update(sc.sim, body, origin, { dayFactor: 0.45 });
+    assert.equal(twilight.nightFactor, 0, 'dusk threshold dayFactor 0.45 keeps lights off');
+    assert.equal(twilight.activeLights, 0);
+
+    const dusk = manager.update(sc.sim, body, origin, { dayFactor: 0.3 });
+    assert.ok(dusk.nightFactor > 0 && dusk.nightFactor < 1, 'twilight ramps nightFactor smoothly');
+    assert.ok(dusk.activeLights > 0, 'floodlights switch on below the 0.45 dusk threshold');
+
+    const night = manager.update(sc.sim, body, origin, { dayFactor: 0.0 });
+    assert.ok(night.nightFactor > 0.9, `nightFactor at full night (${night.nightFactor})`);
+    assert.ok(night.activeLights >= dusk.activeLights, 'full night keeps all nearby site floodlights ON');
+    assert.ok(night.activeLights >= 14, `multiple floodlights active across sites (${night.activeLights})`);
+
+    let maxBulbEmissive = 0;
+    manager.getSiteGroup('launch-f9-fl').traverse?.((node) => {
+      if (node.material && typeof node.material.emissiveIntensity === 'number') {
+        maxBulbEmissive = Math.max(maxBulbEmissive, node.material.emissiveIntensity);
+      }
+    });
+    assert.ok(maxBulbEmissive > 3, `night floodlight bulbs glow emissively (${maxBulbEmissive})`);
+
+    const daylightFallback = manager.update(sc.sim, body, origin);
+    assert.equal(daylightFallback.nightFactor, 0, 'missing dayFactor defaults to daylight');
+    assert.equal(daylightFallback.activeLights, 0);
+  } finally {
+    manager.dispose();
+  }
 });

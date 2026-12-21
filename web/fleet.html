@@ -53,6 +53,7 @@
     // `node:fs` and killed the whole module graph (black screen); the page fetches JSON directly.
     import * as THREE from 'three';
     import { createSitesRegistry } from '../src/world/sites.js';
+    import { loadSitesData } from '../src/world/sites-store.js';
     import { createFleetStore } from '../src/ui/fleet/mission-store.js';
     import { mountFleetPage } from '../src/ui/fleet/fleet-shell.js';
     import { loadHardwareOverrides } from '../src/config/hardware-specs.js';
@@ -90,7 +91,7 @@
       templates: vehiclesFile.templates,
       engineEnvelopes: vehiclesFile.engineEnvelopes,
     };
-    const sites = createSitesRegistry(sitesFile);
+    const sites = createSitesRegistry(loadSitesData(sitesFile, safeStorage));
     const store = createFleetStore({ baseData, sites, storage: safeStorage });
 
     const shell = mountFleetPage({

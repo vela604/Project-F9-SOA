@@ -28,6 +28,7 @@ const WEB_PAGES = [
   'web/sim-full.html',
   'web/sim-minimal.html',
   'web/fleet.html',
+  'web/bases.html',
   'web/s16-preview.html',
 ];
 

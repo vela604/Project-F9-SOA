@@ -167,8 +167,8 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     origin.setOrigin(body.r);
     lastStats = vehicles.sync(sim, session, origin);
     plumes.sync(sim, session, vehicles);
-    earthSky.update(sim, body, origin);
-    scenery.update(sim, body, origin);
+    const skyState = earthSky.update(sim, body, origin);
+    scenery.update(sim, body, origin, { dayFactor: skyState?.dayFactor });
     overlaysMgr.update({ body, session, origin });
     cameraRig.update(sim, body);
     planetView.update(sim, body, origin, cameraRig.distance);

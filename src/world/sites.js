@@ -72,14 +72,42 @@ function buildSite(entry, index) {
   const id = requireString(where, entry.id, 'id');
   const type = entry.type;
   if (!SITE_TYPES.includes(type)) fail(`${where} (${id})`, `type must be one of ${SITE_TYPES.join(', ')}`);
+  const name = requireString(where, entry.name ?? id, 'name');
+  const heading = toSI(requireNumber(where, entry.heading ?? 0, 'heading'), DEG);
+  const compatibleVehicles = requireStringList(where, entry.compatibleVehicles ?? [], 'compatibleVehicles');
+  const parts = requireStringList(where, entry.parts ?? [], 'parts');
+  const inferredPadStyle = parts.includes('catchArms') || parts.includes('catchTower')
+    ? 'mechazilla'
+    : (type === 'launchPad' ? 'strongback' : null);
+  const padStyle = entry.padStyle ?? inferredPadStyle;
+  const defaultContactAltM = type === 'droneship'
+    ? 6.0
+    : (inferredPadStyle === 'mechazilla' || entry.padStyle === 'mechazilla')
+      ? 82.0
+      : type === 'launchPad'
+        ? 4.5
+        : type === 'landingZone'
+          ? 0.5
+          : 0;
+  const contactAltM = entry.contactAltM === undefined
+    ? defaultContactAltM
+    : requireNumber(`${where} (${id})`, entry.contactAltM, 'contactAltM');
+  if (contactAltM < 0) fail(`${where} (${id})`, 'contactAltM must be >= 0');
+  const frame = frameFromDegrees(`${where} (${id})`, entry);
   return Object.freeze({
     id,
-    name: requireString(where, entry.name ?? id, 'name'),
+    name,
     type,
-    heading: toSI(requireNumber(where, entry.heading ?? 0, 'heading'), DEG),
-    compatibleVehicles: requireStringList(where, entry.compatibleVehicles ?? [], 'compatibleVehicles'),
-    parts: requireStringList(where, entry.parts ?? [], 'parts'),
-    frame: frameFromDegrees(`${where} (${id})`, entry),
+    heading,
+    compatibleVehicles,
+    parts,
+    frame,
+    padStyle,
+    positionMode: entry.positionMode ?? (type === 'droneship' ? 'dynamic' : 'fixed'),
+    oceanAreaId: typeof entry.oceanAreaId === 'string' && entry.oceanAreaId.length > 0 ? entry.oceanAreaId : null,
+    contactAltM,
+    contactElevationM: frame.alt + contactAltM,
+    custom: Boolean(entry.custom),
   });
 }
 

@@ -154,6 +154,57 @@
       color: var(--zads-dim);
     }
     .hero-hud-line b { color: var(--zads-green); font-weight: 500; }
+
+    /* ── Studio / Bright / Night showcase lighting switcher ─────────── */
+    .showcase-light-bar {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 12px;
+      padding: 4px;
+      border-radius: 999px;
+      border: 1px solid rgba(53, 214, 255, 0.22);
+      background: rgba(8, 18, 32, 0.72);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+              backdrop-filter: blur(14px) saturate(140%);
+      pointer-events: auto;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+    .hero-hud .showcase-light-bar { display: flex; margin-top: 10px; }
+    .showcase-light-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--zads-dim);
+      font-family: var(--zads-font-mono);
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      padding: 6px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 0.18s, background 0.18s, border-color 0.18s, box-shadow 0.18s;
+    }
+    .showcase-light-btn:hover { color: var(--zads-ice); border-color: rgba(53, 214, 255, 0.32); }
+    .showcase-light-btn.is-active,
+    .showcase-light-btn[aria-pressed="true"] {
+      color: #04121d;
+      background: linear-gradient(135deg, #8be9ff, var(--zads-cyan));
+      border-color: rgba(139, 233, 255, 0.8);
+      box-shadow: 0 0 16px rgba(53, 214, 255, 0.38);
+      font-weight: 600;
+    }
+    /* Bright mode: lighter vignette scrims so the sunlit 3D rocket and pad shine clearly. */
+    body[data-light-mode="bright"] .zads-hero::before {
+      background:
+        radial-gradient(80% 70% at 78% 42%, transparent 26%, rgba(10, 24, 40, 0.16) 82%),
+        linear-gradient(90deg, rgba(8, 20, 36, 0.58) 0%, rgba(8, 20, 36, 0.24) 38%, rgba(8, 20, 36, 0.02) 72%, rgba(8, 20, 36, 0.14) 100%),
+        linear-gradient(0deg, rgba(6, 16, 28, 0.5) 0%, transparent 36%, rgba(8, 20, 36, 0.12) 100%);
+    }
+    body[data-light-mode="bright"] .bases-section {
+      background: linear-gradient(180deg, rgba(8, 20, 36, 0) 0%, rgba(8, 20, 36, 0.10) 18%, rgba(8, 20, 36, 0.10) 82%, rgba(6, 14, 24, 0.52) 100%);
+    }
     .status-dot {
       width: 7px;
       height: 7px;
@@ -388,7 +439,7 @@
     .modules-head { margin-bottom: clamp(22px, 3.4vh, 34px); }
     .modules-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
       gap: var(--zads-gap);
     }
     .module-card {
@@ -541,6 +592,7 @@
     <nav class="zads-nav" aria-label="Primary">
       <a href="sim-full.html">Flight Simulation</a>
       <a href="fleet.html">Vehicle Control</a>
+      <a href="bases.html">Ground Control</a>
       <a href="components.html">Components Library</a>
     </nav>
   </header>
@@ -567,6 +619,11 @@
           <span>LIVE BASE</span>
           <b id="hudBase">LC-39A · FALCON 9 B5</b>
         </div>
+        <div class="showcase-light-bar" role="group" aria-label="Showcase lighting mode">
+          <button class="showcase-light-btn is-active" type="button" data-light-mode="studio" aria-pressed="true">☀ Studio</button>
+          <button class="showcase-light-btn" type="button" data-light-mode="bright" aria-pressed="false">☀ Bright</button>
+          <button class="showcase-light-btn" type="button" data-light-mode="night" aria-pressed="false">🌙 Night</button>
+        </div>
       </aside>
 
       <a class="hero-scroll" href="#bases">SCROLL TO LAUNCH BASES ↓</a>
@@ -579,6 +636,11 @@
           <div class="zads-kicker">02 // GLOBAL LAUNCH BASES</div>
           <h2 class="zads-section-title">ZADS Launch Complexes</h2>
           <p>Drag directly on the 3D viewport to orbit each rocket on its pad. Live vehicle specs are computed from the same 6-DOF engine dataset and hardware SSOT that drives the simulator — never hardcoded.</p>
+          <div class="showcase-light-bar" role="group" aria-label="Showcase lighting mode">
+            <button class="showcase-light-btn is-active" type="button" data-light-mode="studio" aria-pressed="true">☀ Studio</button>
+            <button class="showcase-light-btn" type="button" data-light-mode="bright" aria-pressed="false">☀ Bright</button>
+            <button class="showcase-light-btn" type="button" data-light-mode="night" aria-pressed="false">🌙 Night</button>
+          </div>
         </div>
 
         <div class="bases-layout">
@@ -658,6 +720,12 @@
             <h3 class="module-title">COMPONENTS LIBRARY</h3>
             <p class="module-desc">Technology Bay — read-only hardware types, engine layouts, recovery mechanisms, propellants, materials and payload spaces from the canonical catalogs.</p>
             <span class="module-meta">Read-only Type Catalog · Live SSOT Linked</span>
+          </a>
+          <a class="module-card zads-glass zads-reticle zads-sweep" href="bases.html">
+            <span class="module-top"><span>04 //</span><span class="module-arrow" aria-hidden="true">→</span></span>
+            <h3 class="module-title">GROUND CONTROL</h3>
+            <p class="module-desc">Launch pads, Mechazilla catch towers, RTLS landing zones, dynamic-ocean ASDS droneships and ocean recovery areas — live 3D inspection and persistent SSOT for missions and simulator scenery.</p>
+            <span class="module-meta">Launch Pads · Mechazilla · LZs · ASDS · Ocean Zones</span>
           </a>
         </div>
       </div>
@@ -825,6 +893,26 @@
     }
 
     let stage = null;
+    const LIGHT_MODES = ['studio', 'bright', 'night'];
+    const lightButtons = [...document.querySelectorAll('.showcase-light-btn')];
+    let activeLightMode = 'studio';
+
+    function applyShowcaseLightMode(mode) {
+      const next = LIGHT_MODES.includes(mode) ? mode : 'studio';
+      activeLightMode = next;
+      document.body.dataset.lightMode = next;
+      stage?.setLightMode(next);
+      for (const button of lightButtons) {
+        const on = button.dataset.lightMode === next;
+        button.classList.toggle('is-active', on);
+        button.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      return next;
+    }
+    for (const button of lightButtons) {
+      button.addEventListener('click', () => applyShowcaseLightMode(button.dataset.lightMode));
+    }
+    applyShowcaseLightMode('studio');
 
     function selectBase(id, { immediate = false } = {}) {
       if (!specByBase[id]) return;
@@ -868,6 +956,7 @@
         autoStart: true,
       });
       window.zadsShowcase = stage;
+      applyShowcaseLightMode(activeLightMode);
 
       selectBase('lc-39a', { immediate: true });
     } catch (error) {

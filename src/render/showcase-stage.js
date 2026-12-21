@@ -26,6 +26,56 @@ import { createStainlessHullTextures } from './textures.js';
 
 export const SHOWCASE_BASE_IDS = Object.freeze(['lc-39a', 'pad-39a-h', 'starbase-a']);
 
+export const SHOWCASE_LIGHT_MODES = Object.freeze(['studio', 'bright', 'night']);
+
+const SHOWCASE_LIGHT_PRESETS = Object.freeze({
+  studio: Object.freeze({
+    bg: 0x09111e,
+    fogNear: 280,
+    fogFar: 1120,
+    exposure: 1.28,
+    hemi: 1.42,
+    key: 3.0,
+    rim: 1.95,
+    fill: 1.28,
+    starshipKey: 2.15,
+    starshipFill: 1.25,
+    padLightScale: 0.25,
+    bulbEmissive: 1.1,
+    starsVisible: true,
+  }),
+  bright: Object.freeze({
+    bg: 0x182840,
+    fogNear: 340,
+    fogFar: 1380,
+    exposure: 1.50,
+    hemi: 2.25,
+    key: 3.9,
+    rim: 1.65,
+    fill: 2.25,
+    starshipKey: 2.85,
+    starshipFill: 1.85,
+    padLightScale: 0.0,
+    bulbEmissive: 0.08,
+    starsVisible: false,
+  }),
+  night: Object.freeze({
+    bg: 0x03050a,
+    fogNear: 240,
+    fogFar: 980,
+    exposure: 1.18,
+    hemi: 0.22,
+    key: 0.24,
+    rim: 0.36,
+    fill: 0.14,
+    starshipKey: 0.28,
+    starshipFill: 0.18,
+    padLightScale: 1.0,
+    bulbEmissive: 3.2,
+    starsVisible: true,
+  }),
+});
+
 export const SHOWCASE_BASE_CATALOG = Object.freeze({
   'lc-39a': Object.freeze({
     id: 'lc-39a',
@@ -146,6 +196,7 @@ export function createShowcaseStage({
   const geometryCache = new Map();
   const materials = [];
   const vehicleRigs = [];
+  const shadowCasters = new WeakSet();
 
   const cachedGeometry = (key, factory) => {
     if (geometryCache.has(key)) return geometryCache.get(key);
@@ -169,6 +220,7 @@ export function createShowcaseStage({
   const standard = (color, roughness, metalness, extra = {}) => {
     const material = new THREE.MeshStandardMaterial({ color, roughness, metalness, ...extra });
     materials.push(material);
+    if (!extra.transparent) shadowCasters.add(material);
     return material;
   };
   const basic = (color, extra = {}) => {
@@ -244,26 +296,48 @@ export function createShowcaseStage({
     const dpr = isFiniteNumber(globalThis.devicePixelRatio) ? globalThis.devicePixelRatio : 1;
     renderer.setPixelRatio(Math.min(Math.max(dpr, 1), 2));
     renderer.setSize(width, height, false);
-    if (renderer.shadowMap) renderer.shadowMap.enabled = false;
+    if (renderer.shadowMap) {
+      renderer.shadowMap.enabled = true;
+      if (THREE.PCFSoftShadowMap !== undefined) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    }
     if (THREE.ACESFilmicToneMapping !== undefined) renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    if ('toneMappingExposure' in renderer) renderer.toneMappingExposure = 1.18;
+    if ('toneMappingExposure' in renderer) renderer.toneMappingExposure = 1.28;
     if (THREE.SRGBColorSpace !== undefined && 'outputColorSpace' in renderer) renderer.outputColorSpace = THREE.SRGBColorSpace;
-    if (THREE.PCFSoftShadowMap !== undefined && renderer.shadowMap) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   }
 
   const camera = new THREE.PerspectiveCamera(40, width / Math.max(1, height), 0.5, 1600);
 
-  const hemi = new THREE.HemisphereLight(0x7fa2d8, 0x0a0d14, 0.85);
+  const hemi = new THREE.HemisphereLight(0x7fa2d8, 0x0a0d14, 1.42);
   scene.add(hemi);
-  const keyLight = new THREE.DirectionalLight(0xffd8b0, 2.6);
+  const keyLight = new THREE.DirectionalLight(0xffd8b0, 3.0);
   keyLight.position.set(-70, 95, 85);
+  keyLight.castShadow = true;
+  if (keyLight.shadow) {
+    keyLight.shadow.mapSize?.set?.(1024, 1024);
+    const shadowCamera = keyLight.shadow.camera;
+    if (shadowCamera) {
+      shadowCamera.left = -130;
+      shadowCamera.right = 130;
+      shadowCamera.top = 130;
+      shadowCamera.bottom = -130;
+      shadowCamera.near = 1;
+      shadowCamera.far = 420;
+      shadowCamera.updateProjectionMatrix?.();
+    }
+    keyLight.shadow.bias = -0.0005;
+  }
   scene.add(keyLight);
-  const rimLight = new THREE.DirectionalLight(0x55c7ff, 2.1);
+  const rimLight = new THREE.DirectionalLight(0x55c7ff, 1.95);
   rimLight.position.set(78, 58, -95);
   scene.add(rimLight);
-  const fillLight = new THREE.DirectionalLight(0x8fa6ff, 0.75);
+  const fillLight = new THREE.DirectionalLight(0x8fa6ff, 1.28);
   fillLight.position.set(28, 34, 115);
   scene.add(fillLight);
+
+  let lightMode = 'studio';
+  let stars = null;
+  const starshipStudioLights = { key: null, fill: null };
+  const showcaseLightsByBase = new Map();
 
   /* ── primitive builders (stub-compatible: boxes, cylinders, spheres, lathe) */
 
@@ -271,6 +345,8 @@ export function createShowcaseStage({
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, y, z);
     if (name) mesh.name = name;
+    mesh.castShadow = shadowCasters.has(material);
+    mesh.receiveShadow = shadowCasters.has(material);
     parent.add(mesh);
     return mesh;
   };
@@ -446,6 +522,104 @@ export function createShowcaseStage({
 
   /* ── launch-base builders ─────────────────────────────────────────────── */
 
+  /**
+   * Real physical pad floodlight: steel hood, emissive glass bulb, additive halo and a real
+   * SpotLight (PointLight fallback). Registered per base so only the active pad burns GPU
+   * spotlights; intensity and emissive are driven by `applyLightMode()`.
+   */
+  function addShowcaseFloodlight(parent, {
+    baseId = parent?.userData?.baseId ?? parent?.name?.replace?.(/^base:/, '') ?? null,
+    x = 0, y = 0, z = 0,
+    aimX = 0, aimY = 0, aimZ = 0,
+    color = 0xfff1d6,
+    intensity = 900,
+    distance = 220,
+    angle = 0.78,
+    castShadow = false,
+    bulbRadius = 0.58,
+  } = {}) {
+    if (!parent) return null;
+    const key = baseId ?? 'unknown';
+    const hood = box(
+      parent,
+      bulbRadius * 2.8, bulbRadius * 1.5, bulbRadius * 1.9, mats.steelDark,
+      x, y + bulbRadius * 0.85, z, 'showcase-floodlight-hood',
+    );
+    if (hood && isFiniteNumber(aimX) && isFiniteNumber(aimZ)) {
+      hood.rotation.y = Math.atan2(aimX - x, aimZ - z);
+    }
+    const bulbMaterial = new THREE.MeshStandardMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 1.1,
+      roughness: 0.25,
+      metalness: 0.05,
+    });
+    materials.push(bulbMaterial);
+    const bulb = sphere(parent, bulbRadius, bulbMaterial, x, y, z, 'showcase-floodlight-bulb');
+    if (bulb) bulb.castShadow = false;
+    if (bulb) bulb.receiveShadow = false;
+    const haloMaterial = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 0.18,
+      blending: THREE.AdditiveBlending !== undefined ? THREE.AdditiveBlending : 1,
+      depthWrite: false,
+      ...(THREE.DoubleSide !== undefined ? { side: THREE.DoubleSide } : {}),
+    });
+    materials.push(haloMaterial);
+    const halo = sphere(parent, bulbRadius * 2.35, haloMaterial, x, y, z, 'showcase-floodlight-halo');
+    if (halo) halo.castShadow = false;
+    if (halo) halo.receiveShadow = false;
+
+    let light = null;
+    if (typeof THREE.SpotLight === 'function') {
+      light = new THREE.SpotLight(color, intensity, distance, angle, 0.55, 1.25);
+      light.name = 'showcase-floodlight-spot';
+      light.position.set(x, y, z);
+      if (light.target) {
+        light.target.position?.set?.(aimX, aimY, aimZ);
+        light.target.updateMatrixWorld?.();
+        parent.add(light.target);
+      }
+      light.castShadow = Boolean(castShadow);
+      if (light.shadow) {
+        light.shadow.mapSize?.set?.(512, 512);
+        if (light.shadow.camera) {
+          light.shadow.camera.near = 1;
+          light.shadow.camera.far = distance;
+        }
+        light.shadow.bias = -0.0008;
+      }
+      parent.add(light);
+    } else if (typeof THREE.PointLight === 'function') {
+      light = new THREE.PointLight(color, intensity, distance, 1.25);
+      light.name = 'showcase-floodlight-point';
+      light.position.set(x, y, z);
+      light.castShadow = Boolean(castShadow);
+      parent.add(light);
+    }
+
+    const entry = {
+      baseId: key,
+      baseIntensity: intensity,
+      light,
+      bulb,
+      halo,
+      bulbMaterial,
+      haloMaterial,
+      color,
+      castShadow: Boolean(castShadow),
+    };
+    let entries = showcaseLightsByBase.get(key);
+    if (!entries) {
+      entries = [];
+      showcaseLightsByBase.set(key, entries);
+    }
+    entries.push(entry);
+    return entry;
+  }
+
   function addFlameTrench(group, padWidth, length, zStart) {
     box(group, padWidth, 0.12, length, mats.trench, 0, 0.07, zStart + length / 2, 'flame-trench');
     box(group, 1.2, 1.5, length, mats.concreteDark, -padWidth / 2 - 0.4, 0.75, zStart + length / 2, 'flame-trench-wall');
@@ -560,6 +734,37 @@ export function createShowcaseStage({
     for (const sx of [-1, 1]) {
       box(group, 0.35, 4.6, 0.35, mats.steelDark, sx * (apronRadius - 7), 2.3, 18, 'pad-light-pole');
       box(group, 1.5, 0.4, 0.75, mats.coolLight, sx * (apronRadius - 7), 4.7, 17.7, 'pad-light');
+    }
+
+    // 4 lightning-mast floodlight banks aimed at the Falcon stack (2 cast shadows) + 2 apron spots.
+    const mastRadius = heavy ? 30 : 25;
+    const mastHeight = heavy ? 78 : 70;
+    for (let k = 0; k < 4; k += 1) {
+      const angle = Math.PI / 4 + (Math.PI * 2 * k) / 4;
+      addShowcaseFloodlight(group, {
+        baseId,
+        x: Math.cos(angle) * mastRadius,
+        y: mastHeight * 0.86,
+        z: Math.sin(angle) * mastRadius,
+        aimX: 0, aimY: 32, aimZ: 0,
+        intensity: 900,
+        distance: 220,
+        angle: 0.78,
+        castShadow: k < 2,
+      });
+    }
+    for (const sx of [-1, 1]) {
+      addShowcaseFloodlight(group, {
+        baseId,
+        x: sx * (apronRadius - 7),
+        y: 4.7,
+        z: 17.7,
+        aimX: 0, aimY: 6, aimZ: 0,
+        intensity: 620,
+        distance: 160,
+        angle: 0.74,
+        castShadow: false,
+      });
     }
 
     group.userData = { baseId, kind: 'zads-launch-base', deckTop, heavy };
@@ -1313,7 +1518,46 @@ export function createShowcaseStage({
     studioKey.position.set(90, 150, 70);
     const studioFill = new THREE.DirectionalLight(0xffe2bd, 1.15);
     studioFill.position.set(-84, 72, -90);
+    starshipStudioLights.key = studioKey;
+    starshipStudioLights.fill = studioFill;
     group.add(studioKey, studioFill);
+
+    // 2 OLM pier lights aimed at the 33-Raptor basal crown & flame trench.
+    for (const sx of [-1, 1]) {
+      addShowcaseFloodlight(group, {
+        baseId: 'starbase-a',
+        x: sx * 16.4, y: 21.4, z: 0,
+        aimX: 0, aimY: 22, aimZ: 0,
+        intensity: 900,
+        distance: 220,
+        angle: 0.78,
+        castShadow: false,
+      });
+    }
+    // 2 Mechazilla tower column floodlight banks aimed at Starship / Super Heavy (both cast shadows).
+    for (const sz of [-1, 1]) {
+      addShowcaseFloodlight(group, {
+        baseId: 'starbase-a',
+        x: towerX + towerHalf + 1.4, y: 104, z: towerZ + sz * towerHalf,
+        aimX: 0, aimY: 76, aimZ: 0,
+        intensity: 1050,
+        distance: 240,
+        angle: 0.76,
+        castShadow: true,
+      });
+    }
+    // 2 apron low-level spots aimed at the OLM pedestal & hold-down clamps.
+    for (const sx of [-1, 1]) {
+      addShowcaseFloodlight(group, {
+        baseId: 'starbase-a',
+        x: sx * 33, y: 4.8, z: 21,
+        aimX: 0, aimY: 6, aimZ: 0,
+        intensity: 620,
+        distance: 170,
+        angle: 0.74,
+        castShadow: false,
+      });
+    }
 
     // Tank farm on the opposite side of the pad.
     addTankFarm(group, 32, 3, mats.stainless);
@@ -1369,6 +1613,12 @@ export function createShowcaseStage({
     rig.group.name = vehicleId;
     rig.group.rotation.x = -Math.PI / 2;
     rig.group.position.set(0, deckTop, 0);
+    rig.group.traverse?.((node) => {
+      if (node?.isMesh && node.material && !node.material.transparent) {
+        node.castShadow = true;
+        node.receiveShadow = true;
+      }
+    });
     baseGroup.add(rig.group);
     vehicleRigs.push(rig);
     return rig;
@@ -1433,7 +1683,7 @@ export function createShowcaseStage({
     const starMaterial = new THREE.PointsMaterial({ color: 0xbfd8ff, size: 1.7, sizeAttenuation: true, fog: false });
     materials.push(starMaterial);
     geometries.push(starGeometry);
-    const stars = new THREE.Points(starGeometry, starMaterial);
+    stars = new THREE.Points(starGeometry, starMaterial);
     stars.name = 'twilight-stars';
     scene.add(stars);
   }
@@ -1475,12 +1725,59 @@ export function createShowcaseStage({
     camera.lookAt(current.targetX, current.targetY, current.targetZ);
   }
 
+  /** Apply the selected Studio / Bright / Night preset to scene, lights, starships and floodlights. */
+  function applyLightMode() {
+    const preset = SHOWCASE_LIGHT_PRESETS[lightMode] ?? SHOWCASE_LIGHT_PRESETS.studio;
+    if (scene.background && typeof scene.background.set === 'function') {
+      scene.background.set(preset.bg);
+    } else if (THREE.Color) {
+      scene.background = new THREE.Color(preset.bg);
+    }
+    if (scene.fog) {
+      if (scene.fog.color && typeof scene.fog.color.set === 'function') scene.fog.color.set(preset.bg);
+      scene.fog.near = preset.fogNear;
+      scene.fog.far = preset.fogFar;
+    }
+    if (renderer) renderer.toneMappingExposure = preset.exposure;
+    hemi.intensity = preset.hemi;
+    keyLight.intensity = preset.key;
+    rimLight.intensity = preset.rim;
+    fillLight.intensity = preset.fill;
+    if (starshipStudioLights.key) starshipStudioLights.key.intensity = preset.starshipKey;
+    if (starshipStudioLights.fill) starshipStudioLights.fill.intensity = preset.starshipFill;
+    if (stars) stars.visible = Boolean(preset.starsVisible);
+    for (const entries of showcaseLightsByBase.values()) {
+      for (const entry of entries) {
+        const isActive = entry.baseId === activeId;
+        const lit = isActive ? entry.baseIntensity * preset.padLightScale : 0;
+        if (entry.light) entry.light.intensity = lit;
+        if (entry.bulbMaterial) entry.bulbMaterial.emissiveIntensity = isActive ? preset.bulbEmissive : 0;
+        if (entry.haloMaterial) entry.haloMaterial.opacity = isActive ? Math.min(0.5, 0.08 + preset.bulbEmissive * 0.08) : 0;
+        if (entry.halo) entry.halo.visible = isActive && preset.bulbEmissive > 0.12;
+      }
+    }
+  }
+
+  function setLightMode(mode = 'studio') {
+    if (!SHOWCASE_LIGHT_MODES.includes(mode)) {
+      throw new RangeError(`showcase-stage.setLightMode: unknown light mode "${String(mode)}"`);
+    }
+    lightMode = mode;
+    applyLightMode();
+    return lightMode;
+  }
+
+  function getLightMode() {
+    return lightMode;
+  }
+
   function setActiveBase(id, { immediate = false } = {}) {
     if (disposed) return false;
     const entry = bases.get(id);
     if (!entry) return false;
     for (const [key, item] of bases) item.group.visible = key === id;
     activeId = id;
+    applyLightMode();
     driftHold = 0;
     const preset = SHOWCASE_BASE_CATALOG[id].camera;
     target.theta = preset.theta;
@@ -1657,9 +1954,16 @@ export function createShowcaseStage({
   }
 
   function getState() {
+    const preset = SHOWCASE_LIGHT_PRESETS[lightMode] ?? SHOWCASE_LIGHT_PRESETS.studio;
+    let activePadLights = 0;
+    for (const entry of showcaseLightsByBase.get(activeId) ?? []) {
+      if (entry.baseIntensity * preset.padLightScale > 0) activePadLights += 1;
+    }
     return {
       activeBase: activeId,
       baseIds: [...bases.keys()],
+      lightMode,
+      activePadLights,
       disposed,
       frameCount,
       orbit: {
@@ -1714,6 +2018,8 @@ export function createShowcaseStage({
     stop,
     resize,
     getBaseGroup,
+    setLightMode,
+    getLightMode,
     getState,
     dispose,
   };

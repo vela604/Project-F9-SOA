@@ -49,6 +49,7 @@
     import * as THREE from 'three';
     import { createScenario } from '../src/sim/scenarios.js';
     import { createSitesRegistry } from '../src/world/sites.js';
+    import { loadSitesData } from '../src/world/sites-store.js';
     import { createEphemeris } from '../src/world/ephemeris.js';
     import { createRenderEngine } from '../src/render/scene.js';
     import { createPanelRegistry } from '../src/ui/panel-registry.js';
@@ -84,7 +85,7 @@
       readJson('../data/sites.json'),
     ]);
     const data = { vehicles, structures: structuresFile.parts };
-    const sites = createSitesRegistry(sitesFile);
+    const sites = createSitesRegistry(loadSitesData(sitesFile, safeStorage));
     const ephemeris = createEphemeris();
 
     let engine;

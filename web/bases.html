@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>ZADS · Ground Control — Launch Pads, Mechazilla &amp; ASDS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Michroma&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../src/ui/zads-theme.css" />
+  <link rel="stylesheet" href="../src/ui/bases/bases.css" />
+  <script>
+  (function bootErrorOverlay() {
+    function paint(message) {
+      var mount = function () {
+        var box = document.getElementById('f9-boot-error');
+        if (!box) {
+          box = document.createElement('pre');
+          box.id = 'f9-boot-error';
+          box.setAttribute('style', 'position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;margin:0;padding:12px;border:1px solid #ff6b6b;border-radius:8px;background:rgba(40,8,10,0.96);color:#ffb3b3;font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;max-height:45vh;overflow:auto;pointer-events:auto');
+          (document.body || document.documentElement).appendChild(box);
+        }
+        box.textContent = 'BOOT / RUNTIME ERROR\n' + String(message);
+        if (document.body) document.body.setAttribute('data-f9-error', '1');
+      };
+      if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
+      if (window.console && console.error) console.error('[f9]', message);
+    }
+    window.f9ShowError = function (err) {
+      paint((err && (err.stack || err.message)) || String(err));
+    };
+    window.addEventListener('error', function (event) {
+      paint((event.error && (event.error.stack || event.error.message)) || event.message || 'unknown error');
+    });
+    window.addEventListener('unhandledrejection', function (event) {
+      var reason = event.reason;
+      paint((reason && (reason.stack || reason.message)) || String(reason));
+    });
+  })();
+  </script>
+</head>
+<body>
+  <div id="bases"></div>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createGroundStore } from '../src/world/sites-store.js';
+    import { mountBasesPage } from '../src/ui/bases/bases-shell.js';
+    import { loadZadsFont } from '../src/ui/zads-font.js';
+
+    const root = document.getElementById('bases');
+
+    async function readJson(url) {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+      return response.json();
+    }
+
+    const safeStorage = {
+      getItem(key) { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
+      setItem(key, value) { try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ } },
+      removeItem(key) { try { globalThis.localStorage?.removeItem(key); } catch { /* private mode */ } },
+    };
+
+    const [, sitesFile] = await Promise.all([
+      loadZadsFont(),
+      readJson('../data/sites.json'),
+    ]);
+
+    const store = createGroundStore({ baseData: sitesFile, storage: safeStorage });
+    const shell = mountBasesPage({
+      root,
+      store,
+      THREE,
+      earthTextureUrl: '../data/textures/earth-day.jpg',
+      earthNightUrl: '../data/textures/earth-night.jpg',
+    });
+    window.basesShell = shell;
+  </script>
+</body>
+</html>

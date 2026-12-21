@@ -157,6 +157,7 @@ export function mountFleetPage({
   appendEl(pageLinks, 'a', {
     class: 'active', href: 'fleet.html', 'aria-current': 'page', text: 'Vehicle Control',
   });
+  appendEl(pageLinks, 'a', { href: 'bases.html', text: 'Ground Control' });
   appendEl(pageLinks, 'a', { href: 'components.html', text: 'Components Library' });
 
   const slideTabs = appendEl(nav, 'div', { class: 'fleet-tabs' });
