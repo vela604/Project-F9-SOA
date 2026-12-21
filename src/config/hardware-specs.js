@@ -80,7 +80,7 @@ export const HARDWARE_DEFAULTS = deepFreeze({
     boatTailRadiusFactor: 0.30,
     boatTailMaxCylinderFraction: 0.18,
     noseCapRadiusFactor: 0.25,
-    noseconeCapRadiusFactor: 0.16,
+    noseconeCapRadiusFactor: 0.30,
     s2RadiusRatio: 0.704,
   },
   ENGINE_VISUAL_SPEC: {

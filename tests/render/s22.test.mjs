@@ -15,6 +15,7 @@ import { buildVehicleMesh } from '../../src/render/vehicle-mesh.js';
 import { createPlumeManager } from '../../src/render/plume.js';
 import { createSceneryManager } from '../../src/render/scenery.js';
 import { createShowcaseStage } from '../../src/render/showcase-stage.js';
+import { createComponentStage } from '../../src/render/component-stage.js';
 import { resolveQuality } from '../../src/render/quality.js';
 import { createHullTextures, createEarthTextures, createCloudTexture } from '../../src/render/textures.js';
 import { createFleetStore, loadLaunchHandoff, createControllerFromHandoff } from '../../src/ui/fleet/mission-store.js';
@@ -510,4 +511,63 @@ test('S22 ZADS showcase: builds LC-39A, Pad 39A-H and Starbase Pad A in one scen
   assert.equal(stage.getState().disposed, true, 'stage marks itself disposed');
   assert.doesNotThrow(() => stage.dispose(), 'dispose is idempotent');
   assert.equal(stage.setActiveBase('lc-39a'), false, 'disposed stage refuses switches');
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 7. ZADS Technology Bay: interactive 3D component inspection stage (all 8 categories + disposal).
+
+test('S22 ZADS components library: component stage builds all 8 categories, animates deploy demo and disposes idempotently', async () => {
+  const { COMPONENT_CATEGORIES, getComponentsByCategory } = await import('../../src/ui/components/registry.js');
+  const stage = createComponentStage({ THREE, canvas: null, autoStart: false });
+
+  try {
+    assert.deepEqual(
+      COMPONENT_CATEGORIES.map((category) => category.id),
+      ['engineLayout', 'recoveryMechanism', 'aeroSurface', 'rcsArrangement', 'thruster', 'fuel', 'metal', 'payloadSpace'],
+      'all eight Technology Bay categories are present',
+    );
+
+    for (const category of COMPONENT_CATEGORIES) {
+      const records = getComponentsByCategory(category.id);
+      assert.ok(records.length > 0, `${category.id} exposes at least one component type`);
+      for (const record of records) {
+        assert.equal(stage.setComponent(record), true, `setComponent accepts ${record.id}`);
+        const state = stage.getState();
+        assert.equal(state.category, category.id, `${record.id} reports its category`);
+        assert.equal(state.componentId, record.id, `${record.id} reports its id`);
+        assert.equal(state.hasModel, true, `${record.id} builds a procedural model`);
+        assert.ok(state.meshCount > 0, `${record.id} builds at least one mesh`);
+      }
+    }
+
+    assert.equal(stage.setWireframe(true), true, 'wireframe toggles on');
+    assert.equal(stage.getState().wireframe, true, 'state reflects wireframe');
+    assert.equal(stage.setWireframe(false), false, 'wireframe toggles off');
+
+    assert.equal(stage.setShowGrid(false), false, 'grid hides');
+    assert.equal(stage.getState().showGrid, false, 'state reflects hidden grid');
+    assert.equal(stage.setShowGrid(true), true, 'grid shows again');
+
+    const deployable = getComponentsByCategory('aeroSurface').find((record) => record.capabilities?.stowable);
+    assert.ok(deployable, 'a stowable aero surface exists for the deploy demo');
+    assert.equal(stage.setComponent(deployable), true);
+    assert.equal(stage.getState().deployEnabled, true, 'deployable record enables the deploy demo');
+    assert.equal(stage.setDeployDemo(true), true, 'deploy demo starts');
+    assert.equal(stage.update(0.25), true, 'update advances the animation');
+    assert.equal(stage.render(), true, 'the stage renders on the single renderer');
+    assert.ok(stage.getState().deployProgress > 0, 'deploy demo progresses');
+    assert.equal(stage.setDeployDemo(false), false, 'deploy demo stops');
+
+    const resized = stage.resize(900, 540);
+    assert.equal(resized, true, 'resize accepts positive dimensions');
+    assert.equal(stage.resize(0, 0), false, 'resize rejects non-positive dimensions');
+    assert.equal(stage.resetView(), true, 'resetView restores the home view');
+    assert.equal(stage.setComponent(null), false, 'null clears safely');
+  } finally {
+    stage.dispose();
+  }
+
+  assert.equal(stage.getState().disposed, true, 'stage marks itself disposed');
+  assert.doesNotThrow(() => stage.dispose(), 'dispose is idempotent');
+  assert.equal(stage.setComponent({ id: 'after-dispose', category: 'metal' }), false, 'disposed stage refuses new components');
 });

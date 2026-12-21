@@ -57,6 +57,7 @@
     import { createMissionController } from '../src/ui/controller.js';
     import { mountMinimalShell } from '../src/ui/minimal-shell.js';
     import { loadLaunchHandoff, createControllerFromHandoff } from '../src/ui/fleet/mission-store.js';
+    import { loadZadsFont } from '../src/ui/zads-font.js';
 
     const canvas = document.getElementById('view');
     const root = document.getElementById('ui');
@@ -72,7 +73,8 @@
       setItem(key, value) { try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ } },
     };
 
-    const [vehicles, structuresFile, sitesFile] = await Promise.all([
+    const [, vehicles, structuresFile, sitesFile] = await Promise.all([
+      loadZadsFont(),
       readJson('../data/vehicles/f9-vehicles.json'),
       readJson('../data/parts/f9b5-structures.json'),
       readJson('../data/sites.json'),

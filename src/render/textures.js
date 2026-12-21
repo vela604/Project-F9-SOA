@@ -54,47 +54,16 @@ export function createHullTextures(THREE, { size = 512, sootStrength = 0.45, mar
   const rng = createPrng(seed);
   const S = base.width;
   const soot = Math.max(0, Math.min(1, sootStrength));
+  let disposed = false;
 
-  /* albedo */
-  let ctx = base.ctx;
-  ctx.fillStyle = '#f3f6fa';
-  ctx.fillRect(0, 0, S, S);
-
-  // Subtle friction-stir circumferential barrel weld seams (hairline, not heavy stripes).
-  for (let i = 1; i < 8; i += 1) {
-    const y = (S * i) / 8;
-    ctx.fillStyle = 'rgba(155, 165, 178, 0.07)';
-    ctx.fillRect(0, y, S, Math.max(1, S / 700));
-  }
-
-  // Authentic Block 5 reentry thermal soot gradient toward aft end (y -> S).
-  if (soot > 0.001) {
-    const startY = S * 0.35;
-    const gradient = ctx.createLinearGradient(0, startY, 0, S);
-    gradient.addColorStop(0, 'rgba(30, 32, 36, 0)');
-    gradient.addColorStop(0.55, `rgba(26, 28, 32, ${0.38 * soot})`);
-    gradient.addColorStop(1, `rgba(18, 20, 24, ${0.86 * soot})`);
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, startY, S, S - startY);
-
-    // Deterministic aerodynamic reentry soot streaks.
-    for (let i = 0; i < 240; i += 1) {
-      const x = rng.next() * S;
-      const w = 1 + rng.next() * Math.max(1.5, S / 150);
-      const y = startY + (S - startY) * rng.next() * 0.75;
-      const h = (S - y) * (0.25 + 0.75 * rng.next());
-      const alpha = (0.02 + 0.10 * rng.next()) * soot;
-      ctx.fillStyle = `rgba(16, 18, 22, ${alpha})`;
-      ctx.fillRect(x, y, w, h);
-    }
-  }
-
-  // Authentic SpaceX markings ONLY on Stage 1 upper LOX barrel, placed at u = 0.50 (-Y) and
-  // u = 0.00/1.00 (+Y) so they sit cleanly 90 deg away from the +/-X cable raceways (u = 0.25/0.75).
-  // Compensates for the 2.26x vertical UV stretch of the 11.5 m circumference x 26 m tall cylinder!
-  if (markings) {
+  // Authentic SpaceX vertical livery on Stage 1 upper LOX barrel, painted in SpaceXFont.
+  // Placed at u = 0.50 (-Y) and u = 0.00/1.00 (+Y) so they sit 90 deg away from the +/-X
+  // cable raceways (u = 0.25/0.75). Compensates for the 2.26x vertical UV stretch of the
+  // 11.5 m circumference x 26 m tall cylinder.
+  const paintMarkings = () => {
+    const ctx = base.ctx;
     const drawSideMarkings = (cx) => {
-      // Exact official 1.9:1 US flag aspect ratio on the 11.5 m x 26 m LOX cylinder.
+      // Official 1.9:1 US flag aspect ratio on the 11.5 m x 26 m LOX cylinder.
       const flagW = S * 0.145;
       const flagH = S * 0.034;
       const flagX = cx - flagW / 2;
@@ -111,7 +80,7 @@ export function createHullTextures(THREE, { size = 512, sootStrength = 0.45, mar
       const cantonH = flagH * (7 / 13);
       ctx.fillStyle = '#1b3872';
       ctx.fillRect(flagX, flagY, cantonW, cantonH);
-      // Subtle star grid in canton
+      // Subtle star grid in canton.
       ctx.fillStyle = 'rgba(245, 248, 255, 0.85)';
       for (let r = 0; r < 5; r += 1) {
         for (let c = 0; c < 6; c += 1) {
@@ -124,23 +93,27 @@ export function createHullTextures(THREE, { size = 512, sootStrength = 0.45, mar
         }
       }
 
-      // Bold, wide SpaceX vertical lettering (2.15x horizontal scale cancels 2.26x cylinder stretch).
+      // Crisp SpaceXFont vertical lettering (regular weight 400, wide horizontal scale).
       const letters = ['S', 'P', 'A', 'C', 'E', 'X'];
+      const fontPx = Math.max(10, Math.round(S * 0.031));
       ctx.fillStyle = '#1d497f';
-      ctx.font = `700 ${Math.max(11, Math.round(S * 0.036))}px "Helvetica Neue", Arial, sans-serif`;
+      ctx.font = `400 ${fontPx}px "SpaceXFont", "Helvetica Neue", Arial, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (typeof ctx.fillText === 'function') {
         for (let i = 0; i < letters.length; i += 1) {
+          const ch = letters[i];
           const cy = S * (0.21 + i * 0.085);
+          const scaleX = ch === 'X' ? 1.68 : 1.84;
+          const nudgeX = ch === 'X' ? -fontPx * 0.12 : 0;
           if (typeof ctx.save === 'function' && typeof ctx.scale === 'function') {
             ctx.save();
             ctx.translate(cx, cy);
-            ctx.scale(2.15, 1.0);
-            ctx.fillText(letters[i], 0, 0);
+            ctx.scale(scaleX, 1.0);
+            ctx.fillText(ch, nudgeX, 0);
             ctx.restore();
           } else {
-            ctx.fillText(letters[i], cx, cy);
+            ctx.fillText(ch, cx, cy);
           }
         }
       }
@@ -148,10 +121,50 @@ export function createHullTextures(THREE, { size = 512, sootStrength = 0.45, mar
     drawSideMarkings(S * 0.50);
     drawSideMarkings(0);
     drawSideMarkings(S);
-  }
+  };
+
+  const drawAlbedo = () => {
+    const albedoRng = createPrng(seed);
+    let ctx = base.ctx;
+    ctx.fillStyle = '#f3f6fa';
+    ctx.fillRect(0, 0, S, S);
+
+    // Subtle friction-stir circumferential barrel weld seams (hairline, not heavy stripes).
+    for (let i = 1; i < 8; i += 1) {
+      const y = (S * i) / 8;
+      ctx.fillStyle = 'rgba(155, 165, 178, 0.07)';
+      ctx.fillRect(0, y, S, Math.max(1, S / 700));
+    }
+
+    // Authentic Block 5 reentry thermal soot gradient toward aft end (y -> S).
+    if (soot > 0.001) {
+      const startY = S * 0.35;
+      const gradient = ctx.createLinearGradient(0, startY, 0, S);
+      gradient.addColorStop(0, 'rgba(30, 32, 36, 0)');
+      gradient.addColorStop(0.55, `rgba(26, 28, 32, ${0.38 * soot})`);
+      gradient.addColorStop(1, `rgba(18, 20, 24, ${0.86 * soot})`);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, startY, S, S - startY);
+
+      // Deterministic aerodynamic reentry soot streaks.
+      for (let i = 0; i < 240; i += 1) {
+        const x = albedoRng.next() * S;
+        const w = 1 + albedoRng.next() * Math.max(1.5, S / 150);
+        const y = startY + (S - startY) * albedoRng.next() * 0.75;
+        const h = (S - y) * (0.25 + 0.75 * albedoRng.next());
+        const alpha = (0.02 + 0.10 * albedoRng.next()) * soot;
+        ctx.fillStyle = `rgba(16, 18, 22, ${alpha})`;
+        ctx.fillRect(x, y, w, h);
+      }
+    }
+
+    if (markings) paintMarkings();
+  };
+
+  drawAlbedo();
 
   /* roughness: satin-white paint 0.44, soot 0.84 */
-  ctx = rough.ctx;
+  let ctx = rough.ctx;
   ctx.fillStyle = '#707070';
   ctx.fillRect(0, 0, S, S);
   if (soot > 0.001) {
@@ -169,6 +182,231 @@ export function createHullTextures(THREE, { size = 512, sootStrength = 0.45, mar
   for (let i = 1; i < 8; i += 1) {
     ctx.fillStyle = '#8c8c8c';
     ctx.fillRect(0, (S * i) / 8, S, Math.max(1, S / 500));
+  }
+
+  const assets = {
+    map: toTexture(THREE, base.canvas),
+    roughnessMap: toTexture(THREE, rough.canvas, { srgb: false }),
+    bumpMap: toTexture(THREE, bump.canvas, { srgb: false }),
+    dispose() {
+      disposed = true;
+      disposeAll([this.map, this.roughnessMap, this.bumpMap]);
+    },
+  };
+
+  // If SpaceXFont is still registering, repaint the livery once the font is ready (guard disposed).
+  if (markings && assets.map && globalThis.document?.fonts?.ready) {
+    const alreadyLoaded = globalThis.document.fonts.check?.('16px "SpaceXFont"');
+    if (!alreadyLoaded && typeof globalThis.document.fonts.ready.then === 'function') {
+      globalThis.document.fonts.ready.then(() => {
+        if (disposed) return;
+        drawAlbedo();
+        if (assets.map) assets.map.needsUpdate = true;
+      });
+    }
+  }
+
+  return assets;
+}
+
+/* ────────────────────────────────────── 304L brushed stainless steel ── */
+
+const clampByte = (v) => Math.max(0, Math.min(255, Math.round(v)));
+
+/**
+ * Procedural cold-rolled 304L brushed stainless steel for Super Heavy / Starship barrels.
+ * Albedo (ring-to-ring tone variation, horizontal mill grain, hairline weld/splice seams,
+ * LOX/CH4 cryo frost sheen and small metallic access ports) + roughness + bump maps.
+ * Headless-safe: returns a null-texture record with a no-op dispose() when canvas is absent.
+ * @param {object} THREE injected namespace
+ * @param {{size?:number, rings?:number, frostStrength?:number, seed?:string}} [options]
+ */
+export function createStainlessHullTextures(THREE, {
+  size = 512,
+  rings = 32,
+  frostStrength = 0.24,
+  seed = 'sh-304l',
+} = {}) {
+  const base = canvasOf(size, size);
+  const rough = canvasOf(size, size);
+  const bump = canvasOf(size, size);
+  if (!base || !rough || !bump) {
+    return { map: null, roughnessMap: null, bumpMap: null, dispose() {} };
+  }
+  const rng = createPrng(seed);
+  const S = base.width;
+  const ringCount = Math.max(2, Math.round(rings));
+  const ringH = S / ringCount;
+  const frost = Math.max(0, Math.min(1, frostStrength));
+
+  // Deterministic per-ring tone shift and cool/warm reflection sign.
+  const ringTones = [];
+  for (let r = 0; r < ringCount; r += 1) {
+    const shift = (rng.next() * 2 - 1) * 10;
+    const warm = rng.next() < 0.5 ? -1 : 1;
+    ringTones.push({ shift, warm, spliceU: (rng.next() + r * 0.37) % 1 });
+  }
+
+  /* ── albedo ── */
+  let ctx = base.ctx;
+  ctx.fillStyle = '#d6dee8';
+  ctx.fillRect(0, 0, S, S);
+
+  // Rolled 304L ring-to-ring tonal variation + faint cool/warm reflection gradient.
+  for (let r = 0; r < ringCount; r += 1) {
+    const y = r * ringH;
+    const { shift, warm } = ringTones[r];
+    const red = clampByte(214 + shift + warm * 3);
+    const green = clampByte(222 + shift);
+    const blue = clampByte(232 + shift - warm * 2);
+    ctx.fillStyle = `rgb(${red}, ${green}, ${blue})`;
+    ctx.fillRect(0, y, S, Math.ceil(ringH) + 1);
+    // Vertical sheen band inside each ring (fuller brushed highlight).
+    const sheen = ctx.createLinearGradient(0, y, 0, y + ringH);
+    sheen.addColorStop(0, warm > 0 ? 'rgba(255, 250, 242, 0.05)' : 'rgba(232, 242, 255, 0.05)');
+    sheen.addColorStop(0.5, 'rgba(255, 255, 255, 0.015)');
+    sheen.addColorStop(1, 'rgba(60, 70, 84, 0.045)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, y, S, Math.ceil(ringH));
+  }
+
+  // Cryogenic LOX (lower 36%) and CH4 (upper 44%) frost sheen with dry common-dome band (0.48..0.58).
+  if (frost > 0.001) {
+    const frostBands = [
+      [0.0, 0.44, 'rgba(232, 241, 250, 0.72)'], // upper CH4 tank
+      [0.64, 1.0, 'rgba(226, 236, 247, 0.80)'], // lower LOX tank
+    ];
+    for (const [y0f, y1f, color] of frostBands) {
+      const y0 = y0f * S;
+      const y1 = y1f * S;
+      const grad = ctx.createLinearGradient(0, y0, 0, y1);
+      grad.addColorStop(0, 'rgba(230, 240, 250, 0)');
+      grad.addColorStop(0.25, color.replace(/[\d.]+\)$/, `${(0.34 * frost).toFixed(3)})`));
+      grad.addColorStop(0.72, color.replace(/[\d.]+\)$/, `${(0.52 * frost).toFixed(3)})`));
+      grad.addColorStop(1, 'rgba(230, 240, 250, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, y0, S, y1 - y0);
+    }
+    // Dry intertank common-dome band (0.48 .. 0.58) slightly darker against the frost sheen.
+    const dryY = 0.48 * S;
+    const dryH = 0.10 * S;
+    ctx.fillStyle = `rgba(18, 24, 34, ${(0.10 + 0.10 * frost).toFixed(3)})`;
+    ctx.fillRect(0, dryY, S, dryH);
+    // Faint cold condensation speckle in the frost bands.
+    for (let i = 0; i < Math.round(180 * frost); i += 1) {
+      const fx = rng.next() * S;
+      const inUpper = rng.next() < 0.45;
+      const fy = inUpper ? rng.next() * S * 0.42 : S * (0.65 + rng.next() * 0.34);
+      ctx.fillStyle = `rgba(244, 250, 255, ${(0.04 + 0.10 * rng.next()) * frost})`;
+      ctx.fillRect(fx, fy, 1 + rng.next() * 3, 1 + rng.next() * 2);
+    }
+  }
+
+  // Fine horizontal brushed mill grain streaks.
+  for (let i = 0; i < 1400; i += 1) {
+    const gy = rng.next() * S;
+    const gx = rng.next() * S;
+    const gw = S * (0.10 + 0.45 * rng.next());
+    const light = rng.next() < 0.5;
+    ctx.fillStyle = light
+      ? `rgba(255, 255, 255, ${(0.025 + 0.055 * rng.next()).toFixed(3)})`
+      : `rgba(92, 106, 124, ${(0.02 + 0.05 * rng.next()).toFixed(3)})`;
+    ctx.fillRect(gx % S, gy, gw, Math.max(1, S / 900));
+  }
+
+  // Hairline horizontal weld seams between rings + subtle heat-affected tint.
+  for (let r = 1; r < ringCount; r += 1) {
+    const y = r * ringH;
+    const hat = Math.max(1.5, S / 190);
+    ctx.fillStyle = `rgba(150, 162, 178, ${(0.10 + 0.06 * rng.next()).toFixed(3)})`;
+    ctx.fillRect(0, y - hat * 1.6, S, hat * 3.2);
+    ctx.fillStyle = 'rgba(82, 94, 110, 0.30)';
+    ctx.fillRect(0, y, S, Math.max(1, S / 680));
+    ctx.fillStyle = 'rgba(226, 234, 244, 0.22)';
+    ctx.fillRect(0, y + Math.max(1, S / 680), S, Math.max(1, S / 900));
+  }
+
+  // Staggered vertical ring splice seams with heat-affected tint.
+  for (let r = 0; r < ringCount; r += 1) {
+    const x = ringTones[r].spliceU * S;
+    const y = r * ringH;
+    const w = Math.max(1, S / 700);
+    ctx.fillStyle = 'rgba(128, 140, 156, 0.16)';
+    ctx.fillRect(x - w * 2.2, y, w * 4.4, ringH);
+    ctx.fillStyle = 'rgba(74, 86, 102, 0.32)';
+    ctx.fillRect(x, y, w, ringH);
+    ctx.fillStyle = 'rgba(230, 238, 247, 0.22)';
+    ctx.fillRect(x + w, y, w * 0.6, ringH);
+  }
+
+  // A few subtle small dark metallic vent / access ports so the barrel never reads flat.
+  const portCount = Math.max(4, Math.round(S / 84));
+  for (let i = 0; i < portCount; i += 1) {
+    const px = (0.08 + rng.next() * 0.84) * S;
+    const band = rng.next();
+    const py = band < 0.5
+      ? (0.07 + rng.next() * 0.33) * S
+      : (0.68 + rng.next() * 0.27) * S;
+    const pw = Math.max(3, S * (0.012 + rng.next() * 0.012));
+    const ph = Math.max(2, S * (0.006 + rng.next() * 0.008));
+    ctx.fillStyle = 'rgba(58, 68, 82, 0.62)';
+    ctx.fillRect(px, py, pw, ph);
+    ctx.fillStyle = 'rgba(24, 30, 38, 0.74)';
+    ctx.fillRect(px + pw * 0.16, py + ph * 0.18, pw * 0.68, ph * 0.64);
+    ctx.fillStyle = 'rgba(232, 240, 248, 0.28)';
+    ctx.fillRect(px - 1, py - 1, pw + 2, Math.max(1, ph * 0.22));
+  }
+
+  /* ── roughness: rolled sheen 0.26..0.36 per ring, ~0.50 on frost & weld zones ── */
+  ctx = rough.ctx;
+  ctx.fillStyle = '#4d4d4d';
+  ctx.fillRect(0, 0, S, S);
+  for (let r = 0; r < ringCount; r += 1) {
+    const sheenRough = 0.26 + rng.next() * 0.10; // 0.26 .. 0.36
+    const byte = clampByte(sheenRough * 255);
+    ctx.fillStyle = `rgb(${byte}, ${byte}, ${byte})`;
+    ctx.fillRect(0, r * ringH, S, Math.ceil(ringH) + 1);
+  }
+  const frostByte = clampByte(0.50 * 255);
+  if (frost > 0.001) {
+    ctx.fillStyle = `rgba(${frostByte}, ${frostByte}, ${frostByte}, ${(0.42 * frost).toFixed(3)})`;
+    ctx.fillRect(0, 0, S, S * 0.44);
+    ctx.fillStyle = `rgba(${frostByte}, ${frostByte}, ${frostByte}, ${(0.48 * frost).toFixed(3)})`;
+    ctx.fillRect(0, S * 0.64, S, S * 0.36);
+  }
+  ctx.fillStyle = `rgba(${frostByte + 6}, ${frostByte + 6}, ${frostByte + 6}, 0.55)`;
+  for (let r = 1; r < ringCount; r += 1) {
+    const y = r * ringH;
+    ctx.fillRect(0, y - 1.5, S, 3);
+  }
+  for (let i = 0; i < 700; i += 1) {
+    const gy = rng.next() * S;
+    const vb = clampByte(70 + rng.next() * 34);
+    ctx.fillStyle = `rgba(${vb}, ${vb}, ${vb}, 0.35)`;
+    ctx.fillRect(rng.next() * S, gy, S * (0.08 + 0.30 * rng.next()), 1);
+  }
+
+  /* ── bump: horizontal mill-brush micro texture + crisp weld ridges ── */
+  ctx = bump.ctx;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, S, S);
+  for (let i = 0; i < 1100; i += 1) {
+    const gy = rng.next() * S;
+    const b = clampByte(118 + rng.next() * 22);
+    ctx.fillStyle = `rgba(${b}, ${b}, ${b}, 0.42)`;
+    ctx.fillRect(rng.next() * S, gy, S * (0.12 + 0.5 * rng.next()), 1);
+  }
+  for (let r = 1; r < ringCount; r += 1) {
+    const y = r * ringH;
+    ctx.fillStyle = '#a6a6a6';
+    ctx.fillRect(0, y - 1, S, 2);
+    ctx.fillStyle = '#585858';
+    ctx.fillRect(0, y + 1, S, 1);
+  }
+  for (let r = 0; r < ringCount; r += 1) {
+    const x = ringTones[r].spliceU * S;
+    ctx.fillStyle = 'rgba(170, 170, 170, 0.75)';
+    ctx.fillRect(x - 0.5, r * ringH, 1.5, ringH);
   }
 
   return {

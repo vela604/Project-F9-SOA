@@ -84,15 +84,17 @@
 
     .hero-wordmark {
       margin: 0 0 clamp(14px, 2.4vh, 24px);
+      padding: 0.08em 0.18em 0.08em 0;
+      max-width: 100%;
       font-family: var(--zads-font-display);
       font-weight: 400;
-      font-size: clamp(82px, 22vw, 300px);
-      line-height: 0.82;
-      letter-spacing: 0.07em;
+      font-size: clamp(48px, 16.5vw, 240px);
+      line-height: 0.94;
+      letter-spacing: 0.04em;
       color: #fff;
       text-shadow: 0 0 60px rgba(53, 214, 255, 0.22), 0 2px 0 rgba(255, 255, 255, 0.12);
       display: flex;
-      gap: 0.03em;
+      gap: 0.02em;
       white-space: nowrap;
     }
     .hero-wordmark span {
@@ -492,7 +494,7 @@
       .module-card { min-height: 0; }
     }
     @media (max-width: 520px) {
-      .hero-wordmark { font-size: clamp(66px, 24vw, 120px); }
+      .hero-wordmark { font-size: clamp(40px, 15.5vw, 90px); letter-spacing: 0.03em; }
       .hero-hud { display: none; }
       .zads-nav .zads-nav-long { display: none; }
     }
@@ -780,13 +782,13 @@
       status: 'M3 DEVELOPMENT',
       statusKind: 'dev',
       specs: [
-        ['Height', '121 m (stacked)', true],
+        ['Height', '124.4 m (stacked)', true],
         ['Diameter', '9 m', false],
         ['Material', '304L stainless steel', false],
-        ['Super Heavy booster', '71 m · 33 × Raptor', true],
-        ['Starship upper stage', '50 m · 6 × Raptor', false],
-        ['Thermal protection', 'Heatshield belly tiles + 4 aero flaps', false],
-        ['Catch system', 'Mechazilla tower + chopsticks', false],
+        ['Super Heavy booster', '72.3 m · 33 × Raptor 3 · 4 chines · 3 V3 grid fins', true],
+        ['Starship upper stage', '52.1 m · 6 × Raptor 3 · 140° fwd flaps', false],
+        ['Thermal protection', '180° windward heatshield tiles + 4 swept flaps', false],
+        ['Catch system', 'Mechazilla chopsticks @ ship catch pins + aft SQD arm', false],
         ['Roadmap', 'M3 DEVELOPMENT · orbital catch & reuse', true],
       ],
       note: 'M3 DEVELOPMENT roadmap preview — procedural 3D concept in the showcase, not yet wired into the 6-DOF engine dataset. Figures are public Starship / Super Heavy design targets.',
@@ -840,11 +842,10 @@
       button.addEventListener('click', () => selectBase(button.dataset.base));
     }
 
-    // ZADS embedded brand font (SpaceXFont) — graceful no-op if unavailable.
-    void loadZadsFont();
-
     try {
-      const [vehiclesFile, structuresFile, sitesFile] = await Promise.all([
+      // ZADS embedded brand font (SpaceXFont) — loaded before any 3D vehicle mesh / canvas livery.
+      const [, vehiclesFile, structuresFile, sitesFile] = await Promise.all([
+        loadZadsFont(),
         readJson('../data/vehicles/f9-vehicles.json'),
         readJson('../data/parts/f9b5-structures.json'),
         readJson('../data/sites.json'),

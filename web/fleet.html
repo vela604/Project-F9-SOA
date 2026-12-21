@@ -56,6 +56,7 @@
     import { createFleetStore } from '../src/ui/fleet/mission-store.js';
     import { mountFleetPage } from '../src/ui/fleet/fleet-shell.js';
     import { loadHardwareOverrides } from '../src/config/hardware-specs.js';
+    import { loadZadsFont } from '../src/ui/zads-font.js';
 
     const root = document.getElementById('fleet');
 
@@ -74,7 +75,8 @@
     // Live SSOT overrides from the Components Library apply before the fleet is loaded.
     loadHardwareOverrides(safeStorage);
 
-    const [vehiclesFile, structuresFile, sitesFile] = await Promise.all([
+    const [, vehiclesFile, structuresFile, sitesFile] = await Promise.all([
+      loadZadsFont(),
       readJson('../data/vehicles/f9-vehicles.json'),
       readJson('../data/parts/f9b5-structures.json'),
       readJson('../data/sites.json'),

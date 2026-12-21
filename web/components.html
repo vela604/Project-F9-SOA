@@ -3,10 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>F9 · Technology Bay — Components Library</title>
+  <title>ZADS · Components Library — Technology Bay</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Michroma&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../src/ui/zads-theme.css" />
   <link rel="stylesheet" href="../src/ui/components/components.css" />
   <script>
   (function bootErrorOverlay() {
@@ -39,40 +40,63 @@
   </script>
 </head>
 <body>
-  <div id="compApp">
-    <div id="topBar">
-      <a class="brand" href="index.html">ROCKET SIM</a>
-      <span class="brand-sub">Components Library</span>
-      <div class="spacer"></div>
-      <a class="btn" href="fleet.html">Vehicle Control →</a>
-      <a class="btn" href="sim-full.html">Flight Sim →</a>
-    </div>
+  <div class="zads-scanlines" aria-hidden="true"></div>
 
-    <main id="main">
-      <div class="intro">
-        <h1>Technology Bay</h1>
+  <div id="compApp">
+    <header class="zads-topbar">
+      <a class="zads-brand" href="index.html" aria-label="ZADS Aerospace Command Hub">
+        <span class="zads-brand-dot" aria-hidden="true"></span>ZADS
+      </a>
+      <nav class="zads-nav" aria-label="Primary">
+        <a href="sim-full.html">Flight Simulation</a>
+        <a href="fleet.html">Vehicle Control</a>
+        <a href="components.html" aria-current="page">Components Library</a>
+      </nav>
+    </header>
+
+    <main id="main" class="tb-page zads-shell">
+      <section class="tb-intro" aria-label="Technology Bay overview">
+        <div class="zads-kicker">ZADS // TECHNOLOGY BAY</div>
+        <h1 class="zads-section-title">Components Library</h1>
         <p>
           Reusable hardware <strong>types</strong> — engine layouts, recovery mechanisms, aero
           surfaces, RCS arrangements, thrusters, propellants, materials and payload spaces —
-          defined once from the canonical catalogs and referenced by every vehicle. Each type
-          declares its <em>structure</em> (frame geometry, slots) and its <em>parameter schema</em>
-          (which numbers it needs), never a per-vehicle value. Display code never branches on an
-          individual id.
+          defined once from the canonical catalogs and referenced by every vehicle. Inspect any
+          type as an interactive 3D model while reading its canonical frame, parameter schema and
+          capabilities.
         </p>
-        <p class="phase-note">
+        <p class="tb-phase-note zads-glass">
           <strong>Read-only type catalog:</strong> per-vehicle hardware values — grid-fin geometry,
-          actuator deploy rates, leg kinematics, interstage and fairing dimensions — are edited on the
-          <a href="fleet.html">Vehicle Control</a> page. Edits made there persist and apply live to both
-          the 6-DOF physics and the 3D renderer on their next boot.
+          actuator deploy rates, leg kinematics, interstage and fairing dimensions — are edited on
+          <a href="fleet.html">Vehicle Control</a> and apply live to the 6-DOF physics and 3D
+          renderer on their next boot.
         </p>
+      </section>
+
+      <div id="techBayMount">
+        <canvas id="componentStageCanvas" class="tb-canvas" aria-label="Interactive 3D component inspection viewport"></canvas>
       </div>
 
-      <div id="techBayMount"></div>
+      <footer class="tb-footer">
+        <span><b>ZADS</b> · Technology Bay</span>
+        <span>Idea &amp; research: Sehran · 3D engine: Project-F9-SOA · SSOT live</span>
+      </footer>
     </main>
   </div>
 
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+    }
+  }
+  </script>
   <script type="module">
+    import * as THREE from 'three';
+    import { loadZadsFont } from '../src/ui/zads-font.js';
     import { mountComponentsBay } from '../src/ui/components/components-bay.js';
+
+    loadZadsFont();
 
     const safeStorage = {
       getItem(key) { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
@@ -80,7 +104,8 @@
     };
 
     const root = document.getElementById('techBayMount');
-    mountComponentsBay(root, { storage: safeStorage });
+    const stageCanvas = document.getElementById('componentStageCanvas');
+    mountComponentsBay(root, { storage: safeStorage, THREE, stageCanvas });
   </script>
 </body>
 </html>

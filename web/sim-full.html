@@ -58,6 +58,7 @@
     import { mountControlRoom } from '../src/ui/dom-shell.js';
     import { loadLaunchHandoff, createControllerFromHandoff } from '../src/ui/fleet/mission-store.js';
     import { loadHardwareOverrides } from '../src/config/hardware-specs.js';
+    import { loadZadsFont } from '../src/ui/zads-font.js';
 
     const canvas = document.getElementById('view');
     const root = document.getElementById('ui');
@@ -76,7 +77,8 @@
     // Live SSOT overrides from the Components Library apply before any vehicle is built.
     loadHardwareOverrides(safeStorage);
 
-    const [vehicles, structuresFile, sitesFile] = await Promise.all([
+    const [, vehicles, structuresFile, sitesFile] = await Promise.all([
+      loadZadsFont(),
       readJson('../data/vehicles/f9-vehicles.json'),
       readJson('../data/parts/f9b5-structures.json'),
       readJson('../data/sites.json'),

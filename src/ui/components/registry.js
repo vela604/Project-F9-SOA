@@ -198,7 +198,7 @@ function buildAeroSurfaceTypes() {
       displayName: 'Cast-Titanium Grid Fins (Block 5)',
       category: 'aeroSurface',
       kind: 'diamondLatticeFin',
-      description: 'Hypersonic ±45° cast-titanium diamond lattice aerodynamic control fins. Per-vehicle geometry and deploy rate are edited on the Vehicle Fleet Hardware tab.',
+      description: 'Hypersonic ±45° cast-titanium diamond lattice aerodynamic control fins. Per-vehicle geometry and deploy rate are edited on the Vehicle Control.',
       frame: [
         { label: 'Planform', value: `${GRID_FIN_SPEC.spanM.toFixed(2)} m × ${GRID_FIN_SPEC.widthM.toFixed(2)} m × ${GRID_FIN_SPEC.depthM.toFixed(2)} m` },
         { label: 'Deploy time (~1/rate)', value: `${deploySec.toFixed(2)} s` },
@@ -241,7 +241,7 @@ function buildRecoveryTypes() {
       displayName: 'Swing-Out Carbon/Al Landing Legs',
       category: 'recoveryMechanism',
       kind: 'legsOnVehicle',
-      description: '4-leg pneumatic telescoping A-frame landing gear hinged at the Octaweb base. Per-vehicle geometry, kinematics and deploy rate are edited on the Vehicle Fleet Hardware tab.',
+      description: '4-leg pneumatic telescoping A-frame landing gear hinged at the Octaweb base. Per-vehicle geometry, kinematics and deploy rate are edited on the Vehicle Control.',
       frame: [
         { label: 'Leg count', value: '4 @ 90° spacing' },
         { label: 'Deploy time (~1/rate)', value: `${legSec.toFixed(2)} s` },
@@ -257,7 +257,7 @@ function buildRecoveryTypes() {
     },
     {
       id: 'catch-fitting-pins',
-      displayName: 'Mechazilla Catch Fitting Pins',
+      displayName: 'Super Heavy Catch Fitting Pins',
       category: 'recoveryMechanism',
       kind: 'catchFittingOnVehicle',
       description: 'Reserved M3 slot for tower-catch load-bearing pins mounted below the forward grid fins.',
@@ -270,6 +270,24 @@ function buildRecoveryTypes() {
         { label: 'Mount station', key: 'stationFraction', unit: '×H', min: 0.80, max: 0.96 },
       ],
       capabilities: { stowable: false, towerCatch: true },
+    },
+    {
+      id: 'starship-catch-fittings',
+      displayName: 'Starship Forward Catch Fittings',
+      category: 'recoveryMechanism',
+      kind: 'shipCatchFitting',
+      description: 'Low-profile aerodynamic TPS-shrouded catch outgrowths mounted beneath Starship’s forward flaps for Mechazilla upper-stage tower catch.',
+      frame: [
+        { label: 'Fittings', value: '2 (port & starboard, below forward flaps)' },
+        { label: 'Thermal shroud', value: 'matte TPS wedge fairing + forged load lug' },
+        { label: 'Mount station', value: 'forward barrel / ogive shoulder transition' },
+      ],
+      parameterSchema: [
+        { label: 'Fitting count', key: 'fittingCount', unit: 'count', min: 2, max: 2 },
+        { label: 'Outgrowth span', key: 'outgrowthSpanM', unit: 'm', min: 0.4, max: 1.2 },
+        { label: 'Mount station', key: 'stationFraction', unit: '×H', min: 0.65, max: 0.80 },
+      ],
+      capabilities: { stowable: false, towerCatch: true, hypersonicThermal: true },
     },
   ];
 }
@@ -323,7 +341,7 @@ function buildPayloadSpaceTypes() {
       displayName: '5.2 m Clamshell Payload Fairing',
       category: 'payloadSpace',
       kind: 'ogiveCylinder',
-      description: 'Two-piece clamshell payload fairing with an ogive nose, sized for the 5.2 m envelope. Dimensions are edited per vehicle on the Vehicle Fleet Hardware tab.',
+      description: 'Two-piece clamshell payload fairing with an ogive nose, sized for the 5.2 m envelope. Dimensions are edited per vehicle on the Vehicle Control.',
       frame: [
         { label: 'Outer diameter', value: '5.2 m' },
         { label: 'Cylinder length', value: '6.5 m' },
@@ -376,7 +394,7 @@ export function getComponentsByCategory(categoryId) {
 /* ── Fleet-only live hardware editor ──────────────────────────────────── */
 
 /**
- * Live-editable SSOT groups used ONLY by the Vehicle Fleet Hardware tab.
+ * Live-editable SSOT groups used ONLY by the Vehicle Control.
  * Every field reads its current value from the live hardware-specs objects at call time.
  * @returns {Array<{id:string, displayName:string, description:string, fields:Array<object>}>}
  */

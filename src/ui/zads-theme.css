@@ -207,6 +207,7 @@ button:focus-visible {
   font-family: var(--zads-font-display);
   font-size: 21px;
   letter-spacing: 0.16em;
+  padding-right: 0.18em;
   color: #fff;
   text-shadow: 0 0 22px rgba(53, 214, 255, 0.45);
   white-space: nowrap;

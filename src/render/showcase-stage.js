@@ -10,9 +10,11 @@
  *                     strongback, flame trench, lightning masts, tank farm and pad lighting.
  *   2. `pad-39a-h`  — Pad 39A-H · Cape Canaveral: REAL `buildVehicleMesh(fh, detailLevel: 'low')`
  *                     (27 Merlin engines, tri-core) on a wide heavy pedestal + heavy strongback.
- *   3. `starbase-a` — Starbase Pad A · Boca Chica: procedural 121 m stainless-steel 304L Starship +
- *                     Super Heavy (belly tiles, 4 aero flaps, forward grid fins), Orbital Launch
- *                     Mount (OLM) and Mechazilla catch tower with chopstick arms (M3 preview).
+ *   3. `starbase-a` — Starbase Pad A · Boca Chica: procedural 124.4 m Starship / Super Heavy Block 3
+ *                     (72.3 m booster with 33 Raptor 3, 4 hull chines, open hot-stage truss and 3
+ *                     V3 waffle grid fins; 52.1 m Ship with 180° windward heatshield, tangent-ogive
+ *                     nose and 4 swept flaps), Orbital Launch Mount (OLM) and Mechazilla tower with
+ *                     chopstick arms at booster catch height + separate Ship QD arm.
  *
  * Camera: smooth orbital control with touch/mouse drag-to-orbit, gentle idle turntable drift,
  * smoothed lerp transitions when switching bases, automatic resize and full disposal.
@@ -20,6 +22,7 @@
 
 import { buildVehicle } from '../vehicle/stack-builder.js';
 import { buildVehicleMesh } from './vehicle-mesh.js';
+import { createStainlessHullTextures } from './textures.js';
 
 export const SHOWCASE_BASE_IDS = Object.freeze(['lc-39a', 'pad-39a-h', 'starbase-a']);
 
@@ -57,7 +60,7 @@ export const SHOWCASE_BASE_CATALOG = Object.freeze({
     vehicleName: 'Starship / Super Heavy',
     status: 'M3 DEVELOPMENT',
     statusKind: 'dev',
-    camera: Object.freeze({ radius: 212, theta: 0.82, phi: 1.55, targetY: 74, targetX: -8, targetZ: 0 }),
+    camera: Object.freeze({ radius: 224, theta: 0.78, phi: 1.54, targetY: 76, targetX: -10, targetZ: 0 }),
     drift: 0.034,
   }),
 });
@@ -174,6 +177,10 @@ export function createShowcaseStage({
     return material;
   };
 
+  // Procedural 304L brushed stainless steel PBR assets for Super Heavy (Block 3) and Starship (V3).
+  const shTex = createStainlessHullTextures(THREE, { rings: 34, frostStrength: 0.28, seed: 'sh-b3-304l' });
+  const ssTex = createStainlessHullTextures(THREE, { rings: 18, frostStrength: 0.14, seed: 'ss-v3-304l' });
+
   const mats = {
     ground: standard(0x0b0f16, 0.96, 0.02),
     sand: standard(0x2a231c, 0.97, 0.02),
@@ -187,10 +194,24 @@ export function createShowcaseStage({
     steelWarm: standard(0x8993a0, 0.44, 0.68),
     white: standard(0xeef3f8, 0.45, 0.1),
     black: standard(0x0c0f14, 0.68, 0.18, doubleSide),
-    stainless: standard(0xc6ced7, 0.26, 0.88),
-    stainlessDark: standard(0x7b8592, 0.34, 0.82),
-    tileBlack: standard(0x0a0b0e, 0.88, 0.06, doubleSide),
+    stainless: standard(0xdce4ee, 0.30, 0.62, {
+      map: ssTex.map,
+      roughnessMap: ssTex.roughnessMap,
+      bumpMap: ssTex.bumpMap,
+      bumpScale: 0.42,
+    }),
+    stainlessBooster: standard(0xe4ebf4, 0.30, 0.58, {
+      map: shTex.map,
+      roughnessMap: shTex.roughnessMap,
+      bumpMap: shTex.bumpMap,
+      bumpScale: 0.55,
+    }),
+    stainlessDark: standard(0x8d97a5, 0.38, 0.65),
+    weldSeam: standard(0xd0d8e3, 0.34, 0.58),
+    steelRaw: standard(0x3a414b, 0.52, 0.74),
+    tileBlack: standard(0x101318, 0.86, 0.08, doubleSide),
     flap: standard(0x252a31, 0.52, 0.55, doubleSide),
+    flapSteel: standard(0xcfd8e3, 0.34, 0.66, doubleSide),
     orange: standard(0xff7a2f, 0.55, 0.25, { emissive: 0x3d1500, emissiveIntensity: 0.5 }),
     beaconRed: basic(0xff3b30),
     beaconCyan: basic(0x9fe8ff),
@@ -289,6 +310,139 @@ export function createShowcaseStage({
     }
     return node;
   };
+
+  /** Flat-shaded rectangular frustum (tapered chine nosecaps). Bottom at -h/2, top at +h/2. */
+  const frustumGeometry = (key, w0, d0, w1, d1, h, shiftX = 0, shiftZ = 0) => cachedGeometry(key, () => {
+    const yb = -h / 2;
+    const yt = h / 2;
+    const b = [
+      [-w0 / 2, yb, -d0 / 2], [w0 / 2, yb, -d0 / 2],
+      [w0 / 2, yb, d0 / 2], [-w0 / 2, yb, d0 / 2],
+    ];
+    const t = [
+      [-w1 / 2 + shiftX, yt, -d1 / 2 + shiftZ], [w1 / 2 + shiftX, yt, -d1 / 2 + shiftZ],
+      [w1 / 2 + shiftX, yt, d1 / 2 + shiftZ], [-w1 / 2 + shiftX, yt, d1 / 2 + shiftZ],
+    ];
+    const tris = [
+      b[0], b[1], b[2], b[0], b[2], b[3],
+      t[0], t[2], t[1], t[0], t[3], t[2],
+      b[0], t[1], b[1], b[0], t[0], t[1],
+      b[3], b[2], t[2], b[3], t[2], t[3],
+      b[0], b[3], t[3], b[0], t[3], t[0],
+      b[1], t[2], b[2], b[1], t[1], t[2],
+    ];
+    const positions = new Float32Array(tris.length * 3);
+    for (let i = 0; i < tris.length; i += 1) {
+      positions[i * 3] = tris[i][0];
+      positions[i * 3 + 1] = tris[i][1];
+      positions[i * 3 + 2] = tris[i][2];
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    if (typeof geometry.computeVertexNormals === 'function') geometry.computeVertexNormals();
+    return geometry;
+  });
+
+  /** Flat-shaded extruded quad prism (swept trapezoidal aero flaps). Quad XY points CCW. */
+  const quadPrismGeometry = (key, points, thickness) => cachedGeometry(key, () => {
+    const zf = thickness / 2;
+    const zb = -thickness / 2;
+    const tris = [];
+    const p = points;
+    const front = [p[0], p[1], p[2], p[0], p[2], p[3]];
+    const back = [p[0], p[2], p[1], p[0], p[3], p[2]];
+    for (const q of front) tris.push([q[0], q[1], zf]);
+    for (const q of back) tris.push([q[0], q[1], zb]);
+    for (let i = 0; i < 4; i += 1) {
+      const a = p[i];
+      const b = p[(i + 1) % 4];
+      tris.push([a[0], a[1], zf], [a[0], a[1], zb], [b[0], b[1], zb]);
+      tris.push([a[0], a[1], zf], [b[0], b[1], zb], [b[0], b[1], zf]);
+    }
+    const positions = new Float32Array(tris.length * 3);
+    for (let i = 0; i < tris.length; i += 1) {
+      positions[i * 3] = tris[i][0];
+      positions[i * 3 + 1] = tris[i][1];
+      positions[i * 3 + 2] = tris[i][2];
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    if (typeof geometry.computeVertexNormals === 'function') geometry.computeVertexNormals();
+    return geometry;
+  });
+
+  /** Closed triangular-ridge hull chine: 2 sloped outer walls + single flat slanted triangle caps (top + optional bottom). */
+  const triangularChineGeometry = (key, depth, halfWidth, bodyH, noseH, botBevelH = 0) => cachedGeometry(
+    `chine:${key}:${depth}:${halfWidth}:${bodyH}:${noseH}:${botBevelH}`,
+    () => {
+      const H = botBevelH + bodyH + noseH;
+      const L0 = [-0.35, 0, -halfWidth];
+      const R0 = [-0.35, 0, halfWidth];
+      const A0 = [depth, botBevelH, 0];
+      const L1 = [-0.35, H, -halfWidth];
+      const R1 = [-0.35, H, halfWidth];
+      const A1 = [depth, botBevelH + bodyH, 0];
+      const tris = [
+        // SINGLE flat slanted triangular bottom bevel (outward +X/-Y when botBevelH > 0, flat -Y when 0).
+        L0, A0, R0,
+        // Inner hull back face, outward -X.
+        L0, R0, R1, L0, R1, L1,
+        // Sloped outer left wall L -> A (planar trapezoid, outward +X/-Z).
+        L0, L1, A1, L0, A1, A0,
+        // Sloped outer right wall A -> R (planar trapezoid, outward +X/+Z).
+        R0, A0, A1, R0, A1, R1,
+        // SINGLE flat slanted triangular top bevel (outward +X/+Y).
+        L1, R1, A1,
+      ];
+      const positions = new Float32Array(tris.length * 3);
+      for (let i = 0; i < tris.length; i += 1) {
+        positions[i * 3] = tris[i][0];
+        positions[i * 3 + 1] = tris[i][1];
+        positions[i * 3 + 2] = tris[i][2];
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      if (typeof geometry.computeVertexNormals === 'function') geometry.computeVertexNormals();
+      return geometry;
+    },
+  );
+
+  /** Solid closed single-half tapered airfoil wedge; two halves meet flush at z = 0. */
+  const taperedFlapHalfGeometry = (key, quad, rootHalfT, tipHalfT, zSign) => cachedGeometry(
+    `tapered-flap:${key}:${zSign}:${rootHalfT}:${tipHalfT}`,
+    () => {
+      const sign = zSign < 0 ? -1 : 1;
+      // Quad order is [rootBottom, tipBottom, tipTop, rootTop]: both root-edge vertices stay at
+      // rootHalfT and both tip-edge vertices taper to tipHalfT, keeping the hinge edge full-thickness.
+      const vertexHalfT = [rootHalfT, tipHalfT, tipHalfT, rootHalfT];
+      const base = quad.map(([x, y]) => [x, y, 0]);
+      const outer = quad.map(([x, y], i) => [x, y, sign * vertexHalfT[i]]);
+      const tris = [];
+      const pushTri = (a, b, c) => {
+        if (sign < 0) tris.push(a, c, b);
+        else tris.push(a, b, c);
+      };
+      pushTri(outer[0], outer[1], outer[2]);
+      pushTri(outer[0], outer[2], outer[3]);
+      pushTri(base[0], base[2], base[1]);
+      pushTri(base[0], base[3], base[2]);
+      for (let i = 0; i < 4; i += 1) {
+        const j = (i + 1) % 4;
+        pushTri(base[i], base[j], outer[j]);
+        pushTri(base[i], outer[j], outer[i]);
+      }
+      const positions = new Float32Array(tris.length * 3);
+      for (let i = 0; i < tris.length; i += 1) {
+        positions[i * 3] = tris[i][0];
+        positions[i * 3 + 1] = tris[i][1];
+        positions[i * 3 + 2] = tris[i][2];
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      if (typeof geometry.computeVertexNormals === 'function') geometry.computeVertexNormals();
+      return geometry;
+    },
+  );
 
   /* ── launch-base builders ─────────────────────────────────────────────── */
 
@@ -416,214 +570,756 @@ export function createShowcaseStage({
     const group = new THREE.Group();
     group.name = 'base:starbase-a';
 
-    const olmTop = 20;
+    const olmTop = 19.5;
     const boosterRadius = 4.5;
-    const boosterHeight = 71;
-    const shipHeight = 50;
+    const boosterHeight = 72.3;
+    const shipHeight = 52.1;
+    const shipBottom = olmTop + boosterHeight;
+    const shipBarrelHeight = 36.6;
+    const shipNoseHeight = 15.5;
 
     cyl(group, 520, 520, 0.2, 48, mats.sand, 0, -0.46, 0, 'ground-plane');
     cyl(group, 42, 42, 0.55, 48, mats.apronRim, 0, -0.1, 0, 'apron-rim');
     cyl(group, 40, 40, 0.55, 48, mats.apron, 0, -0.02, 0, 'launch-apron');
 
-    /* Orbital Launch Mount (OLM): 6 legs + ring table. */
+    /* ── Starbase Pad 2 concrete-arch flame-trench Orbital Launch Mount (olmTop = 19.5 m) ── */
     const olm = new THREE.Group();
     olm.name = 'orbital-launch-mount';
-    for (let k = 0; k < 6; k += 1) {
-      const angle = (Math.PI * 2 * k) / 6;
-      const lx = Math.cos(angle) * 7.6;
-      const lz = Math.sin(angle) * 7.6;
-      box(olm, 2.4, olmTop - 2.2, 2.4, mats.concreteDark, lx, (olmTop - 2.2) / 2, lz, 'olm-leg');
+    // Two massive sloped concrete/steel side piers flanking the open Z-axis flame trench tunnel.
+    for (const side of [-1, 1]) {
+      box(olm, 4.6, 17.5, 15.0, mats.concrete, side * 8.8, 8.75, 0, 'olm-arch-pier');
+      box(olm, 6.2, 5.0, 16.0, mats.concreteDark, side * 8.8, 2.5, 0, 'olm-arch-pier-footing');
     }
-    for (let k = 0; k < 6; k += 1) {
-      const a0 = (Math.PI * 2 * k) / 6;
-      const a1 = (Math.PI * 2 * (k + 1)) / 6;
-      strut(
-        olm,
-        Math.cos(a0) * 7.6, 2, Math.sin(a0) * 7.6,
-        Math.cos(a1) * 7.6, olmTop - 3.5, Math.sin(a1) * 7.6,
-        0.34, mats.steelDark, 'olm-brace',
-      );
-    }
-    cyl(olm, 9.8, 9.8, 2.8, 32, mats.steelDark, 0, olmTop - 1.4, 0, 'olm-table', { openEnded: true });
-    cyl(olm, 9.4, 9.4, 1.3, 32, mats.steelWarm, 0, olmTop - 2.75, 0, 'olm-deck');
-    for (let k = 0; k < 6; k += 1) {
-      const angle = (Math.PI * 2 * k) / 6;
-      const rx = Math.cos(angle) * 7.2;
-      const rz = Math.sin(angle) * 7.2;
-      const support = box(olm, 3.2, 0.6, 2.2, mats.steel, rx, olmTop - 0.85, rz, 'olm-support');
-      support.rotation.y = -angle;
-    }
-    // Emissive deck lighting around the OLM ring.
-    for (let k = 0; k < 8; k += 1) {
-      const angle = (Math.PI * 2 * k) / 8;
-      box(olm, 0.9, 0.22, 0.4, mats.coolLight, Math.cos(angle) * 10.4, olmTop + 0.35, Math.sin(angle) * 10.4, 'olm-light');
-    }
+    // Grounded concrete blast buttress sitting flush on y = 0 against the +X pier (x = 11.1 .. 18.2).
+    addMesh(
+      olm,
+      frustumGeometry('olm-blast-buttress', 7.2, 15.0, 2.2, 15.0, 14.2, -2.5, 0),
+      mats.concrete,
+      14.6, 7.1, 0, 'olm-blast-buttress',
+    );
+    // Heavy horizontal steel-and-concrete bridge deck with open circular exhaust cutout (r = 4.6 m).
+    box(olm, 6.4, 4.7, 15.0, mats.concrete, -7.8, 17.15, 0, 'olm-bridge-deck');
+    box(olm, 6.4, 4.7, 15.0, mats.concrete, 7.8, 17.15, 0, 'olm-bridge-deck');
+    box(olm, 9.2, 4.7, 2.9, mats.concrete, 0, 17.15, -6.05, 'olm-bridge-deck');
+    box(olm, 9.2, 4.7, 2.9, mats.concrete, 0, 17.15, 6.05, 'olm-bridge-deck');
+    // Dark recessed flame-trench interior + steel blast shield beneath the booster.
+    box(olm, 9.2, 3.8, 9.2, mats.trench, 0, 16.8, 0, 'olm-flame-trench-interior');
+    cyl(olm, 4.58, 4.58, 0.34, 40, mats.steelDark, 0, 19.24, 0, 'olm-blast-shield');
+    // Circular launch table ring + dark inner collar (outer r = 5.4 m, inner r = 4.55 m, y = 18.2 .. 19.8 m).
+    cyl(olm, 4.55, 4.55, 1.6, 48, mats.steelDark, 0, 19.0, 0, 'olm-table-inner-collar', { openEnded: true });
+    lathe(
+      olm,
+      [
+        new THREE.Vector2(4.55, 0), new THREE.Vector2(5.4, 0), new THREE.Vector2(5.4, 1.6),
+        new THREE.Vector2(4.55, 1.6), new THREE.Vector2(4.55, 0),
+      ],
+      48, mats.steelWarm, 0, 18.2, 0, 'olm-table-ring',
+    );
+    addClamps(olm, 4.95, 18.2, 20);
     group.add(olm);
 
-    /* Super Heavy booster (71 m) + hot-stage ring. */
+    /* ── Super Heavy Block 3 booster (72.3 m): skirt + 65.6 m barrel + 4 m open hot-stage truss ── */
     const booster = new THREE.Group();
     booster.name = 'super-heavy-booster';
     const boosterBottom = olmTop;
-    const barrelHeight = boosterHeight - 4;
-    const barrelCenter = boosterBottom + barrelHeight / 2;
-    cyl(booster, 4.35, 4.35, 2.4, 28, mats.steelDark, 0, boosterBottom + 1.1, 0, 'superheavy-engine-skirt');
-    for (let k = 0; k < 13; k += 1) {
-      const angle = (Math.PI * 2 * k) / 13;
-      cyl(booster, 0.36, 0.52, 1.15, 8, mats.steelDark, Math.cos(angle) * 3.2, boosterBottom + 0.2, Math.sin(angle) * 3.2, 'raptor-bell');
-    }
-    cyl(booster, boosterRadius, boosterRadius, barrelHeight, 36, mats.stainless, 0, barrelCenter, 0, 'superheavy-barrel');
-    const ringLevels = 8;
-    for (let i = 1; i < ringLevels; i += 1) {
-      const y = boosterBottom + 2.5 + ((barrelHeight - 4) * i) / ringLevels;
-      cyl(booster, 4.54, 4.54, 0.12, 36, mats.stainlessDark, 0, y, 0, 'weld-ring');
-    }
-    cyl(booster, 4.56, 4.56, 4, 36, mats.stainlessDark, 0, boosterBottom + boosterHeight - 2, 0, 'hot-stage-ring');
-    // Forward grid fins (4) around the top of the booster.
-    for (let k = 0; k < 4; k += 1) {
-      const angle = (Math.PI * 2 * k) / 4 + Math.PI / 4;
-      const fin = new THREE.Group();
-      fin.name = 'superheavy-grid-fin';
-      const radial = box(fin, 3.2, 3.4, 0.42, mats.steelDark, 6.15, 0, 0, 'grid-fin-body');
-      box(fin, 3.2, 0.18, 0.55, mats.steelWarm, 6.15, 1.45, 0, 'grid-fin-rib');
-      box(fin, 3.2, 0.18, 0.55, mats.steelWarm, 6.15, -1.45, 0, 'grid-fin-rib');
-      box(fin, 0.16, 3.4, 0.55, mats.steelWarm, 5.0, 0, 0, 'grid-fin-rib');
-      box(fin, 0.16, 3.4, 0.55, mats.steelWarm, 7.25, 0, 0, 'grid-fin-rib');
-      fin.position.set(0, boosterBottom + boosterHeight - 8.2, 0);
-      fin.rotation.y = -angle;
-      booster.add(fin);
-      radial.name = 'grid-fin-body';
-    }
-    booster.position.set(0, 0, 0);
-    group.add(booster);
+    // 3-tier Super Heavy basal transition: dense 33-Raptor crown -> dark skirt -> beveled cone -> 304L barrel.
+    const barrelBottom = boosterBottom + 4.25;
+    const barrelHeight = 63.85;
+    const barrelCenter = barrelBottom + barrelHeight / 2;
+    const nozzleR = 0.54;
+    const nozzleThroatR = 0.24;
+    const nozzleH = 1.85;
+    const nozzleY = boosterBottom - 0.15 + nozzleH / 2;
+    const nozzleCavity = standard(0x090c10, 0.84, 0.14);
 
-    /* Starship upper stage (50 m): 33 m barrel + 17 m ogive nose, belly tiles + 4 flaps. */
-    const ship = new THREE.Group();
-    ship.name = 'starship-upper-stage';
-    const shipBottom = boosterBottom + boosterHeight;
-    const shipBarrelHeight = 33;
-    const noseHeight = shipHeight - shipBarrelHeight;
-    const shipBarrelCenter = shipBottom + shipBarrelHeight / 2;
-    cyl(ship, boosterRadius, boosterRadius, shipBarrelHeight, 36, mats.stainless, 0, shipBarrelCenter, 0, 'starship-barrel');
-    for (let i = 1; i < 5; i += 1) {
-      const y = shipBottom + (shipBarrelHeight * i) / 5;
-      cyl(ship, 4.54, 4.54, 0.12, 36, mats.stainlessDark, 0, y, 0, 'weld-ring');
+    // Exposed 33-Raptor 3 crown: 20 tightly-packed outer + 10 inner + 3 center gimbal bells.
+    const addRaptor = (radius, angle) => {
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      cyl(booster, nozzleThroatR, nozzleR, nozzleH, 12, mats.steelDark, x, nozzleY, z, 'raptor-bell');
+      cyl(booster, nozzleR * 0.80, nozzleR * 0.80, 0.08, 12, nozzleCavity, x, boosterBottom - 0.11, z, 'raptor-cavity');
+    };
+    for (let k = 0; k < 20; k += 1) addRaptor(3.82, (Math.PI * 2 * k) / 20);
+    for (let k = 0; k < 10; k += 1) addRaptor(2.28, (Math.PI * 2 * k) / 10 + Math.PI / 10);
+    for (let k = 0; k < 3; k += 1) addRaptor(0.85, (Math.PI * 2 * k) / 3 + Math.PI / 2);
+    // Vertical external engine-shroud ribs between adjacent outer nozzles.
+    for (let k = 0; k < 20; k += 1) {
+      const angle = (Math.PI * 2 * (k + 0.5)) / 20;
+      const rib = box(
+        booster, 0.55, nozzleH, 0.13, mats.steelDark,
+        Math.cos(angle) * 3.82, nozzleY, Math.sin(angle) * 3.82, 'raptor-shroud-rib',
+      );
+      rib.rotation.y = -angle;
     }
-    // Black heatshield belly tiles (half shell facing windward side, barrel + nose).
-    cyl(
-      ship, 4.58, 4.58, shipBarrelHeight, 28, mats.tileBlack, 0, shipBarrelCenter, 0,
-      'heatshield-belly', { openEnded: true, thetaStart: 0, thetaLength: Math.PI },
-    );
-    const nosePoints = [];
-    const noseSteps = 16;
-    for (let i = 0; i <= noseSteps; i += 1) {
-      const t = i / noseSteps;
-      const radius = boosterRadius * Math.pow(Math.max(0, 1 - t), 0.62);
-      nosePoints.push(new THREE.Vector2(Math.max(0.02, radius), t * noseHeight));
-    }
-    lathe(ship, nosePoints, 36, mats.stainless, 0, shipBottom + shipBarrelHeight, 0, 'starship-nosecone');
-    const noseTilePoints = nosePoints.map((point) => new THREE.Vector2(point.x * 1.012 + 0.01, point.y));
-    lathe(ship, noseTilePoints, 20, mats.tileBlack, 0, shipBottom + shipBarrelHeight, 0, 'heatshield-nose', 0, Math.PI);
 
-    // 4 aero body flaps: two aft + two forward, opposite windward/leeward sides.
-    const flaps = [];
-    const addFlap = (y, height, span, width, azimuth, name) => {
+    // Dark cylindrical aft thrust-structure skirt (y = boosterBottom + 1.75 .. + 2.75 m).
+    cyl(booster, 4.08, 4.08, 1.0, 40, mats.steelDark, 0, boosterBottom + 2.25, 0, 'superheavy-engine-skirt');
+    // Beveled conical aft transition collar (y = + 2.75 .. + 4.25 m) tapering 4.08 -> 4.50 m.
+    cyl(booster, 4.50, 4.08, 1.50, 40, mats.steelDark, 0, boosterBottom + 3.5, 0, 'superheavy-aft-collar');
+
+    // Welded 304L stainless barrel — procedural brushed steel texture carries ring detail;
+    // only 3 subtle major bulkhead weld rings are modeled in geometry.
+    cyl(booster, boosterRadius, boosterRadius, barrelHeight, 40, mats.stainlessBooster, 0, barrelCenter, 0, 'superheavy-barrel');
+    for (const frac of [0.25, 0.54, 0.75]) {
+      const y = barrelBottom + barrelHeight * frac;
+      cyl(booster, boosterRadius + 0.004, boosterRadius + 0.004, 0.025, 40, mats.weldSeam, 0, y, 0, 'weld-ring');
+    }
+
+    // Sleek V3 triangular-ridge booster hull chines (double-slant top + bottom bevels) + raceway.
+    const addChine = ({
+      name, azimuthDeg, baseY = barrelBottom, height, depth, halfWidth, noseH, botBevelH = 0, material = mats.stainlessBooster,
+    }) => {
       const holder = new THREE.Group();
       holder.name = name;
-      box(holder, span, height, width, mats.flap, boosterRadius + span / 2 - 0.25, 0, 0, 'flap-surface');
-      box(holder, 0.5, height + 0.6, width + 0.35, mats.steelDark, boosterRadius + 0.15, 0, 0, 'flap-hinge');
-      holder.position.set(0, y, 0);
+      holder.rotation.y = -(azimuthDeg * Math.PI) / 180;
+      const bodyH = Math.max(0.5, height - noseH - botBevelH);
+      addMesh(
+        holder,
+        triangularChineGeometry(name, depth, halfWidth, bodyH, noseH, botBevelH),
+        material,
+        boosterRadius, baseY, 0, `${name}-body`,
+      );
+      booster.add(holder);
+    };
+    addChine({ name: 'tower-copv-chine-port', azimuthDeg: 160, height: 32.0, depth: 0.88, halfWidth: 0.72, noseH: 3.2, botBevelH: 2.2 });
+    addChine({ name: 'tower-copv-chine-starboard', azimuthDeg: 200, height: 32.0, depth: 0.88, halfWidth: 0.72, noseH: 3.2, botBevelH: 2.2 });
+    addChine({ name: 'flank-chine-port', azimuthDeg: 55, height: 19.5, depth: 0.82, halfWidth: 0.68, noseH: 2.8, botBevelH: 1.8 });
+    addChine({ name: 'flank-chine-starboard', azimuthDeg: 305, height: 19.5, depth: 0.82, halfWidth: 0.68, noseH: 2.8, botBevelH: 1.8 });
+    addChine({
+      name: 'tower-side-raceway', azimuthDeg: 180, baseY: barrelBottom + 2.0,
+      height: 61.0, depth: 0.30, halfWidth: 0.30, noseH: 2.0, botBevelH: 1.0, material: mats.stainlessDark,
+    });
+
+    // Block 3 open straight-wall Warren zig-zag hot-staging truss (4.2 m, 28 bold struts, ZERO X-crosses).
+    const trussBottom = boosterBottom + 68.1;
+    const trussHeight = 4.2;
+    cyl(booster, 4.51, 4.51, 0.55, 40, mats.steelDark, 0, trussBottom + 0.275, 0, 'hot-stage-lower-collar');
+    cyl(booster, 4.51, 4.51, 0.48, 40, mats.steelDark, 0, trussBottom + trussHeight - 0.24, 0, 'hot-stage-upper-ring');
+    // 14 dark circular vent recesses / bolts just underneath the lower transition collar.
+    for (let k = 0; k < 14; k += 1) {
+      const a = (Math.PI * 2 * k) / 14;
+      cyl(
+        booster, 0.13, 0.13, 0.18, 8, nozzleCavity,
+        Math.cos(a) * 4.38, trussBottom - 0.45, Math.sin(a) * 4.38, 'hot-stage-vent-bolt',
+      );
+    }
+    const bayCount = 14;
+    const rTruss = 4.42;
+    const yLo = trussBottom + 0.30;
+    const yHi = trussBottom + trussHeight - 0.24;
+    for (let bay = 0; bay < bayCount; bay += 1) {
+      const a0 = (Math.PI * 2 * bay) / bayCount;
+      const aMid = (Math.PI * 2 * (bay + 0.5)) / bayCount;
+      const a1 = (Math.PI * 2 * (bay + 1)) / bayCount;
+      // Rising leg "/" (bottom a0 -> top aMid)
+      strut(
+        booster,
+        Math.cos(a0) * rTruss, yLo, Math.sin(a0) * rTruss,
+        Math.cos(aMid) * rTruss, yHi, Math.sin(aMid) * rTruss,
+        0.26, mats.stainlessDark, 'hot-stage-warren-strut',
+      );
+      // Falling leg "\" (top aMid -> bottom a1)
+      strut(
+        booster,
+        Math.cos(aMid) * rTruss, yHi, Math.sin(aMid) * rTruss,
+        Math.cos(a1) * rTruss, yLo, Math.sin(a1) * rTruss,
+        0.26, mats.stainlessDark, 'hot-stage-warren-strut',
+      );
+    }
+    // Dark charcoal-steel thermal blast-shield dome inside the open Warren bays (r = 4.30 m, h = 1.85 m).
+    const domePoints = [];
+    const domeSteps = 18;
+    for (let i = 0; i <= domeSteps; i += 1) {
+      const theta = (Math.PI * 0.5 * i) / domeSteps;
+      domePoints.push(new THREE.Vector2(4.30 * Math.cos(theta), 1.85 * Math.sin(theta)));
+    }
+    lathe(booster, domePoints, 40, mats.steelDark, 0, trussBottom + 0.18, 0, 'hot-stage-dome');
+
+    // 3 horizontal octagonal-cornered waffle grid fins in XZ T-layout (0°, 90°, 270°).
+    const finY = trussBottom - 3.0;
+    const finSpan = 4.2;
+    const finWidth = 3.3;
+    const finDepth = 0.44;
+    const x0Fin = boosterRadius + 0.25;
+    const x1Fin = x0Fin + finSpan;
+    const hwFin = finWidth / 2;
+    const cTip = 0.85;
+    const cRoot = 0.45;
+    const finPoly = [
+      [x0Fin, -hwFin + cRoot],
+      [x0Fin + cRoot, -hwFin],
+      [x1Fin - cTip, -hwFin],
+      [x1Fin, -hwFin + cTip],
+      [x1Fin, hwFin - cTip],
+      [x1Fin - cTip, hwFin],
+      [x0Fin + cRoot, hwFin],
+      [x0Fin, hwFin - cRoot],
+    ];
+    for (const azDeg of [0, 90, 270]) {
+      const fin = new THREE.Group();
+      fin.name = 'superheavy-grid-fin';
+      fin.position.y = finY;
+      fin.rotation.y = -(azDeg * Math.PI) / 180;
+      // 8 perimeter walls following the chamfered octagonal planform.
+      for (let i = 0; i < finPoly.length; i += 1) {
+        const [ax, az] = finPoly[i];
+        const [bx, bz] = finPoly[(i + 1) % finPoly.length];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const len = Math.hypot(dx, dz);
+        const wallBar = box(
+          fin, len * 1.02, finDepth, 0.18, mats.steelDark,
+          (ax + bx) / 2, 0, (az + bz) / 2, 'grid-fin-frame',
+        );
+        wallBar.rotation.y = -Math.atan2(dz, dx);
+      }
+      // Analytically ±45° diamond waffle lattice clipped strictly inside the octagonal frame.
+      const addDiagonalFamily = (dirX, dirZ, cStep) => {
+        const dLen = Math.hypot(dirX, dirZ) || 1;
+        // Unit normal to the parallel rib family (nx * x + nz * z = c)
+        const nx = dirX / dLen;
+        const nz = dirZ / dLen;
+        // Unit tangent ALONG each rib (perpendicular to the normal!)
+        const tx = -nz;
+        const tz = nx;
+        let minC = Infinity;
+        let maxC = -Infinity;
+        for (const [px, pz] of finPoly) {
+          const c = px * nx + pz * nz;
+          if (c < minC) minC = c;
+          if (c > maxC) maxC = c;
+        }
+        const firstC = Math.ceil((minC + 0.12) / cStep) * cStep;
+        for (let c = firstC; c <= maxC - 0.12; c += cStep) {
+          const p0x = c * nx;
+          const p0z = c * nz;
+          const ts = [];
+          for (let i = 0; i < finPoly.length; i += 1) {
+            const [ax, az] = finPoly[i];
+            const [bx, bz] = finPoly[(i + 1) % finPoly.length];
+            const ex = bx - ax;
+            const ez = bz - az;
+            const denom = tx * ez - tz * ex;
+            if (Math.abs(denom) < 1e-9) continue;
+            const qx = ax - p0x;
+            const qz = az - p0z;
+            const t = (qx * ez - qz * ex) / denom;
+            const u = (qx * tz - qz * tx) / denom;
+            if (u >= -1e-6 && u <= 1 + 1e-6) ts.push(t);
+          }
+          if (ts.length < 2) continue;
+          ts.sort((a, b) => a - b);
+          const tMin = ts[0] + 0.055;
+          const tMax = ts[ts.length - 1] - 0.055;
+          if (tMax - tMin < 0.14) continue;
+          const mid = (tMin + tMax) / 2;
+          const len = tMax - tMin;
+          const rib = box(
+            fin, len, finDepth * 0.88, 0.09, mats.steelWarm,
+            p0x + tx * mid, 0, p0z + tz * mid, 'grid-fin-rib',
+          );
+          rib.rotation.y = -Math.atan2(tz, tx);
+        }
+      };
+      addDiagonalFamily(1, 1, 0.58);
+      addDiagonalFamily(1, -1, 0.58);
+      // Hull actuator blister + horizontal radial steering shaft into the root frame.
+      box(fin, 0.58, 1.0, 1.5, mats.stainlessDark, boosterRadius + 0.12, 0, 0, 'grid-fin-actuator-blister');
+      const shaft = cyl(fin, 0.26, 0.26, 1.3, 14, mats.steelDark, boosterRadius + 0.45, 0, 0, 'grid-fin-steering-shaft');
+      shaft.rotation.z = Math.PI / 2;
+      // Twin catch hardpoint pins directly underneath (y = -0.95 m) the 90° / 270° fins.
+      if (azDeg === 90 || azDeg === 270) {
+        for (const zOff of [-0.55, 0.55]) {
+          const pin = cyl(fin, 0.26, 0.26, 1.3, 12, mats.steel, boosterRadius + 0.32, -0.95, zOff, 'catch-hardpoint-pin');
+          pin.rotation.z = Math.PI / 2;
+        }
+      }
+      booster.add(fin);
+    }
+    group.add(booster);
+
+    /* ── Starship Block 3 upper stage (52.1 m): 36.6 m barrel + 15.5 m fuller blunted tangent ogive ── */
+    const ship = new THREE.Group();
+    ship.name = 'starship-upper-stage';
+    const shipBarrelCenter = shipBottom + shipBarrelHeight / 2;
+    // Procedural 304L brushed steel texture carries ring/weld detail — zero extra geometry rings.
+    cyl(ship, boosterRadius, boosterRadius, shipBarrelHeight, 40, mats.stainless, 0, shipBarrelCenter, 0, 'starship-barrel');
+    // 2 parallel leeward dorsal raceways on the -X silver barrel.
+    for (const raceZ of [-0.85, 0.85]) {
+      const raceX = -Math.sqrt(Math.max(0, boosterRadius * boosterRadius - raceZ * raceZ));
+      box(ship, 0.26, 26.0, 0.24, mats.stainlessDark, raceX, shipBottom + 15.0, raceZ, 'leeward-dorsal-raceway');
+    }
+
+    // Fuller C1 spherically blunted tangent-ogive with tipRadius = 0.82 m + gentle 18% ellipse fullness.
+    const noseRadius = boosterRadius;
+    const noseLength = shipNoseHeight;
+    const tipRadius = 0.82;
+    const noseCapX0 = Math.max(0.05, noseLength - tipRadius);
+    const noseRho = (noseCapX0 * noseCapX0 + noseRadius * noseRadius - tipRadius * tipRadius)
+      / (2 * (noseRadius - tipRadius));
+    const noseDenom = Math.max(1e-6, noseRho - tipRadius);
+    const noseXt = noseCapX0 + (tipRadius * noseCapX0) / noseDenom;
+    const noseYt = (tipRadius * (noseRho - noseRadius)) / noseDenom;
+    const noseThetaStart = Math.atan2(noseYt, Math.max(1e-6, noseXt - noseCapX0));
+    const radiusAtNose = (yAxial) => {
+      const x = Math.min(noseLength, Math.max(0, yAxial));
+      if (x <= noseXt) {
+        const baseR = Math.max(0, Math.sqrt(Math.max(0, noseRho * noseRho - x * x)) - (noseRho - noseRadius));
+        const t = Math.min(1, Math.max(0, x / Math.max(1e-6, noseXt)));
+        const fullness = 0.18 * Math.sin(Math.PI * t);
+        const ellipseR = noseRadius * Math.sqrt(Math.max(0, 1 - (x / noseLength) * (x / noseLength)));
+        return Math.max(0, baseR * (1 - fullness) + ellipseR * fullness);
+      }
+      const dx = x - noseCapX0;
+      return Math.abs(dx) <= tipRadius ? Math.sqrt(Math.max(0, tipRadius * tipRadius - dx * dx)) : 0;
+    };
+    const noseOgiveSteps = 40;
+    const noseCapSteps = 14;
+    const nosePoints = [];
+    for (let i = 0; i <= noseOgiveSteps; i += 1) {
+      const x = (noseXt * i) / noseOgiveSteps;
+      nosePoints.push(new THREE.Vector2(radiusAtNose(x), x));
+    }
+    for (let i = 1; i <= noseCapSteps; i += 1) {
+      const theta = noseThetaStart * (1 - i / noseCapSteps);
+      const x = noseCapX0 + tipRadius * Math.cos(theta);
+      const yRad = tipRadius * Math.sin(theta);
+      nosePoints.push(new THREE.Vector2(Math.max(0, yRad), x));
+    }
+    const noseBaseY = shipBottom + shipBarrelHeight;
+    lathe(ship, nosePoints, 44, mats.stainless, 0, noseBaseY, 0, 'starship-nosecone');
+
+    // Sculpted windward heatshield shell wrapping seamlessly from barrel into the fuller nose flare
+    // (16° aft-flap wrap → 45° chamfer → straight mid-barrel → 33° forward-catch/nose flare).
+    const noseCapStartAxial = noseLength - 3.6;
+    const extraWrapRad = (yRel) => {
+      const degToRad = Math.PI / 180;
+      if (yRel <= 11.2) return 16 * degToRad;
+      if (yRel < 17.2) return (16 * (1 - (yRel - 11.2) / 6.0)) * degToRad;
+      if (yRel <= 33.4) return 0;
+      if (yRel < 37.8) return (33 * ((yRel - 33.4) / 4.4)) * degToRad;
+      return 33 * degToRad;
+    };
+    const hullRadiusAtShipY = (yRel) => (
+      yRel <= shipBarrelHeight ? boosterRadius : radiusAtNose(yRel - shipBarrelHeight)
+    );
+    const tpsTopY = shipBarrelHeight + noseCapStartAxial;
+    const ySamples = [
+      0, 3, 7, 11.2, 12.7, 14.2, 15.7, 17.2,
+      21, 25, 29, 33.4, 34.5, 35.6, 36.7, 37.8,
+      39.2, 40.6, 42.0, 43.4, 44.8, 46.2, 47.4, tpsTopY,
+    ];
+    const thetaSteps = 32;
+    const tpsTris = [];
+    const ringPt = (yRel, j) => {
+      const extra = extraWrapRad(yRel);
+      const theta = -extra + ((Math.PI + 2 * extra) * j) / thetaSteps;
+      const r = hullRadiusAtShipY(yRel) + 0.048;
+      return [r * Math.sin(theta), shipBottom + yRel, r * Math.cos(theta)];
+    };
+    for (let i = 0; i < ySamples.length - 1; i += 1) {
+      const ya = ySamples[i];
+      const yb = ySamples[i + 1];
+      for (let j = 0; j < thetaSteps; j += 1) {
+        const v00 = ringPt(ya, j);
+        const v01 = ringPt(ya, j + 1);
+        const v10 = ringPt(yb, j);
+        const v11 = ringPt(yb, j + 1);
+        tpsTris.push(v00, v01, v11, v00, v11, v10);
+      }
+    }
+    const tpsPos = new Float32Array(tpsTris.length * 3);
+    for (let i = 0; i < tpsTris.length; i += 1) {
+      tpsPos[i * 3] = tpsTris[i][0];
+      tpsPos[i * 3 + 1] = tpsTris[i][1];
+      tpsPos[i * 3 + 2] = tpsTris[i][2];
+    }
+    const tpsGeo = new THREE.BufferGeometry();
+    tpsGeo.setAttribute('position', new THREE.Float32BufferAttribute(tpsPos, 3));
+    if (typeof tpsGeo.computeVertexNormals === 'function') tpsGeo.computeVertexNormals();
+    geometries.push(tpsGeo);
+    addMesh(ship, tpsGeo, mats.tileBlack, 0, 0, 0, 'heatshield-sculpted');
+
+    // 360° wrap-around black nose-tip cap over the top 3.6 m.
+    const noseCapPoints = [];
+    for (let i = 0; i <= 16; i += 1) {
+      const x = noseCapStartAxial + ((noseLength - noseCapStartAxial) * i) / 16;
+      noseCapPoints.push(new THREE.Vector2(radiusAtNose(x) + 0.050, x));
+    }
+    lathe(ship, noseCapPoints, 40, mats.tileBlack, 0, noseBaseY, 0, 'heatshield-nosecap', 0, Math.PI * 2);
+
+    // 4 solid tapered swept aero flaps: 2 aft (90°/270°) + 2 compact leeward-shifted forward (115°/245°).
+    const flaps = [];
+    const addFlapLayers = (holder, keyBase, quad, rootHalfT, tipHalfT, windwardZSign) => {
+      addMesh(
+        holder,
+        taperedFlapHalfGeometry(`${keyBase}:tps`, quad, rootHalfT, tipHalfT, windwardZSign),
+        mats.tileBlack, 0, 0, 0, 'flap-tps-half',
+      );
+      addMesh(
+        holder,
+        taperedFlapHalfGeometry(`${keyBase}:steel`, quad, rootHalfT, tipHalfT, -windwardZSign),
+        mats.flapSteel, 0, 0, 0, 'flap-steel-half',
+      );
+    };
+    const addAftFlap = (azDeg) => {
+      const azimuth = (azDeg * Math.PI) / 180;
+      const holder = new THREE.Group();
+      holder.name = 'starship-aft-flap';
+      holder.position.y = shipBottom;
       holder.rotation.y = -azimuth;
+      const rootX = boosterRadius - 0.04;
+      const tipX = boosterRadius + 3.25;
+      const quad = [
+        [rootX, 0.15], [tipX, 0.15], [tipX, 6.50], [rootX, 13.80],
+      ];
+      const windwardZ = -Math.sign(Math.sin(azimuth));
+      addFlapLayers(holder, `aft-flap:${azDeg}`, quad, 0.30, 0.055, windwardZ);
+      // Sleek cylindrical stainless hinge barrel, 4 dark pin cutouts and TPS windward fairing strip.
+      const hingeCenterY = 6.975;
+      const hingeLen = 13.64;
+      cyl(holder, 0.30, 0.30, hingeLen, 18, mats.stainless, rootX + 0.10, hingeCenterY, 0, 'flap-hinge-barrel');
+      for (const pinY of [1.6, 5.2, 8.8, 12.2]) {
+        cyl(holder, 0.33, 0.33, 0.42, 16, mats.steelDark, rootX + 0.10, pinY, 0, 'flap-hinge-pin-cutout');
+      }
+      box(
+        holder, 0.42, hingeLen - 0.6, 0.55, mats.tileBlack,
+        rootX + 0.17, hingeCenterY, windwardZ * 0.40, 'flap-hinge-tps-fairing',
+      );
       ship.add(holder);
       flaps.push(holder);
     };
-    addFlap(shipBottom + 6.5, 7.5, 4.6, 3.8, 0, 'starship-aft-flap');
-    addFlap(shipBottom + 6.5, 7.5, 4.6, 3.8, Math.PI, 'starship-aft-flap');
-    addFlap(shipBottom + shipBarrelHeight - 5.5, 4.4, 3.6, 2.7, 0, 'starship-forward-flap');
-    addFlap(shipBottom + shipBarrelHeight - 5.5, 4.4, 3.6, 2.7, Math.PI, 'starship-forward-flap');
-    ship.position.set(0, 0, 0);
+    addAftFlap(90);
+    addAftFlap(270);
+
+    const addForwardFlap = (azDeg) => {
+      const azimuth = (azDeg * Math.PI) / 180;
+      const holder = new THREE.Group();
+      holder.name = 'starship-forward-flap';
+      holder.position.y = shipBottom;
+      holder.rotation.y = -azimuth;
+      const yLow = 39.6;
+      const yHigh = 47.4;
+      const radiusAt = (yRelShip) => radiusAtNose(yRelShip - shipBarrelHeight);
+      const xLow = radiusAt(yLow);
+      const xHigh = radiusAt(yHigh);
+      const tipX = xLow + 2.45;
+      const quad = [
+        [xLow - 0.05, yLow],
+        [tipX, 39.4],
+        [tipX, 42.1],
+        [xHigh - 0.05, yHigh],
+      ];
+      const windwardZ = -Math.sign(Math.sin(azimuth));
+      addFlapLayers(holder, `fwd-flap:${azDeg}`, quad, 0.22, 0.045, windwardZ);
+      // Dark TPS hinge aerocover hugging the curved C1 ogive root.
+      const dxRoot = xHigh - xLow;
+      const dyRoot = yHigh - yLow;
+      const rootChord = Math.hypot(dxRoot, dyRoot);
+      const midX = (xLow + xHigh) / 2 - 0.05;
+      const midY = (yLow + yHigh) / 2;
+      const tilt = Math.atan2(-dxRoot, dyRoot);
+      const cover = cyl(holder, 0.24, 0.24, rootChord * 0.98, 16, mats.tileBlack, midX, midY, 0, 'flap-hinge-aerocover');
+      cover.rotation.z = tilt;
+      const core = cyl(holder, 0.12, 0.12, rootChord * 0.94, 12, mats.steelDark, midX + 0.06, midY, 0, 'flap-hinge-barrel');
+      core.rotation.z = tilt;
+      ship.add(holder);
+      flaps.push(holder);
+    };
+    addForwardFlap(115);
+    addForwardFlap(245);
+
+    // Twin 2nd-stage forward catch-fitting TPS-shrouded outgrowths beneath the forward flaps.
+    for (const azDeg of [98, 262]) {
+      const catchLug = new THREE.Group();
+      catchLug.name = 'starship-catch-outgrowth';
+      catchLug.position.y = shipBottom + 36.8;
+      catchLug.rotation.y = -(azDeg * Math.PI) / 180;
+      // Streamlined TPS wedge shroud tapering cleanly upward into the hull (1.8 m tall, 0.65 m deep).
+      addMesh(
+        catchLug,
+        triangularChineGeometry('ship-catch-shroud', 0.68, 0.34, 0.65, 1.35),
+        mats.tileBlack,
+        boosterRadius, -0.45, 0, 'ship-catch-shroud',
+      );
+      // Recessed forged-steel catch load pin / underside lift pad tucked inside the lower cutout.
+      const pin = cyl(catchLug, 0.14, 0.14, 0.56, 12, mats.steel, boosterRadius + 0.24, -0.34, 0, 'ship-catch-pin');
+      pin.rotation.z = Math.PI / 2;
+      box(catchLug, 0.34, 0.16, 0.38, mats.steelDark, boosterRadius + 0.16, -0.44, 0, 'ship-catch-load-pad');
+      ship.add(catchLug);
+    }
     group.add(ship);
 
-    /* Mechazilla catch tower + carriage + chopstick arms. */
-    const towerX = -31;
-    const towerZ = -4;
-    const towerHalf = 4;
-    const towerHeight = 145;
+    /* ── Heavy real-scale Starbase Pad 2 Mechazilla tower (148 m, guide rails, hoist penthouse) ── */
+    const towerX = -22.5;
+    const towerZ = 0;
+    const towerHalf = 4.3;
+    const towerHeight = 148;
     const tower = new THREE.Group();
     tower.name = 'mechazilla-tower';
+    // Stepped concrete/steel base bunker (0 .. 15.5 m) with dark access bay cutouts.
+    box(tower, 14.0, 11.0, 14.0, mats.concrete, towerX, 5.5, towerZ, 'tower-bunker-lower');
+    box(tower, 11.0, 4.5, 11.0, mats.concreteDark, towerX, 13.25, towerZ, 'tower-bunker-plinth');
+    for (const bayZ of [-2.8, 2.8]) {
+      box(tower, 0.28, 5.4, 2.4, mats.trench, towerX + 7.02, 4.3, towerZ + bayZ, 'tower-bunker-bay');
+    }
+    box(tower, 0.28, 2.7, 2.0, mats.trench, towerX + 5.52, 13.0, towerZ, 'tower-bunker-door');
+    box(tower, 2.6, 5.0, 0.28, mats.trench, towerX, 4.4, towerZ + 7.02, 'tower-bunker-bay');
+    // 4 thick corner columns + 18 crisp truss bays (y = 15.5 .. 145 m).
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        box(tower, 1.0, towerHeight, 1.0, mats.steel, towerX + sx * towerHalf, towerHeight / 2, towerZ + sz * towerHalf, 'tower-column');
+        box(
+          tower, 1.32, 145, 1.32, mats.steelRaw,
+          towerX + sx * towerHalf, 72.5, towerZ + sz * towerHalf, 'tower-column',
+        );
       }
     }
-    const towerLevels = 12;
-    const levelHeight = towerHeight / towerLevels;
+    const towerBaseY = 15.5;
+    // Two vertical carriage guide rails mounted on the front (+X) columns.
+    for (const sz of [-1, 1]) {
+      box(
+        tower, 0.44, 129.0, 0.46, mats.steel,
+        towerX + towerHalf + 0.78, towerBaseY + 64.5, towerZ + sz * (towerHalf - 0.15), 'tower-guide-rail',
+      );
+    }
+    // Back external elevator/staircase core spine running up the leeward (-X) face.
+    box(tower, 2.4, 129.5, 3.6, mats.steelDark, towerX - towerHalf - 1.2, 80.2, towerZ, 'tower-stair-core');
+    const towerTopY = 145;
+    const towerLevels = 18;
+    const levelHeight = (towerTopY - towerBaseY) / towerLevels;
     for (let level = 0; level <= towerLevels; level += 1) {
-      const y = Math.min(towerHeight, level * levelHeight);
+      const y = towerBaseY + level * levelHeight;
       for (const sz of [-1, 1]) {
-        box(tower, towerHalf * 2, 0.42, 0.42, mats.steelWarm, towerX, y, towerZ + sz * towerHalf, 'tower-frame');
+        box(tower, towerHalf * 2, 0.46, 0.46, mats.steelWarm, towerX, y, towerZ + sz * towerHalf, 'tower-frame');
       }
       for (const sx of [-1, 1]) {
-        box(tower, 0.42, 0.42, towerHalf * 2, mats.steelWarm, towerX + sx * towerHalf, y, towerZ, 'tower-frame');
+        box(tower, 0.46, 0.46, towerHalf * 2, mats.steelWarm, towerX + sx * towerHalf, y, towerZ, 'tower-frame');
       }
     }
     for (let bayIndex = 0; bayIndex < towerLevels; bayIndex += 1) {
-      const y0 = bayIndex * levelHeight;
-      const y1 = (bayIndex + 1) * levelHeight;
-      const flip = bayIndex % 2 === 0 ? 1 : -1;
+      const y0 = towerBaseY + bayIndex * levelHeight;
+      const y1 = y0 + levelHeight;
       for (const sz of [-1, 1]) {
-        strut(
-          tower,
-          towerX - flip * towerHalf, y0, towerZ + sz * towerHalf,
-          towerX + flip * towerHalf, y1, towerZ + sz * towerHalf,
-          0.32, mats.steelWarm, 'tower-brace',
-        );
+        strut(tower, towerX - towerHalf, y0, towerZ + sz * towerHalf, towerX + towerHalf, y1, towerZ + sz * towerHalf, 0.28, mats.steelWarm, 'tower-brace');
+        strut(tower, towerX + towerHalf, y0, towerZ + sz * towerHalf, towerX - towerHalf, y1, towerZ + sz * towerHalf, 0.28, mats.steelWarm, 'tower-brace');
       }
-      const side = bayIndex % 2 === 0 ? 1 : -1;
-      strut(
-        tower,
-        towerX + side * towerHalf, y0, towerZ - towerHalf,
-        towerX + side * towerHalf, y1, towerZ + towerHalf,
-        0.32, mats.steelWarm, 'tower-brace',
-      );
+      for (const sx of [-1, 1]) {
+        strut(tower, towerX + sx * towerHalf, y0, towerZ - towerHalf, towerX + sx * towerHalf, y1, towerZ + towerHalf, 0.28, mats.steelWarm, 'tower-brace');
+        strut(tower, towerX + sx * towerHalf, y0, towerZ + towerHalf, towerX + sx * towerHalf, y1, towerZ - towerHalf, 0.28, mats.steelWarm, 'tower-brace');
+      }
+      if (bayIndex % 2 === 1) {
+        const ym = (y0 + y1) / 2;
+        for (const sx of [-1, 1]) {
+          box(tower, 0.28, levelHeight, 0.28, mats.steelWarm, towerX + sx * towerHalf, ym, towerZ, 'tower-k-brace');
+          strut(tower, towerX + sx * towerHalf, y0, towerZ - towerHalf, towerX + sx * towerHalf, ym, towerZ, 0.20, mats.steelWarm, 'tower-k-brace');
+          strut(tower, towerX + sx * towerHalf, y0, towerZ + towerHalf, towerX + sx * towerHalf, ym, towerZ, 0.20, mats.steelWarm, 'tower-k-brace');
+        }
+      }
     }
-    box(tower, towerHalf * 2 + 1.2, 1.4, towerHalf * 2 + 1.2, mats.concreteDark, towerX, 0.7, towerZ, 'tower-plinth');
-    cyl(tower, 0.22, 0.32, 22, 8, mats.steelWarm, towerX, towerHeight + 11, towerZ, 'tower-lightning-rod');
-    sphere(tower, 0.55, mats.beaconRed, towerX, towerHeight + 22.3, towerZ, 'tower-beacon');
-    // Emissive aviation markers along the tower.
-    for (const y of [36, 72, 108, 140]) {
-      box(tower, 0.8, 0.35, 0.5, mats.coolLight, towerX + towerHalf + 0.5, y, towerZ, 'tower-light');
+    // Top draw-works machinery penthouse with forward hoist-sheave overhang (y = 144.5 .. 152.0 m).
+    box(tower, 11.2, 7.5, 11.2, mats.steelRaw, towerX, 148.25, towerZ, 'tower-penthouse');
+    box(tower, 13.0, 1.1, 12.0, mats.steelDark, towerX + 1.1, 151.8, towerZ, 'tower-penthouse-overhang');
+    box(tower, 2.2, 3.2, 9.2, mats.steelDark, towerX + towerHalf + 1.7, 146.4, towerZ, 'tower-sheave-box');
+    box(tower, 0.28, 1.1, 4.8, mats.coolLight, towerX + 5.62, 148.8, towerZ, 'tower-penthouse-window');
+    // Corner lightning rod extending +20 m above the penthouse with red beacon.
+    const rodBaseY = 152.0;
+    cyl(tower, 0.22, 0.32, 20, 8, mats.steelWarm, towerX + 3.8, rodBaseY + 10, towerZ + 3.8, 'tower-lightning-rod');
+    sphere(tower, 0.55, mats.beaconRed, towerX + 3.8, rodBaseY + 20.3, towerZ + 3.8, 'tower-beacon');
+    for (const y of [32, 72, 108, 140]) {
+      box(tower, 0.8, 0.35, 0.5, mats.coolLight, towerX + towerHalf + 0.62, y, towerZ, 'tower-light');
     }
     group.add(tower);
 
-    const carriageY = 108;
+    /* ── Chopstick carriage parked at real Ship-catch height (y = 127.2 m, matching Pad 2 photo) ── */
+    const carriageY = olmTop + boosterHeight + 35.4;
     const carriage = new THREE.Group();
     carriage.name = 'mechazilla-carriage';
-    box(carriage, towerHalf * 2 + 2.4, 10, towerHalf * 2 + 2.4, mats.steelDark, towerX, carriageY, towerZ, 'carriage-block');
-    for (const sz of [-1, 1]) {
-      box(carriage, 1.2, 1.6, 1.2, mats.orange, towerX + towerHalf + 1.2, carriageY + 3.5, towerZ + sz * 5.5, 'chopstick-hinge');
-      const arm = box(carriage, 38, 1.45, 1.25, mats.steel, towerX + towerHalf + 2.4 + 19, carriageY, towerZ + sz * 5.5, 'chopstick-arm');
-      box(carriage, 2.6, 0.55, 2.1, mats.orange, towerX + towerHalf + 2.4 + 38, carriageY - 0.6, towerZ + sz * 5.5, 'chopstick-pad');
-      strut(
-        carriage,
-        towerX + towerHalf + 2.4, carriageY + 4.2, towerZ + sz * 5.5,
-        towerX + towerHalf + 16, carriageY + 0.8, towerZ + sz * 5.5,
-        0.55, mats.steelWarm, 'chopstick-cable',
-      );
-      arm.name = 'chopstick-arm';
+    carriage.position.set(0, carriageY, 0);
+    // Tall open skeletal wrap-around carriage (18 m tall, y = -9.5 .. +8.5 m) hugging the guide rails.
+    const cTop = 8.0;
+    const cBot = -10.0;
+    const cRearX = towerX - towerHalf - 1.15;
+    const cFrontX = towerX + towerHalf + 1.25;
+    const cHalfZ = towerHalf + 1.15;
+    for (const cx of [cRearX, cFrontX]) {
+      for (const cz of [-cHalfZ, cHalfZ]) {
+        box(carriage, 0.92, cTop - cBot, 0.92, mats.steelRaw, cx, (cTop + cBot) / 2, cz, 'carriage-rail-column');
+      }
     }
-    box(carriage, 3.2, 1.8, 13.4, mats.steelDark, towerX + towerHalf + 4.4, carriageY + 1.2, towerZ, 'carriage-crossbeam');
+    for (const cy of [cBot, -4.0, 2.0, cTop]) {
+      for (const cz of [-cHalfZ, cHalfZ]) {
+        box(carriage, cFrontX - cRearX, 0.68, 0.68, mats.steelRaw, (cRearX + cFrontX) / 2, cy, cz, 'carriage-side-beam');
+      }
+      for (const cx of [cRearX, cFrontX]) {
+        box(carriage, 0.68, 0.68, cHalfZ * 2, mats.steelDark, cx, cy, 0, 'carriage-cross-beam');
+      }
+    }
+    // Open diagonal side bracing on the skeletal carriage.
+    for (const cz of [-cHalfZ, cHalfZ]) {
+      strut(carriage, cRearX, cBot, cz, cFrontX, -4.0, cz, 0.34, mats.steelWarm, 'carriage-brace');
+      strut(carriage, cFrontX, -4.0, cz, cRearX, 2.0, cz, 0.34, mats.steelWarm, 'carriage-brace');
+      strut(carriage, cRearX, 2.0, cz, cFrontX, cTop, cz, 0.34, mats.steelWarm, 'carriage-brace');
+    }
+    // Vertical steel hoist cables up from the carriage front corners to the penthouse sheave box.
+    const cableTopLocal = (145.5 - carriageY);
+    for (const cz of [-3.4, 3.4]) {
+      const cableLen = Math.max(2, cableTopLocal - cTop);
+      cyl(
+        carriage, 0.14, 0.14, cableLen, 8, mats.steel,
+        cFrontX + 0.25, cTop + cableLen / 2, cz, 'chopstick-hoist-cable',
+      );
+    }
+
+    // Twin massive V-flared 3D tapered hollow box-truss Chopstick arms (~26.2 m long, raw dark steel).
+    const hingeX = cFrontX + 0.35;
+    const armEndX = 9.4;
+    const armRootZ = 6.35;
+    const armTipZ = 5.45;
+    const armY = 0.85;
+    const armBays = 10;
+    const armRootHalfH = 2.3;
+    const armTipHalfH = 0.72;
+    const armHalfW = 0.86;
+    for (const side of [-1, 1]) {
+      const zRoot = side * armRootZ;
+      const zTip = side * armTipZ;
+      const zAt = (t) => zRoot + (zTip - zRoot) * t;
+      const hAt = (t) => armRootHalfH + (armTipHalfH - armRootHalfH) * t;
+      // Heavy forged hinge yoke brackets connecting carriage to arm root.
+      box(carriage, 2.4, 5.2, 2.2, mats.steelRaw, hingeX - 0.55, armY, zRoot, 'chopstick-hinge-yoke');
+      cyl(
+        carriage, 0.55, 0.55, 5.6, 16, mats.steelDark, hingeX - 0.15, armY, zRoot,
+        'chopstick-hinge-pin',
+      );
+      // 4 heavy corner chords of the 3D tapered box-truss girder.
+      for (const hSign of [-1, 1]) {
+        for (const wSign of [-1, 1]) {
+          strut(
+            carriage,
+            hingeX, armY + hSign * armRootHalfH, zRoot + wSign * armHalfW,
+            armEndX, armY + hSign * armTipHalfH, zTip + wSign * armHalfW,
+            0.34, mats.steelRaw, 'chopstick-chord',
+          );
+        }
+      }
+      // Dense 4-face posts + X/Warren lattice webbing along the tapered length.
+      for (let bay = 0; bay <= armBays; bay += 1) {
+        const t = bay / armBays;
+        const x = hingeX + (armEndX - hingeX) * t;
+        const zc = zAt(t);
+        const halfH = hAt(t);
+        for (const wSign of [-1, 1]) {
+          strut(carriage, x, armY - halfH, zc + wSign * armHalfW, x, armY + halfH, zc + wSign * armHalfW, 0.20, mats.steelRaw, 'chopstick-post');
+        }
+        for (const hSign of [-1, 1]) {
+          strut(carriage, x, armY + hSign * halfH, zc - armHalfW, x, armY + hSign * halfH, zc + armHalfW, 0.18, mats.steelDark, 'chopstick-transverse');
+        }
+      }
+      for (let bay = 0; bay < armBays; bay += 1) {
+        const t0 = bay / armBays;
+        const t1 = (bay + 1) / armBays;
+        const xa = hingeX + (armEndX - hingeX) * t0;
+        const xb = hingeX + (armEndX - hingeX) * t1;
+        const za = zAt(t0);
+        const zb = zAt(t1);
+        const ha = hAt(t0);
+        const hb = hAt(t1);
+        const flip = bay % 2 === 0 ? 1 : -1;
+        // Inner & outer vertical truss faces.
+        strut(carriage, xa, armY + flip * ha, za - side * armHalfW, xb, armY - flip * hb, zb - side * armHalfW, 0.20, mats.steelWarm, 'chopstick-lattice-web');
+        strut(carriage, xa, armY - flip * ha, za + side * armHalfW, xb, armY + flip * hb, zb + side * armHalfW, 0.20, mats.steelWarm, 'chopstick-lattice-web');
+        // Top & bottom truss faces.
+        strut(carriage, xa, armY + ha, za - flip * armHalfW, xb, armY + hb, zb + flip * armHalfW, 0.18, mats.steelDark, 'chopstick-lattice-web');
+        strut(carriage, xa, armY - ha, za + flip * armHalfW, xb, armY - hb, zb - flip * armHalfW, 0.18, mats.steelDark, 'chopstick-lattice-web');
+      }
+      // Shock-absorbing inner catch track rail running right below Ship's forward catch pins (y ≈ 128.2 m).
+      const tMid = 0.64;
+      const trackZ = zAt(tMid) - side * (armHalfW + 0.34);
+      box(carriage, 14.5, 0.48, 0.56, mats.steelDark, -0.2, 0.90, trackZ, 'chopstick-catch-rail');
+      box(carriage, 13.8, 0.12, 0.38, mats.steel, -0.2, 1.18, trackZ, 'chopstick-track-cap');
+      // Heavy underside & side stabilizer A-trusses anchored cleanly to the 18 m carriage.
+      strut(carriage, hingeX + 5.2, armY - hAt(0.20), zAt(0.20), cFrontX - 0.1, cBot + 0.4, side * cHalfZ, 0.46, mats.steelRaw, 'chopstick-stabilizer-strut');
+      strut(carriage, hingeX + 1.8, armY - armRootHalfH, zRoot, cFrontX - 0.1, cBot + 0.4, zRoot - side * 0.6, 0.38, mats.steelDark, 'chopstick-stabilizer-strut');
+      strut(carriage, hingeX + 3.2, armY + hAt(0.12), zAt(0.12), cFrontX - 0.1, cTop - 0.5, side * cHalfZ, 0.34, mats.steelRaw, 'chopstick-upper-link');
+    }
     group.add(carriage);
 
-    // Tank farm + QD sheds on the opposite side of the pad.
-    addTankFarm(group, -32, 3, mats.stainless);
+    /* ── Lower Ship Quick Disconnect (SQD) arm at real aft-skirt station (y = 94.0 m) ── */
+    const sqdArmY = olmTop + boosterHeight + 2.2;
+    const sqdArm = new THREE.Group();
+    sqdArm.name = 'ship-qd-arm';
+    sqdArm.position.set(0, sqdArmY, 0);
+    const qdStart = towerX + towerHalf + 0.9;
+    const qdEnd = -4.65;
+    const qdRootTop = 3.2;
+    const qdRootBot = -3.2;
+    const qdTipTop = 0.65;
+    const qdTipBot = -0.65;
+    box(sqdArm, 1.8, 7.2, 2.0, mats.steelRaw, qdStart - 0.35, 0, 0, 'qd-arm-hinge-block');
+    // Deep triangular-profile open-truss swing arm (1 top chord, 2 bottom chords, cryo pipe bundle).
+    strut(sqdArm, qdStart, qdRootTop, 0, qdEnd, qdTipTop, 0, 0.36, mats.steelRaw, 'qd-arm-top-chord');
+    strut(sqdArm, qdStart, qdRootBot, 0.72, qdEnd, qdTipBot, 0.72, 0.32, mats.steelRaw, 'qd-arm-bottom-chord');
+    strut(sqdArm, qdStart, qdRootBot, -0.72, qdEnd, qdTipBot, -0.72, 0.32, mats.steelRaw, 'qd-arm-bottom-chord');
+    const qdBays = 8;
+    for (let bay = 0; bay <= qdBays; bay += 1) {
+      const t = bay / qdBays;
+      const x = qdStart + (qdEnd - qdStart) * t;
+      const yTop = qdRootTop + (qdTipTop - qdRootTop) * t;
+      const yBot = qdRootBot + (qdTipBot - qdRootBot) * t;
+      for (const zSide of [-0.72, 0.72]) {
+        strut(sqdArm, x, yBot, zSide, x, yTop, 0, 0.20, mats.steelWarm, 'qd-arm-web-post');
+      }
+      strut(sqdArm, x, yBot, -0.72, x, yBot, 0.72, 0.16, mats.steelDark, 'qd-arm-bottom-tie');
+      if (bay < qdBays) {
+        const t1 = (bay + 1) / qdBays;
+        const xb = qdStart + (qdEnd - qdStart) * t1;
+        const yTopB = qdRootTop + (qdTipTop - qdRootTop) * t1;
+        const yBotB = qdRootBot + (qdTipBot - qdRootBot) * t1;
+        const flip = bay % 2 === 0 ? 1 : -1;
+        strut(sqdArm, x, flip > 0 ? yBot : yTop, 0.72, xb, flip > 0 ? yTopB : yBotB, 0, 0.18, mats.steelDark, 'qd-arm-web');
+        strut(sqdArm, x, flip > 0 ? yTop : yBot, 0, xb, flip > 0 ? yBotB : yTopB, -0.72, 0.18, mats.steelDark, 'qd-arm-web');
+      }
+    }
+    // Insulated silver cryo propellant pipe bundle inside the SQD truss.
+    const pipeLen = qdEnd - qdStart;
+    for (const zPipe of [-0.24, 0.24]) {
+      const pipe = cyl(sqdArm, 0.16, 0.16, Math.abs(pipeLen) - 0.5, 10, mats.steel, (qdStart + qdEnd) / 2, -0.18, zPipe, 'qd-cryo-pipe');
+      pipe.rotation.z = Math.PI / 2;
+    }
+    // Compact horseshoe QD clamp hood mated against Starship's leeward aft skirt.
+    box(sqdArm, 1.1, 1.8, 2.2, mats.steelRaw, qdEnd, 0, 0, 'qd-arm-head');
+    box(sqdArm, 0.36, 1.25, 1.35, mats.steelDark, qdEnd - 0.18, 0, 0, 'qd-clamp-hood');
+    group.add(sqdArm);
+
+    // Dedicated cool/warm studio key + fill lighting for the bright 304L stainless vs matte TPS.
+    const studioKey = new THREE.DirectionalLight(0xeaf4ff, 2.0);
+    studioKey.position.set(90, 150, 70);
+    const studioFill = new THREE.DirectionalLight(0xffe2bd, 1.15);
+    studioFill.position.set(-84, 72, -90);
+    group.add(studioKey, studioFill);
+
+    // Tank farm on the opposite side of the pad.
+    addTankFarm(group, 32, 3, mats.stainless);
 
     group.userData = {
       baseId: 'starbase-a',
       kind: 'zads-launch-base',
       deckTop: olmTop,
       totalHeightM: boosterHeight + shipHeight,
-      towerHeightM: towerHeight + 22,
-      parts: { olm, booster, ship, tower, carriage, flaps },
+      towerHeightM: towerHeight + 24,
+      block3: {
+        boosterHeightM: boosterHeight,
+        shipHeight: shipHeight,
+        shipBarrelHeightM: shipBarrelHeight,
+        shipNoseHeightM: shipNoseHeight,
+        engineCount: 33,
+        gridFinAzimuthsDeg: [0, 90, 270],
+        chines: 4,
+        forwardFlapAzimuthsDeg: [115, 245],
+        carriageY,
+        sqdArmY,
+      },
+      parts: { olm, booster, ship, tower, carriage, sqdArm, flaps },
     };
     return { group, deckTop: olmTop };
   }
@@ -672,6 +1368,23 @@ export function createShowcaseStage({
 
   const pad39ah = buildFalconPadGroup('pad-39a-h', true);
   attachVehicle(pad39ah.group, 'fh', 'low', pad39ah.deckTop);
+  // Tri-core structural cross-attach struts: center core (r = 1.83 m edges at x = ±1.83) to side
+  // boosters (r = 1.83 m edges at x = ±2.44, 4.27 m center spacing). Lower Octaweb mount and
+  // upper interstage-to-nosecone attach ring make the three cores read as one mated stack.
+  for (const side of [-1, 1]) {
+    for (const zOff of [-0.62, 0.62]) {
+      box(
+        pad39ah.group, 0.9, 0.34, 0.44, mats.steelDark,
+        side * 2.135, pad39ah.deckTop + 1.6, zOff, 'fh-cross-attach-strut',
+      );
+    }
+    for (const zOff of [-0.5, 0.5]) {
+      box(
+        pad39ah.group, 0.9, 0.28, 0.42, mats.steelWarm,
+        side * 2.135, pad39ah.deckTop + 42.5, zOff, 'fh-upper-attach-strut',
+      );
+    }
+  }
   bases.set('pad-39a-h', { ...pad39ah, rig: vehicleRigs[vehicleRigs.length - 1] ?? null });
   scene.add(pad39ah.group);
 
@@ -957,6 +1670,8 @@ export function createShowcaseStage({
     for (const [, entry] of bases) scene.remove?.(entry.group);
     for (const geometry of geometries) geometry?.dispose?.();
     for (const material of materials) material?.dispose?.();
+    shTex?.dispose?.();
+    ssTex?.dispose?.();
     geometries.length = 0;
     materials.length = 0;
     geometryCache.clear();
