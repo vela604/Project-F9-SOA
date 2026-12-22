@@ -994,6 +994,7 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
 
   return {
     rootGroup,
+    group: rootGroup,
     update,
     setOptions,
     getOptions,

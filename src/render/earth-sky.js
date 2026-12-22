@@ -32,6 +32,7 @@ const GROUND_PATCH_M = 240e3;
 const PAD_RADIUS_M = 950;
 const ATMOSPHERE_SCALE = 1.018;
 const CLOUD_SCALE = 1.0035;
+const DEG_RAD = Math.PI / 180;
 
 const isFiniteNumber = (x) => typeof x === 'number' && Number.isFinite(x);
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -135,11 +136,12 @@ function createCoastalTerrainTexture(THREE) {
   return tex;
 }
 
-export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = null, sites = null, earthTextureUrl = null, cloudsTextureUrl = null } = {}) {
+export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = null, sites = null, earthTextureUrl = null, earthNightUrl = null, cloudsTextureUrl = null } = {}) {
   if (!THREE) throw new TypeError('createEarthSky: THREE must be injected');
   if (!scene) throw new TypeError('createEarthSky: pass a Three.js scene');
   let q = typeof quality === 'string' ? resolveQuality(quality) : { ...QUALITY_PRESETS.medium, ...quality };
   const eph = ephemeris;
+  let localSolarHour = null;
 
   const earthGroup = new THREE.Group();
   earthGroup.name = 'earth';
@@ -155,13 +157,21 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
       texture = earthTextures.map;
     }
   }
+  let nightTexture = null;
+  if (earthNightUrl && THREE.TextureLoader) {
+    try {
+      nightTexture = new THREE.TextureLoader().load(earthNightUrl);
+    } catch {
+      nightTexture = null;
+    }
+  }
   const earthMaterial = texture
     ? new THREE.MeshStandardMaterial({
       map: texture,
       roughnessMap: earthTextures.roughnessMap ?? null,
-      emissiveMap: earthTextures.emissiveMap ?? null,
-      emissive: 0xffb347,
-      emissiveIntensity: 0.35,
+      emissiveMap: nightTexture ?? earthTextures.emissiveMap ?? null,
+      emissive: nightTexture ? 0xffffff : 0xffb347,
+      emissiveIntensity: nightTexture ? 0.6 : 0.35,
       roughness: 1,
       metalness: 0.02,
     })
@@ -337,6 +347,71 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   const _siteEci = new Float64Array(3);
   const _siteRender = new Float64Array(3);
   const _up = new Float64Array(3);
+  const _upEci = new Float64Array(3);
+  const _eastEci = new Float64Array(3);
+  const _northEci = new Float64Array(3);
+  const _overrideUpR = new Float64Array(3);
+  const _overrideEastR = new Float64Array(3);
+  const _overrideNorthR = new Float64Array(3);
+
+  function setLocalSolarHour(hour) {
+    if (hour === null || hour === undefined) {
+      localSolarHour = null;
+      return null;
+    }
+    if (!isFiniteNumber(hour)) throw new TypeError('setLocalSolarHour: hour must be a finite number or null');
+    localSolarHour = ((hour % 24) + 24) % 24;
+    return localSolarHour;
+  }
+
+  function getLocalSolarHour() {
+    return localSolarHour;
+  }
+
+  /** Rotate the sun to a requested local solar hour (0-24) at the active pad. */
+  function writeSolarOverride(site, theta, origin) {
+    if (!origin || typeof origin.eciDirToRenderDir !== 'function') return;
+    siteEciPosition(_siteEci, site.frame, theta);
+    const rLen = Math.hypot(_siteEci[0], _siteEci[1], _siteEci[2]) || 1;
+    _upEci[0] = _siteEci[0] / rLen;
+    _upEci[1] = _siteEci[1] / rLen;
+    _upEci[2] = _siteEci[2] / rLen;
+    // East = north-pole x up, north = up x east (ECI +Z is the spin pole).
+    _eastEci[0] = -_upEci[1];
+    _eastEci[1] = _upEci[0];
+    _eastEci[2] = 0;
+    const eLen = Math.hypot(_eastEci[0], _eastEci[1], _eastEci[2]);
+    if (eLen > 1e-9) {
+      _eastEci[0] /= eLen; _eastEci[1] /= eLen; _eastEci[2] /= eLen;
+    } else {
+      _eastEci[0] = 1; _eastEci[1] = 0; _eastEci[2] = 0;
+    }
+    _northEci[0] = _upEci[1] * _eastEci[2] - _upEci[2] * _eastEci[1];
+    _northEci[1] = _upEci[2] * _eastEci[0] - _upEci[0] * _eastEci[2];
+    _northEci[2] = _upEci[0] * _eastEci[1] - _upEci[1] * _eastEci[0];
+    origin.eciDirToRenderDir(_overrideUpR, _upEci);
+    origin.eciDirToRenderDir(_overrideEastR, _eastEci);
+    origin.eciDirToRenderDir(_overrideNorthR, _northEci);
+    const latRad = Number.isFinite(site.frame?.lat) ? site.frame.lat : 28.5 * DEG_RAD;
+    const declRad = 10 * DEG_RAD;
+    const hourAngle = ((localSolarHour - 12) / 24) * Math.PI * 2;
+    const sinLat = Math.sin(latRad);
+    const cosLat = Math.cos(latRad);
+    const sinDecl = Math.sin(declRad);
+    const cosDecl = Math.cos(declRad);
+    const sinH = Math.sin(hourAngle);
+    const cosH = Math.cos(hourAngle);
+    const upComp = sinLat * sinDecl + cosLat * cosDecl * cosH;
+    const eastComp = -cosDecl * sinH;
+    const northComp = cosLat * sinDecl - sinLat * cosDecl * cosH;
+    for (let i = 0; i < 3; i += 1) {
+      sunDirectionRender[i] = _overrideEastR[i] * eastComp
+        + _overrideNorthR[i] * northComp
+        + _overrideUpR[i] * upComp;
+    }
+    const len = Math.hypot(sunDirectionRender[0], sunDirectionRender[1], sunDirectionRender[2]) || 1;
+    for (let i = 0; i < 3; i += 1) sunDirectionRender[i] /= len;
+  }
 
   function pickSite() {
     if (!sites?.get) return null;
@@ -365,14 +440,22 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     earthGroup.rotation.y = theta;
     clouds.rotation.y = theta * 0.02;
 
-    if (eph) {
+    const site = pickSite();
+    let solarOverrideActive = false;
+    if (localSolarHour !== null && site) {
+      writeSolarOverride(site, theta, origin);
+      solarOverrideActive = true;
+    } else if (eph) {
       sunDirection(_sunEci, eph, tick);
-      moonDirection(_moonEci, eph, tick);
     } else {
       _sunEci[0] = 1; _sunEci[1] = 0; _sunEci[2] = 0;
+    }
+    if (eph) {
+      moonDirection(_moonEci, eph, tick);
+    } else {
       _moonEci[0] = -1; _moonEci[1] = 0; _moonEci[2] = 0;
     }
-    origin.eciDirToRenderDir(sunDirectionRender, _sunEci);
+    if (!solarOverrideActive) origin.eciDirToRenderDir(sunDirectionRender, _sunEci);
     origin.eciDirToRenderDir(moonDirectionRender, _moonEci);
 
     sunLight.position.set(
@@ -387,7 +470,6 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
       atmosphereUniforms.uSunDir.value.set(sunDirectionRender[0], sunDirectionRender[1], sunDirectionRender[2]);
     }
 
-    const site = pickSite();
     const altitude = focusBody ? measureBody(sim, focusBody).altitudeM : Infinity;
     atmosphere.visible = q.atmosphere;
     if (site && altitude < GROUND_ALTITUDE_M) {
@@ -416,6 +498,9 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
 
     const sunUp = _up[0] * sunDirectionRender[0] + _up[1] * sunDirectionRender[1] + _up[2] * sunDirectionRender[2];
     const dayFactor = clamp01(sunUp * 2.2 + 0.45);
+    if (nightTexture && earthMaterial) {
+      earthMaterial.emissiveIntensity = 0.12 + (1 - dayFactor) * 0.95;
+    }
     const atmoFactor = Number.isFinite(altitude) ? Math.exp(-Math.max(0, altitude) / SKY_TRANSITION_ALTITUDE_M) : 0;
     const skyBlend = dayFactor * atmoFactor;
 
@@ -463,6 +548,7 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
       material?.dispose?.();
     }
     texture?.dispose?.();
+    nightTexture?.dispose?.();
     terrainTex?.dispose?.();
     earthTextures.dispose?.();
     cloudTextures.dispose?.();
@@ -484,6 +570,9 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     pad,
     sunDirectionRender,
     moonDirectionRender,
+    earthNightUrl,
+    setLocalSolarHour,
+    getLocalSolarHour,
     setQuality,
     update,
     dispose,

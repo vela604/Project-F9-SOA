@@ -28,7 +28,9 @@ export const bodiesPanel = {
 
     return () => {
       const cards = controller.getBodiesSummary();
-      selected.textContent = `active body: ${controller.getUiState().activeBodyId ?? '—'}`;
+      const state = controller.getUiState();
+      const controlledId = state.controlledBodyId ?? state.activeBodyId ?? null;
+      selected.textContent = `controlled body: ${controlledId ?? '—'}`;
       list.replaceChildren();
       for (const card of cards) {
         const node = el(list, 'article', { class: `ui-body-card${card.isActive ? ' active' : ''}` });
@@ -36,6 +38,7 @@ export const bodiesPanel = {
         head.append(el(head, 'span', { class: roleClass(card.role), text: card.role }));
         head.append(el(head, 'b', { text: card.id }));
         if (card.isActive) head.append(badge(head, 'ACTIVE', 'accent'));
+        if (card.id === controlledId) head.append(badge(head, 'CTRL', 'accent'));
         node.append(head);
 
         const grid = el(node, 'div', { class: 'ui-body-grid' });
@@ -56,6 +59,7 @@ export const bodiesPanel = {
 
         const actions = el(node, 'div', { class: 'ui-strip' });
         actions.append(
+          button(actions, 'Control', () => controller.takeControl(card.id), 'ui-button ui-small ui-primary'),
           button(actions, 'Focus', () => controller.setFocusBody(card.id), 'ui-button ui-small'),
           button(actions, 'Follow', () => controller.followBody(
             card.id,

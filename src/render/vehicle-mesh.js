@@ -1057,6 +1057,10 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
   if (!scene) throw new TypeError('createVehicleMeshManager: pass a Three.js scene');
 
   const tracked = new Map();
+  const group = new THREE.Group();
+  group.name = 'vehicle-layer';
+  scene.add(group);
+  let layerVisible = true;
   let builds = 0;
   let disposals = 0;
   let currentWireframe = !!wireframe;
@@ -1075,7 +1079,8 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
       textureSize: currentTexture,
     });
     rig.group.name = body.id;
-    scene.add(rig.group);
+    rig.group.visible = layerVisible;
+    group.add(rig.group);
     tracked.set(body.id, { rig, nodeKey, detailLevel: currentDetail, textureSize: currentTexture });
     builds += 1;
     return rig;
@@ -1092,7 +1097,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
       if (!record || record.nodeKey !== nodeKey || staleDetail) {
         if (record) {
           record.rig.dispose();
-          scene.remove(record.rig.group);
+          group.remove(record.rig.group);
           disposals += 1;
         }
         addRig(body, nodeKey);
@@ -1128,7 +1133,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
     for (const [bodyId, record] of tracked) {
       if (!sim.state.bodies.has(bodyId)) {
         record.rig.dispose();
-        scene.remove(record.rig.group);
+        group.remove(record.rig.group);
         tracked.delete(bodyId);
         disposals += 1;
       }
@@ -1156,10 +1161,17 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
     return tracked.get(bodyId)?.rig ?? null;
   }
 
+  function setLayerVisible(visible) {
+    layerVisible = Boolean(visible);
+    group.visible = layerVisible;
+    for (const record of tracked.values()) record.rig.group.visible = layerVisible;
+    return layerVisible;
+  }
+
   function disposeAll() {
     for (const record of tracked.values()) {
       record.rig.dispose();
-      scene.remove(record.rig.group);
+      group.remove(record.rig.group);
       disposals += 1;
     }
     tracked.clear();
@@ -1167,6 +1179,9 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
 
   return {
     tracked,
+    group,
+    setLayerVisible,
+    get layerVisible() { return layerVisible; },
     get buildCount() { return builds; },
     get disposeCount() { return disposals; },
     get detailLevel() { return currentDetail; },

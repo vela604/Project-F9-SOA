@@ -3,7 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>F9 · S18 Mission Control</title>
+  <title>ZADS · Flight Operations</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Michroma&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../src/ui/zads-theme.css" />
   <link rel="stylesheet" href="../src/ui/theme.css" />
   <script>
   (function bootErrorOverlay() {
@@ -97,6 +101,7 @@
         ephemeris,
         sites,
         earthTextureUrl: '../data/textures/earth-day.jpg',
+        earthNightUrl: '../data/textures/earth-night.jpg',
       });
     } catch (error) {
       document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;inset:60px 10px auto;z-index:99;color:#ff8787;white-space:pre-wrap">${String(error?.message ?? error)}</pre>`);
@@ -112,6 +117,8 @@
       registry = registerDefaultPanels(createPanelRegistry());
       layout = createLayoutManager(registry, { storage: safeStorage, mobileBreakpointPx: 900 });
       layout.setViewportWidth(window.innerWidth);
+      for (const panel of layout.list()) layout.setVisible(panel.id, false);
+      layout.setActiveSheet(null);
       engine.setFocusBody(controller.session.activeBodyId);
       engine.sync(controller.sim, controller.session);
       shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });
@@ -121,6 +128,8 @@
       registry = registerDefaultPanels(createPanelRegistry());
       layout = createLayoutManager(registry, { storage: safeStorage, mobileBreakpointPx: 900 });
       layout.setViewportWidth(window.innerWidth);
+      for (const panel of layout.list()) layout.setVisible(panel.id, false);
+      layout.setActiveSheet(null);
       engine.setFocusBody(scenario.body.id);
       engine.sync(controller.sim, controller.session);
       shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });

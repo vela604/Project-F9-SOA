@@ -41,6 +41,9 @@ export function createDebugOverlays({ THREE, scene } = {}) {
   if (!scene) throw new TypeError('createDebugOverlays: pass a Three.js scene');
 
   const flags = identityFlags();
+  const group = new THREE.Group();
+  group.name = 'overlay-layer';
+  scene.add(group);
 
   const com = new THREE.Mesh(
     new THREE.SphereGeometry(1.6, 16, 12),
@@ -48,7 +51,7 @@ export function createDebugOverlays({ THREE, scene } = {}) {
   );
   com.name = 'overlay-com';
   com.visible = false;
-  scene.add(com);
+  group.add(com);
 
   const axes = new THREE.Group();
   axes.name = 'overlay-body-axes';
@@ -59,22 +62,22 @@ export function createDebugOverlays({ THREE, scene } = {}) {
   axes.add(axisX);
   axes.add(axisY);
   axes.add(axisZ);
-  scene.add(axes);
+  group.add(axes);
 
   const velocity = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), DEFAULT_LENGTH, COLORS.velocity);
   velocity.name = 'overlay-velocity';
   velocity.visible = false;
-  scene.add(velocity);
+  group.add(velocity);
 
   const thrust = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), DEFAULT_LENGTH, COLORS.thrust);
   thrust.name = 'overlay-thrust';
   thrust.visible = false;
-  scene.add(thrust);
+  group.add(thrust);
 
   const aero = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), DEFAULT_LENGTH, COLORS.aero);
   aero.name = 'overlay-aero';
   aero.visible = false;
-  scene.add(aero);
+  group.add(aero);
 
   const markers = Object.freeze({ com, axes, axisX, axisY, axisZ, velocity, thrust, aero });
 
@@ -157,12 +160,13 @@ export function createDebugOverlays({ THREE, scene } = {}) {
 
   function dispose() {
     for (const object of [com, axes, velocity, thrust, aero]) {
-      scene.remove?.(object);
+      group.remove?.(object);
       object.geometry?.dispose?.();
       object.material?.dispose?.();
     }
+    scene.remove?.(group);
   }
 
   applyVisibility();
-  return { flags, markers, setFlags, toggle, update, dispose };
+  return { group, flags, markers, setFlags, toggle, update, dispose };
 }

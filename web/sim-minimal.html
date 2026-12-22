@@ -3,7 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>F9 · S21 Minimal Launch</title>
+  <title>ZADS · Minimal Launch (S21 Minimal)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Michroma&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../src/ui/zads-theme.css" />
   <link rel="stylesheet" href="../src/ui/minimal.css" />
   <style>
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #080c12; color: #e8eef6; overflow: hidden; }
@@ -93,6 +97,7 @@
         ephemeris,
         sites,
         earthTextureUrl: '../data/textures/earth-day.jpg',
+        earthNightUrl: '../data/textures/earth-night.jpg',
         sceneryOptions: { enabled: true, showoffVehicles: true, cullAltitudeM: 150000 },
       });
     } catch (error) {

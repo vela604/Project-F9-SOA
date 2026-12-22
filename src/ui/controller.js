@@ -26,6 +26,8 @@ import {
   ensureTelemetryChannels,
   filterTimelineEvents,
   getBodiesSummary as summariseBodies,
+  readEngineBasalSnapshot,
+  readExtendedTelemetry,
   readLiveTelemetry,
 } from './telemetry-store.js';
 
@@ -75,19 +77,50 @@ export function createMissionController({
   let siteRegistry = activeScenario.sites ?? sites;
   let engine = renderEngine;
   let focusBodyId = activeScenario.body?.id ?? null;
+  let controlledBodyId = activeScenario.body?.id ?? null;
 
   ensureTelemetryChannels(session, feed);
 
   let paused = true;
   let timeScale = 1;
   let cheated = false;
+  let fastForwarding = false;
+  let ffCancelRequested = false;
+  let ffProgress = null;
   let lastFrameError = null;
   let windConfig = { mode: 'none', speedMps: 0, azimuthDeg: 0 };
   let atmoTempOffsetK = 0;
   let sloshEnabled = false;
   const listeners = new Set();
 
-  const activeBody = () => session.activeBody ?? activeScenario.body;
+  const activeBody = () => (
+    (controlledBodyId && sim.state.bodies.get(controlledBodyId))
+    ?? session.activeBody
+    ?? activeScenario.body
+    ?? sim.state.bodies.values().next().value
+    ?? null
+  );
+
+  /**
+   * Take control of a body. By default the camera follows too, so one tap switches the whole
+   * cockpit (control, Flight Deck, telemetry, instruments and view). Pass `{ moveCamera: false }`
+   * to peek at another body with the camera while keeping the controlled body unchanged.
+   */
+  function takeControl(bodyId, { moveCamera = true } = {}) {
+    const body = resolveBody(bodyId);
+    controlledBodyId = body.id;
+    try {
+      if (typeof session.setActiveBody === 'function') session.setActiveBody(body.id);
+      else if ('activeBody' in session) session.activeBody = body;
+    } catch {
+      // Keep controller-level controlledBodyId authoritative if session.activeBody is getter-only.
+    }
+    if (moveCamera !== false) {
+      setFocusBody(body.id);
+    }
+    notify('control');
+    return Object.freeze({ controlledBodyId: body.id, focusBodyId });
+  }
 
   function notify(reason = 'update') {
     for (const fn of listeners) fn({ reason, state: getUiState() });
@@ -121,10 +154,44 @@ export function createMissionController({
     return rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
-  function resolveEngines({ stage = null, engineId = null } = {}) {
+  /**
+   * The controlled body's active primary propulsion stage engines.
+   * Stacked F9 -> 9 S1 Merlins, stacked FH -> 27 lower/booster Merlins, separated S2 -> 1 MVac,
+   * separated booster -> that booster's 9 Merlins. The upper stage is never selected while it is
+   * still stacked inside the interstage, because a lower-stage group always exists on that body.
+   */
+  function primaryStageEngines(body) {
+    if (!body?.assembly) return [];
+    const all = [];
+    for (const part of body.assembly.nodes.values()) {
+      if (!part.capabilities?.resolvedEngine) continue;
+      all.push({ id: part.id, stage: part.capabilities.stage ?? null, bodyId: body.id });
+    }
+    all.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const lower = all.filter((row) => {
+      const st = String(row.stage ?? '');
+      return st !== '' && st !== 's2' && !st.startsWith('s2');
+    });
+    return lower.length > 0 ? lower : all;
+  }
+
+  function resolveEngines({ stage = null, engineId = null, bodyId = null } = {}) {
     let rows = engineRecords();
-    if (engineId !== null && engineId !== undefined) rows = rows.filter((row) => row.id === engineId);
-    else if (stage !== null && stage !== undefined) rows = rows.filter((row) => row.stage === stage);
+    if (engineId !== null && engineId !== undefined) {
+      rows = rows.filter((row) => row.id === engineId);
+    } else {
+      const targetBody = resolveBody(bodyId);
+      if (stage !== null && stage !== undefined) {
+        const scoped = targetBody
+          ? rows.filter((row) => row.bodyId === targetBody.id && row.stage === stage)
+          : [];
+        rows = scoped.length === 0 && bodyId == null
+          ? rows.filter((row) => row.stage === stage)
+          : scoped;
+      } else {
+        rows = primaryStageEngines(targetBody);
+      }
+    }
     if (rows.length === 0) fail('unknown_engine', `controller: no engine matches stage=${String(stage)} engineId=${String(engineId)}`);
     return rows;
   }
@@ -375,17 +442,72 @@ export function createMissionController({
     return lastFrameError ? { ...lastFrameError } : null;
   }
 
-  async function runFastForward({ seconds = 30, stopOnEvent = null } = {}) {
+  async function runFastForward({
+    seconds = 30,
+    stopOnEvent = null,
+    autoPlanetView = true,
+    keepPlanetView = false,
+    onProgress = null,
+  } = {}) {
+    if (fastForwarding) return { ticksRun: 0, stoppedBy: 'busy' };
     if (!Number.isFinite(seconds) || seconds <= 0) fail('bad_seconds', 'runFastForward: seconds must be > 0');
-    const result = await fastForwardYielding(session, {
-      maxTicks: TICKS(seconds),
-      stopOnEvent,
-      progressIntervalTicks: TICKS(1),
-      onProgress: () => engine?.planetView?.recordSample?.(sim),
-    });
-    syncRender();
-    notify('fast-forward');
-    return result;
+    if (onProgress !== null && typeof onProgress !== 'function') fail('bad_progress', 'runFastForward: onProgress must be a function');
+    fastForwarding = true;
+    ffCancelRequested = false;
+    const targetTicks = TICKS(seconds);
+    const targetS = seconds;
+    ffProgress = { elapsedS: 0, targetS, fraction: 0, ticksRun: 0 };
+    let prevViewMode = null;
+    let switchedToPlanet = false;
+    if (autoPlanetView && engine && typeof engine.getViewMode === 'function'
+      && engine.getViewMode() !== 'planet' && seconds >= 10) {
+      prevViewMode = engine.getViewMode();
+      engine.setViewMode('planet');
+      switchedToPlanet = true;
+      syncRender();
+    }
+    let lastRenderAt = 0;
+    try {
+      const result = await fastForwardYielding(session, {
+        maxTicks: targetTicks,
+        stopOnEvent,
+        chunkTicks: TICKS(1),
+        progressIntervalTicks: TICKS(1),
+        shouldStop: () => ffCancelRequested,
+        onProgress: (tick, ticksRun) => {
+          engine?.planetView?.recordSample?.(sim);
+          const elapsedS = Math.min(targetS, ticksRun / SIM_HZ);
+          ffProgress = {
+            elapsedS,
+            targetS,
+            fraction: targetTicks > 0 ? clamp(ticksRun / targetTicks, 0, 1) : 1,
+            ticksRun,
+          };
+          const now = Date.now();
+          if (now - lastRenderAt >= 100) {
+            lastRenderAt = now;
+            syncRender();
+          }
+          notify('fast-forward-progress');
+          if (typeof onProgress === 'function') onProgress(ffProgress);
+        },
+      });
+      if (result.stoppedBy === 'max_ticks') return { ...result, stoppedBy: 'ticks' };
+      return result;
+    } finally {
+      fastForwarding = false;
+      ffCancelRequested = false;
+      if (switchedToPlanet && !keepPlanetView && prevViewMode) {
+        engine.setViewMode(prevViewMode);
+      }
+      syncRender();
+      notify('fast-forward');
+    }
+  }
+
+  function cancelFastForward() {
+    ffCancelRequested = true;
+    return true;
   }
 
   function quicksave() {
@@ -407,6 +529,36 @@ export function createMissionController({
 
   function setCameraMode(mode) { return withEngine((e) => e.setCameraMode(mode)); }
   function setViewMode(mode) { return withEngine((e) => e.setViewMode(mode)); }
+  function zoomBy(factor = 0.8) {
+    return withEngine((e) => {
+      if (typeof e.zoomBy === 'function') return e.zoomBy(factor);
+      if (e.cameraRig && typeof e.cameraRig.setDistance === 'function') {
+        return e.cameraRig.setDistance(e.cameraRig.distance * factor);
+      }
+      return null;
+    });
+  }
+  function setLocalSolarHour(hour) {
+    return withEngine((e) => (typeof e.setLocalSolarHour === 'function' ? e.setLocalSolarHour(hour) : null));
+  }
+  function getLocalSolarHour() {
+    return withEngine((e) => (typeof e.getLocalSolarHour === 'function' ? e.getLocalSolarHour() : null));
+  }
+  function setOrbitVisible(visible) {
+    return withEngine((e) => (typeof e.setOrbitVisible === 'function' ? e.setOrbitVisible(visible) : null));
+  }
+  function setTrailsVisible(visible) {
+    return withEngine((e) => (typeof e.setTrailsVisible === 'function' ? e.setTrailsVisible(visible) : null));
+  }
+  function focusBody(bodyId) {
+    return setFocusBody(bodyId);
+  }
+  function setSceneryOptions(patch) {
+    return withEngine((e) => (typeof e.setSceneryOptions === 'function' ? e.setSceneryOptions(patch) : null));
+  }
+  function getSceneryOptions() {
+    return withEngine((e) => (typeof e.getSceneryOptions === 'function' ? e.getSceneryOptions() : {})) ?? {};
+  }
   function setFocusBody(bodyId) {
     if (bodyId === null || bodyId === undefined) {
       focusBodyId = null;
@@ -475,6 +627,7 @@ export function createMissionController({
     scenarioData = activeScenario.data ?? scenarioData;
     siteRegistry = activeScenario.sites ?? siteRegistry;
     focusBodyId = activeScenario.body?.id ?? null;
+    controlledBodyId = activeScenario.body?.id ?? null;
     ensureTelemetryChannels(session, feed);
     resetRuntimeState();
     engine?.planetView?.clearTrails?.();
@@ -496,14 +649,18 @@ export function createMissionController({
 
   function getUiState() {
     const body = activeBody();
-    const records = engineRecords();
+    const bodyEngines = primaryStageEngines(body);
     let flowSum = 0;
     let running = 0;
-    for (const row of records) {
+    let cmdThrottleSum = 0;
+    for (const row of bodyEngines) {
       const state = session.engineState(row.id);
-      if (!state) continue;
-      flowSum += state.massFlowFraction ?? 0;
-      if (state.phase && state.phase !== 'off') running += 1;
+      if (state) {
+        flowSum += state.massFlowFraction ?? 0;
+        if (state.phase && state.phase !== 'off') running += 1;
+      }
+      const c = session.controls?.get?.(row.id);
+      if (c?.command?.run) cmdThrottleSum += c.command.throttle ?? 0;
     }
     const elements = body ? computeOsculatingOrbit(body.r, body.v) : null;
     const hardware = session.hardware?.get?.(body?.id ?? '');
@@ -521,11 +678,16 @@ export function createMissionController({
       vehicleId: vehicle,
       scenarioId: scenarioLabel,
       activeBodyId: body?.id ?? null,
+      controlledBodyId: body?.id ?? null,
       focusBodyId,
+      clampsEngaged: Boolean(body?.constraint),
       bodyIds: [...sim.state.bodies.keys()],
       altitudeM: body ? measureBody(sim, body).altitudeM : 0,
       speedMps: body ? norm(body.v) : 0,
-      throttleAvg: records.length > 0 ? flowSum / records.length : 0,
+      throttleAvg: bodyEngines.length > 0 ? flowSum / bodyEngines.length : 0,
+      commandedThrottleAvg: bodyEngines.length > 0 ? cmdThrottleSum / bodyEngines.length : 0,
+      controlledEngineCount: bodyEngines.length,
+      controlledPrimaryStage: bodyEngines[0]?.stage ?? null,
       legsDeploy: hardware && typeof hardware.legDeployFraction === 'function' ? hardware.legDeployFraction(body) : 0,
       finsDeployed: Boolean(session.finsDeployed),
       enginesRunning: running,
@@ -536,6 +698,8 @@ export function createMissionController({
       orbitKind: elements?.valid ? elements.kind : (elements?.kind ?? null),
       apogeeM: elements?.apoapsis?.altitudeM ?? null,
       perigeeM: elements?.periapsis?.altitudeM ?? null,
+      fastForwarding,
+      fastForwardProgress: ffProgress ? { ...ffProgress } : null,
     };
   }
 
@@ -553,6 +717,14 @@ export function createMissionController({
 
   function getBodiesSummary() {
     return summariseBodies(sim, session, feed);
+  }
+
+  function getExtendedTelemetry() {
+    return readExtendedTelemetry(sim, session, feed, siteRegistry, activeBody());
+  }
+
+  function getEngineBasalSnapshot() {
+    return readEngineBasalSnapshot(sim, session, activeBody());
   }
 
   function getEvents(filter = {}) {
@@ -627,20 +799,32 @@ export function createMissionController({
     stepOnce,
     advanceFrame,
     runFastForward,
+    cancelFastForward,
     quicksave,
     quickload,
     // camera / quality
     setCameraMode,
     setViewMode,
     setFocusBody,
+    focusBody,
     followBody,
+    zoomBy,
+    setLocalSolarHour,
+    getLocalSolarHour,
+    setOrbitVisible,
+    setTrailsVisible,
     setQuality,
     setOverlays,
+    setSceneryOptions,
+    getSceneryOptions,
     // telemetry / events / export
     getTelemetryChannels,
     getTelemetryLatest,
+    getExtendedTelemetry,
+    getEngineBasalSnapshot,
     getBodiesSummary,
     getEvents,
+    takeControl,
     exportRecorderCSV,
     exportRecorderJSON,
     clearRecorder,

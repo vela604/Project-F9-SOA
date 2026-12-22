@@ -21,6 +21,9 @@ const ORBIT_SAMPLES = 180;
 const MARKER_RADIUS = 1;
 
 const COLOR_FOCUS = 0x38d9a9;
+const COLOR_BLIP_FOCUS = 0x35d6ff;
+const COLOR_BLIP_BOOSTER = 0xffa94d;
+const COLOR_BLIP_FAIRING = 0x94a3b8;
 const COLOR_BOOSTER = 0xffa94d;
 const COLOR_FAIRING = 0x868e96;
 const COLOR_APOAPSIS = 0x4dabf7;
@@ -65,6 +68,8 @@ export function createPlanetView({
   if (!scene || typeof scene.add !== 'function') throw new TypeError('createPlanetView: pass a Three.js scene');
 
   let viewMode = 'local';
+  let orbitsEnabled = true;
+  let trailsEnabled = true;
   const orbitsByBody = new Map();
   const trails = new Map();
   const orbitLines = new Map();
@@ -77,7 +82,9 @@ export function createPlanetView({
   trailGroup.name = 'planet-trails';
   const velocityGroup = new THREE.Group();
   velocityGroup.name = 'planet-velocity';
-  scene.add(orbitGroup, markerGroup, trailGroup, velocityGroup);
+  const bodyMarkerGroup = new THREE.Group();
+  bodyMarkerGroup.name = 'planet-body-markers';
+  scene.add(orbitGroup, markerGroup, trailGroup, velocityGroup, bodyMarkerGroup);
 
   const _scratch = new Float64Array(3);
   const _dir = new Float64Array(3);
@@ -101,6 +108,16 @@ export function createPlanetView({
     fairing: new THREE.LineBasicMaterial({ color: COLOR_FAIRING }),
   };
 
+  // Lightweight planet-view spacecraft blips: one glowing sphere per live body so orbital flight
+  // stays legible even when the heavy local vehicle meshes are culled.
+  const bodyMarkerGeometry = new THREE.SphereGeometry(1, 12, 8);
+  const bodyMarkerMaterials = {
+    focus: new THREE.MeshBasicMaterial({ color: COLOR_BLIP_FOCUS }),
+    booster: new THREE.MeshBasicMaterial({ color: COLOR_BLIP_BOOSTER }),
+    fairing: new THREE.MeshBasicMaterial({ color: COLOR_BLIP_FAIRING }),
+  };
+  const bodyMarkers = new Map();
+
   const velocityArrow = typeof THREE.ArrowHelper === 'function'
     ? new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 0), 1, 0xffffff)
     : null;
@@ -114,12 +131,25 @@ export function createPlanetView({
 
   function applyVisibility() {
     const showOrbit = viewMode === 'planet' || showOrbitInLocal;
-    orbitGroup.visible = showOrbit;
+    orbitGroup.visible = showOrbit && orbitsEnabled;
     markerGroup.visible = viewMode === 'planet';
-    trailGroup.visible = viewMode === 'planet';
+    trailGroup.visible = viewMode === 'planet' && trailsEnabled;
+    bodyMarkerGroup.visible = viewMode === 'planet';
     velocityGroup.visible = viewMode === 'planet' && Boolean(velocityArrow);
   }
   applyVisibility();
+
+  function setOrbitVisible(visible) {
+    orbitsEnabled = Boolean(visible);
+    applyVisibility();
+    return orbitsEnabled;
+  }
+
+  function setTrailsVisible(visible) {
+    trailsEnabled = Boolean(visible);
+    applyVisibility();
+    return trailsEnabled;
+  }
 
   function setViewMode(mode) {
     if (!isValidViewMode(mode)) throw new RangeError(`planetView.setViewMode: unknown view mode "${String(mode)}"`);
@@ -184,6 +214,37 @@ export function createPlanetView({
       mesh.scale?.set?.(scale, scale, scale);
       mesh.visible = viewMode === 'planet';
     }
+  }
+
+  function updateBodyMarkers(sim, focusBody, origin, cameraDistance) {
+    const focusId = focusBody?.id ?? null;
+    const scale = Math.max(12000, (Number.isFinite(cameraDistance) ? cameraDistance : 0) * 0.014);
+    for (const body of sim.state.bodies.values()) {
+      const role = roleFor(body.id, focusId);
+      let entry = bodyMarkers.get(body.id);
+      if (!entry) {
+        const mesh = new THREE.Mesh(bodyMarkerGeometry, bodyMarkerMaterials[role]);
+        mesh.name = 'planet-body-dot';
+        mesh.userData = { bodyId: body.id, role };
+        bodyMarkerGroup.add(mesh);
+        entry = { mesh };
+        bodyMarkers.set(body.id, entry);
+      } else {
+        entry.mesh.material = bodyMarkerMaterials[role];
+        entry.mesh.userData.role = role;
+      }
+      origin.eciToRenderPos(_scratch, body.r);
+      entry.mesh.position.set(_scratch[0], _scratch[1], _scratch[2]);
+      entry.mesh.scale?.set?.(scale, scale, scale);
+      entry.mesh.visible = viewMode === 'planet';
+    }
+    for (const bodyId of [...bodyMarkers.keys()]) {
+      if (sim.state.bodies.has(bodyId)) continue;
+      const entry = bodyMarkers.get(bodyId);
+      entry.mesh.parent?.remove?.(entry.mesh);
+      bodyMarkers.delete(bodyId);
+    }
+    return bodyMarkers.size;
   }
 
   function ensureTrail(bodyId) {
@@ -296,6 +357,7 @@ export function createPlanetView({
 
     const focusElements = focusId ? (orbitsByBody.get(focusId) ?? null) : null;
     updateMarkers(focusElements, origin, cameraDistance);
+    updateBodyMarkers(sim, focusBody, origin, cameraDistance);
     for (const bodyId of [...trails.keys()]) {
       if (!sim.state.bodies.has(bodyId)) {
         const entry = trails.get(bodyId);
@@ -339,19 +401,25 @@ export function createPlanetView({
       bodies: orbitsByBody.size,
       trailPoints: trailPointCount,
       markersVisible: viewMode === 'planet',
+      bodyMarkers: bodyMarkers.size,
+      bodyDotsVisible: viewMode === 'planet' && bodyMarkerGroup.visible,
     };
   }
 
   function dispose() {
     for (const entry of orbitLines.values()) entry.geometry.dispose?.();
     for (const entry of trails.values()) entry.geometry.dispose?.();
-    for (const group of [orbitGroup, markerGroup, trailGroup, velocityGroup]) scene.remove?.(group);
+    for (const group of [orbitGroup, markerGroup, trailGroup, velocityGroup, bodyMarkerGroup]) scene.remove?.(group);
     markerGeometry.dispose?.();
     for (const material of markerMaterials.values()) material.dispose?.();
     for (const material of Object.values(orbitMaterials)) material.dispose?.();
+    for (const group of [bodyMarkerGroup]) group.clear?.();
+    bodyMarkerGeometry.dispose?.();
+    for (const material of Object.values(bodyMarkerMaterials)) material.dispose?.();
     orbitLines.clear();
     trails.clear();
     orbitsByBody.clear();
+    bodyMarkers.clear();
   }
 
   return {
@@ -360,12 +428,18 @@ export function createPlanetView({
     markerGroup,
     trailGroup,
     velocityGroup,
+    bodyMarkerGroup,
+    bodyMarkers,
     orbitLines,
     trails,
     orbitsByBody,
     markers,
     velocityArrow,
     get viewMode() { return viewMode; },
+    get orbitsEnabled() { return orbitsEnabled; },
+    get trailsEnabled() { return trailsEnabled; },
+    setOrbitVisible,
+    setTrailsVisible,
     setViewMode,
     update,
     recordSample,

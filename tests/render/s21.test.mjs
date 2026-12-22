@@ -317,11 +317,8 @@ test('S21 mountMinimalShell attaches brand, controls and telemetry bar; Launch r
   cameraSelect.dispatch('change');
   assert.equal(engine.getCameraMode(), 'droneship', 'camera switch reaches the render engine');
 
-  const sceneryBtn = byText('Scenery');
-  sceneryBtn.click();
-  assert.equal(engine.getSceneryOptions().enabled, false, 'scenery toggle reaches the render engine');
-  sceneryBtn.click();
-  assert.equal(engine.getSceneryOptions().enabled, true);
+  assert.equal(byText('Scenery'), undefined, 'Scenery toggle is removed: scenery is always on');
+  assert.notEqual(engine.getSceneryOptions().enabled, false, 'scenery stays enabled by default');
   const showoffBtn = byText('Showoff');
   showoffBtn.click();
   assert.equal(engine.getSceneryOptions().showoffVehicles, true, 'showoff toggle reaches the render engine');

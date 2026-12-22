@@ -64,12 +64,12 @@ const SHOWCASE_LIGHT_PRESETS = Object.freeze({
     fogNear: 240,
     fogFar: 980,
     exposure: 1.18,
-    hemi: 0.22,
-    key: 0.24,
-    rim: 0.36,
-    fill: 0.14,
-    starshipKey: 0.28,
-    starshipFill: 0.18,
+    hemi: 0.36,
+    key: 0.28,
+    rim: 0.58,
+    fill: 0.22,
+    starshipKey: 0.36,
+    starshipFill: 0.28,
     padLightScale: 1.0,
     bulbEmissive: 3.2,
     starsVisible: true,
@@ -529,12 +529,14 @@ export function createShowcaseStage({
    */
   function addShowcaseFloodlight(parent, {
     baseId = parent?.userData?.baseId ?? parent?.name?.replace?.(/^base:/, '') ?? null,
+    role = 'mast',
     x = 0, y = 0, z = 0,
     aimX = 0, aimY = 0, aimZ = 0,
     color = 0xfff1d6,
     intensity = 900,
     distance = 220,
     angle = 0.78,
+    penumbra = 0.55,
     castShadow = false,
     bulbRadius = 0.58,
   } = {}) {
@@ -545,8 +547,18 @@ export function createShowcaseStage({
       bulbRadius * 2.8, bulbRadius * 1.5, bulbRadius * 1.9, mats.steelDark,
       x, y + bulbRadius * 0.85, z, 'showcase-floodlight-hood',
     );
-    if (hood && isFiniteNumber(aimX) && isFiniteNumber(aimZ)) {
-      hood.rotation.y = Math.atan2(aimX - x, aimZ - z);
+    if (hood) {
+      // Fix 1 (ZADS-4B): hoods must never self-shadow their own spotlight and cut a hard band
+      // across the upper stage. Both shadow flags are forced off explicitly.
+      hood.castShadow = false;
+      hood.receiveShadow = false;
+      hood.userData.role = role;
+      hood.userData.aimY = aimY;
+      hood.userData.aimX = aimX;
+      hood.userData.aimZ = aimZ;
+      if (isFiniteNumber(aimX) && isFiniteNumber(aimZ)) {
+        hood.rotation.y = Math.atan2(aimX - x, aimZ - z);
+      }
     }
     const bulbMaterial = new THREE.MeshStandardMaterial({
       color,
@@ -574,9 +586,11 @@ export function createShowcaseStage({
 
     let light = null;
     if (typeof THREE.SpotLight === 'function') {
-      light = new THREE.SpotLight(color, intensity, distance, angle, 0.55, 1.25);
+      light = new THREE.SpotLight(color, intensity, distance, angle, penumbra, 1.25);
       light.name = 'showcase-floodlight-spot';
       light.position.set(x, y, z);
+      light.userData.role = role;
+      light.userData.aimY = aimY;
       if (light.target) {
         light.target.position?.set?.(aimX, aimY, aimZ);
         light.target.updateMatrixWorld?.();
@@ -589,20 +603,25 @@ export function createShowcaseStage({
           light.shadow.camera.near = 1;
           light.shadow.camera.far = distance;
         }
-        light.shadow.bias = -0.0008;
+        light.shadow.bias = -0.0006;
+        light.shadow.normalBias = 0.04;
       }
       parent.add(light);
     } else if (typeof THREE.PointLight === 'function') {
       light = new THREE.PointLight(color, intensity, distance, 1.25);
       light.name = 'showcase-floodlight-point';
       light.position.set(x, y, z);
+      light.userData.role = role;
+      light.userData.aimY = aimY;
       light.castShadow = Boolean(castShadow);
       parent.add(light);
     }
 
     const entry = {
       baseId: key,
+      role,
       baseIntensity: intensity,
+      penumbra,
       light,
       bulb,
       halo,
@@ -736,33 +755,47 @@ export function createShowcaseStage({
       box(group, 1.5, 0.4, 0.75, mats.coolLight, sx * (apronRadius - 7), 4.7, 17.7, 'pad-light');
     }
 
-    // 4 lightning-mast floodlight banks aimed at the Falcon stack (2 cast shadows) + 2 apron spots.
+    // 4 lightning-mast floodlight banks mounted inward off the mast columns on short brackets,
+    // aimed high and wide enough to wash the whole Falcon stack (Stage 1 -> fairing tip).
     const mastRadius = heavy ? 30 : 25;
     const mastHeight = heavy ? 78 : 70;
     for (let k = 0; k < 4; k += 1) {
       const angle = Math.PI / 4 + (Math.PI * 2 * k) / 4;
+      const mx = Math.cos(angle) * mastRadius;
+      const mz = Math.sin(angle) * mastRadius;
+      const lx = mx * 0.88;
+      const lz = mz * 0.88;
+      const y = mastHeight * 0.86;
+      box(
+        group, 2.4, 0.16, 0.16, mats.steelWarm,
+        (mx + lx) / 2, y - 0.2, (mz + lz) / 2, 'floodlight-bracket',
+      );
       addShowcaseFloodlight(group, {
         baseId,
-        x: Math.cos(angle) * mastRadius,
-        y: mastHeight * 0.86,
-        z: Math.sin(angle) * mastRadius,
-        aimX: 0, aimY: 32, aimZ: 0,
-        intensity: 900,
-        distance: 220,
-        angle: 0.78,
+        role: 'mast',
+        x: lx,
+        y,
+        z: lz,
+        aimX: 0, aimY: 48, aimZ: 0,
+        intensity: 1050,
+        distance: 290,
+        angle: 1.08,
+        penumbra: 0.78,
         castShadow: k < 2,
       });
     }
+    // 2 KSC-style upward apron searchlights sweeping the stack from Octaweb to fairing tip.
     for (const sx of [-1, 1]) {
       addShowcaseFloodlight(group, {
         baseId,
-        x: sx * (apronRadius - 7),
-        y: 4.7,
-        z: 17.7,
-        aimX: 0, aimY: 6, aimZ: 0,
-        intensity: 620,
-        distance: 160,
-        angle: 0.74,
+        role: 'searchlight',
+        x: sx * 16,
+        y: 4.5,
+        z: 18,
+        aimX: 0, aimY: 58, aimZ: 0,
+        intensity: 920,
+        distance: 260,
+        angle: 0.92,
         castShadow: false,
       });
     }
@@ -1534,27 +1567,31 @@ export function createShowcaseStage({
         castShadow: false,
       });
     }
-    // 2 Mechazilla tower column floodlight banks aimed at Starship / Super Heavy (both cast shadows).
+    // 2 Mechazilla tower column floodlight banks clear of the steel columns, aimed at the full
+    // Starship / Super Heavy stack (both cast shadows).
     for (const sz of [-1, 1]) {
       addShowcaseFloodlight(group, {
         baseId: 'starbase-a',
-        x: towerX + towerHalf + 1.4, y: 104, z: towerZ + sz * towerHalf,
-        aimX: 0, aimY: 76, aimZ: 0,
-        intensity: 1050,
-        distance: 240,
-        angle: 0.76,
+        role: 'tower',
+        x: towerX + towerHalf + 2.2, y: 104, z: towerZ + sz * towerHalf,
+        aimX: 0, aimY: 82, aimZ: 0,
+        intensity: 1150,
+        distance: 320,
+        angle: 1.08,
+        penumbra: 0.78,
         castShadow: true,
       });
     }
-    // 2 apron low-level spots aimed at the OLM pedestal & hold-down clamps.
-    for (const sx of [-1, 1]) {
+    // 2 upward pad searchlights sweeping the 124.4 m stack from the Raptor crown to the nosecap.
+    for (const sz of [-1, 1]) {
       addShowcaseFloodlight(group, {
         baseId: 'starbase-a',
-        x: sx * 33, y: 4.8, z: 21,
-        aimX: 0, aimY: 6, aimZ: 0,
-        intensity: 620,
-        distance: 170,
-        angle: 0.74,
+        role: 'searchlight',
+        x: 22, y: 4.5, z: sz * 18,
+        aimX: 0, aimY: 98, aimZ: 0,
+        intensity: 1000,
+        distance: 320,
+        angle: 0.96,
         castShadow: false,
       });
     }

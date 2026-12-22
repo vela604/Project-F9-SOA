@@ -44,6 +44,9 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
   const plumes = new Map();
   const rcsPuffs = new Map();
   const attachedRigs = new Map();
+  const group = new THREE.Group();
+  group.name = 'plume-layer';
+  let layerVisible = true;
   const geometries = [];
   const materials = [];
   const qualityState = { plumes: true, machDiamonds: !!machDiamonds };
@@ -168,7 +171,7 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
     const pressure = isNumber(pressurePa) ? pressurePa : AIR.seaLevelPressure;
     entry.flow = effectiveFlow;
     entry.pressurePa = pressure;
-    entry.group.visible = qualityState.plumes && effectiveFlow >= MIN_FLOW;
+    entry.group.visible = layerVisible && qualityState.plumes && effectiveFlow >= MIN_FLOW;
     if (!entry.group.visible) return entry;
 
     const expansion = clamp01(1 - pressure / AIR.seaLevelPressure);
@@ -269,7 +272,7 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
         for (const [key, entry] of rcsPuffs) {
           if (entry.bodyId !== body.id) continue;
           const thrusterId = key.slice(body.id.length + 1);
-          entry.group.visible = (duties[thrusterId] ?? 0) > 0;
+          entry.group.visible = layerVisible && (duties[thrusterId] ?? 0) > 0;
         }
       }
     }
@@ -278,6 +281,16 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
       if (!sim.state.bodies.has(bodyId)) detachRig(bodyId);
     }
     return { plumes: plumes.size, rcsPuffs: rcsPuffs.size };
+  }
+
+  function setLayerVisible(visible) {
+    layerVisible = Boolean(visible);
+    group.visible = layerVisible;
+    if (!layerVisible) {
+      for (const entry of plumes.values()) entry.group.visible = false;
+      for (const entry of rcsPuffs.values()) entry.group.visible = false;
+    }
+    return layerVisible;
   }
 
   function dispose() {
@@ -290,5 +303,5 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
     for (const value of materials) value?.dispose?.();
   }
 
-  return { plumes, rcsPuffs, attachedRigs, attachRig, detachRig, setQuality, updateEngine, sync, dispose };
+  return { plumes, rcsPuffs, attachedRigs, group, setLayerVisible, get layerVisible() { return layerVisible; }, attachRig, detachRig, setQuality, updateEngine, sync, dispose };
 }

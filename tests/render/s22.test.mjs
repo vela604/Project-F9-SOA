@@ -27,6 +27,10 @@ import { createHullTextures, createEarthTextures, createCloudTexture } from '../
 import { createFleetStore, loadLaunchHandoff, createControllerFromHandoff } from '../../src/ui/fleet/mission-store.js';
 import { createMissionController } from '../../src/ui/controller.js';
 import { mountMinimalShell } from '../../src/ui/minimal-shell.js';
+import { mountControlRoom } from '../../src/ui/dom-shell.js';
+import { createPanelRegistry } from '../../src/ui/panel-registry.js';
+import { createLayoutManager } from '../../src/ui/layouts.js';
+import { registerDefaultPanels } from '../../src/ui/panels/index.js';
 import { THREE, Scene } from './three-stub.mjs';
 
 const DATA = loadVehicleData();
@@ -1300,4 +1304,572 @@ test('S22 ZADS scenery auto night-time floodlights: nightFactor & activeLights f
   } finally {
     manager.dispose();
   }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 15. [ZADS-4] True lightweight Planet View: local layers hidden, globe blips shown, restored on local.
+
+test('S22 ZADS lightweight Planet View: culls local layers, shows orbit/markers/body blips and restores local', () => {
+  const sc = scenario('pad-ready');
+  const engine = makeEngine({ quality: 'high' });
+  try {
+    engine.setFocusBody(sc.body.id);
+    engine.setViewMode('local');
+    engine.sync(sc.sim, sc.session);
+    assert.equal(engine.getStats().viewMode, 'local');
+    assert.equal(engine.getStats().lightweightPlanetActive, false, 'local view is not lightweight planet mode');
+    assert.equal(engine.vehicles.group.visible, true, 'vehicle layer visible in local view');
+    assert.equal(engine.plumes.group.visible, true, 'plume layer visible in local view');
+    assert.equal(engine.scenery.group.visible, true, 'scenery layer visible in local view');
+    assert.equal(engine.overlays.group.visible, true, 'overlay layer visible in local view');
+    assert.equal(engine.renderer.shadowMap.enabled, true, 'shadows follow quality in local view');
+    assert.equal(engine.planetView.bodyMarkerGroup.visible, false, 'body blips hidden in local view');
+
+    engine.setViewMode('planet');
+    const stats = engine.sync(sc.sim, sc.session);
+    assert.equal(stats.viewMode, 'planet');
+    assert.equal(stats.lightweightPlanetActive, true, 'lightweight planet fast-path active');
+    assert.equal(stats.bodiesRendered, sc.sim.state.bodies.size, 'planet frame reports live body count');
+    assert.equal(engine.vehicles.group.visible, false, 'vehicle layer hidden in planet view');
+    assert.equal(engine.plumes.group.visible, false, 'plume layer hidden in planet view');
+    assert.equal(engine.scenery.group.visible, false, 'scenery layer hidden in planet view');
+    assert.equal(engine.overlays.group.visible, false, 'overlay layer hidden in planet view');
+    assert.equal(engine.renderer.shadowMap.enabled, false, 'shadow maps disabled in planet view');
+    assert.equal(engine.planetView.orbitGroup.visible, true, 'planet orbit lines visible');
+    assert.equal(engine.planetView.markerGroup.visible, true, 'planet markers visible');
+    assert.equal(engine.planetView.trailGroup.visible, true, 'planet trails visible');
+    assert.equal(engine.planetView.bodyMarkerGroup.visible, true, 'body blip group visible');
+    assert.equal(engine.planetView.bodyMarkerGroup.name, 'planet-body-markers');
+
+    const dots = engine.planetView.bodyMarkerGroup.children.filter((node) => node.name === 'planet-body-dot');
+    assert.equal(dots.length, sc.sim.state.bodies.size, 'one body blip per live body');
+    assert.ok(dots.every((dot) => dot.visible === true), 'all body blips visible in planet view');
+    const focusDot = dots.find((dot) => dot.userData?.bodyId === sc.body.id);
+    assert.ok(focusDot, 'focus body has a blip');
+    assert.equal(focusDot.material.color, 0x35d6ff, 'focus body blip is cyan');
+    assert.ok(focusDot.scale.x >= 12000, `blip scale floor ${focusDot.scale.x}`);
+    assert.equal(engine.planetView.getStats().bodyDotsVisible, true);
+    assert.ok(engine.planetView.getStats().bodyMarkers >= 1);
+
+    // Back to local: all heavy layers, shadows and blip group state restore immediately.
+    engine.setViewMode('local');
+    const restored = engine.sync(sc.sim, sc.session);
+    assert.equal(restored.lightweightPlanetActive, false);
+    assert.equal(engine.vehicles.group.visible, true, 'vehicle layer restored');
+    assert.equal(engine.plumes.group.visible, true, 'plume layer restored');
+    assert.equal(engine.scenery.group.visible, true, 'scenery layer restored');
+    assert.equal(engine.overlays.group.visible, true, 'overlay layer restored');
+    assert.equal(engine.renderer.shadowMap.enabled, Boolean(engine.quality.shadows), 'shadows restored to quality state');
+    assert.equal(engine.planetView.bodyMarkerGroup.visible, false, 'body blips hidden again');
+  } finally {
+    engine.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 16. [ZADS-4] Auto-Planet-View numeric fast forward: planet switch, trail samples, completion/restore.
+
+test('S22 ZADS fast-forward: auto Planet View switches, records trail samples, completes and restores local', async () => {
+  const sc = scenario('pad-ready');
+  const engine = makeEngine({ quality: 'medium' });
+  try {
+    const controller = createMissionController({ scenario: sc, renderEngine: engine });
+    engine.setFocusBody(sc.body.id);
+    engine.setViewMode('local');
+    engine.sync(sc.sim, sc.session);
+    assert.equal(controller.getUiState().viewMode, 'local');
+    assert.equal(controller.getUiState().fastForwarding, false);
+
+    const progressEvents = [];
+    let planetDuringRun = false;
+    let forwardingDuringRun = false;
+    const result = await controller.runFastForward({
+      seconds: 15,
+      autoPlanetView: true,
+      onProgress: (info) => {
+        progressEvents.push({ ...info });
+        if (engine.getViewMode() === 'planet') planetDuringRun = true;
+        if (controller.getUiState().fastForwarding) forwardingDuringRun = true;
+        assert.equal(controller.getUiState().viewMode, 'planet', 'auto Planet View is active mid-warp');
+      },
+    });
+
+    assert.equal(result.stoppedBy, 'ticks', 'fast-forward completes on its tick budget');
+    assert.equal(result.ticksRun, TICKS(15), 'all requested ticks ran');
+    assert.equal(planetDuringRun, true, 'auto Planet View switched to planet during fast-forward');
+    assert.equal(forwardingDuringRun, true, 'fastForwarding flag exposed during progress');
+    assert.ok(progressEvents.length >= 1, 'progress callbacks fired');
+    assert.ok(progressEvents[progressEvents.length - 1].fraction >= 0.999, 'final progress reaches 100%');
+    assert.ok(progressEvents.some((info) => info.targetS === 15 && info.elapsedS > 0), 'progress reports elapsed vs target seconds');
+    assert.ok(engine.planetView.getTrailSamples(sc.body.id).length >= 1, 'planet trail samples recorded during warp');
+
+    assert.equal(engine.getViewMode(), 'local', 'local view restored after fast-forward');
+    assert.equal(controller.getUiState().viewMode, 'local');
+    assert.equal(controller.getUiState().fastForwarding, false, 'fastForwarding clears in finally');
+    assert.equal(controller.getUiState().fastForwardProgress.fraction, 1, 'final progress exposed in UI state');
+    assert.equal(engine.vehicles.group.visible, true, 'local layers restored after warp');
+  } finally {
+    engine.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 17. [ZADS-4B] Showcase night-mode floodlight hoods never self-shadow; searchlights exist.
+
+test('S22 ZADS-4B showcase night lighting: hoods/bulbs never cast shadows, upward searchlights present', () => {
+  const stage = createShowcaseStage({
+    THREE,
+    canvas: null,
+    data: DATA,
+    structures: DATA.structures,
+    activeBase: 'lc-39a',
+    autoStart: false,
+    reducedMotion: true,
+  });
+  try {
+    stage.setLightMode('night');
+    assert.equal(stage.getState().lightMode, 'night');
+    for (const base of stage.listBases()) {
+      const group = stage.getBaseGroup(base.id);
+      const nodes = [];
+      group.traverse((node) => { nodes.push(node); });
+      const hoods = nodes.filter((node) => node.name === 'showcase-floodlight-hood');
+      const bulbs = nodes.filter((node) => node.name === 'showcase-floodlight-bulb');
+      const searchlights = nodes.filter((node) => node.userData?.role === 'searchlight');
+      assert.ok(hoods.length > 0, `${base.id}: floodlight hoods exist`);
+      assert.ok(bulbs.length > 0, `${base.id}: floodlight bulbs exist`);
+      assert.ok(hoods.every((hood) => hood.castShadow === false), `${base.id}: hoods never cast shadows`);
+      assert.ok(hoods.every((hood) => hood.receiveShadow === false), `${base.id}: hoods never receive shadows`);
+      assert.ok(bulbs.every((bulb) => bulb.castShadow === false), `${base.id}: bulbs never cast shadows`);
+      assert.ok(searchlights.length >= 2, `${base.id}: upward pad searchlights exist (${searchlights.length})`);
+      assert.ok(searchlights.every((light) => light.userData?.aimY > 40), `${base.id}: searchlights aim upward`);
+    }
+  } finally {
+    stage.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 18. [ZADS-4B] Control room shell mounts HUD, side rails, pilot cluster and FF modal.
+
+test('S22 ZADS-4B control room: telemetry HUD, edge rails, pilot cluster, FF modal keep 11 panels and topbar', () => {
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+
+  const controller = controllerFor('pad-ready');
+  const registry = registerDefaultPanels(createPanelRegistry());
+  const layout = createLayoutManager(registry);
+  layout.applyPreset('debug');
+  const shell = mountControlRoom({ root, controller, registry, layoutManager: layout });
+
+  assert.ok(root.querySelectorAll('.cr-tele-hud')[0], 'collapsible telemetry HUD attached');
+  assert.ok(root.querySelectorAll('.cr-tele-handle')[0], 'telemetry HUD edge handle attached');
+  assert.equal(root.querySelectorAll('.cr-tele-row').length, 39, 'HUD has 10 compact + 29 extended telemetry rows');
+  assert.ok(root.querySelectorAll('.cr-left-rail')[0], 'left edge rail attached');
+  assert.ok(root.querySelectorAll('.cr-right-rail')[0], 'right edge rail attached');
+  assert.ok(root.querySelectorAll('.cr-rail-handle')[0], 'edge rail handle attached');
+  assert.ok(root.querySelectorAll('.cr-pilot-cluster')[0], 'compact pilot cluster attached');
+  const ffModal = root.querySelectorAll('.cr-ff-modal')[0];
+  assert.ok(ffModal, 'centered fast-forward modal attached');
+  assert.ok(ffModal.classList.contains('hidden'), 'FF modal starts hidden');
+  const ffOpen = root.querySelectorAll('.cr-ff-open')[0];
+  assert.ok(ffOpen, 'fast-forward trigger attached');
+  ffOpen.click();
+  assert.ok(!ffModal.classList.contains('hidden'), 'fast-forward trigger opens the modal');
+  const cancel = root.querySelectorAll('.cr-ff-actions button').find((node) => node.textContent === 'Cancel');
+  assert.ok(cancel, 'FF modal has Cancel');
+  cancel.click();
+  assert.ok(ffModal.classList.contains('hidden'), 'Cancel closes the FF modal');
+
+  const topbar = root.querySelectorAll('.cr-topbar')[0];
+  assert.ok(topbar && topbar.children.length >= 8, 'two-row topbar keeps >= 8 direct children');
+  const row2 = topbar.querySelectorAll('.cr-topbar-row2')[0];
+  assert.ok(row2, 'row 2 wrapper is present');
+  assert.ok(row2.querySelectorAll('.cr-transport')[0], 'transport lives inside row 2');
+  assert.ok(row2.querySelectorAll('.cr-panel-toggles')[0], 'panel toggles live inside row 2');
+  assert.equal(root.querySelectorAll('.cr-panel').length, 11, 'all 11 panels still attach in debug preset');
+  const hud = root.querySelectorAll('.cr-tele-hud')[0];
+  const more = root.querySelectorAll('.cr-tele-more')[0];
+  more.click();
+  assert.ok(!hud.classList.contains('compact'), 'More expands extended telemetry rows');
+  const ffAuto = root.querySelectorAll('.cr-ff-auto input')[0];
+  assert.equal(ffAuto.checked, true, 'Auto Planet View defaults on');
+  shell.destroy();
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 19. [ZADS-4B] Minimal broadcast shell speed-unit toggle and View popover.
+
+test('S22 ZADS-4B minimal shell: speed unit toggles km/h <-> m/s and View popover opens/closes', () => {
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const controller = controllerFor('pad-ready');
+  const shell = mountMinimalShell({ root, controller });
+
+  assert.equal(root.querySelectorAll('.minimal-controls select').length, 2, 'camera and quality selects stay exactly 2');
+  const speedUnit = root.querySelectorAll('.minimal-speed .minimal-unit')[0];
+  assert.ok(speedUnit, 'main speed readout has a unit');
+  assert.equal(speedUnit.textContent, 'km/h', 'speed defaults to km/h');
+  const unitBtn = root.querySelectorAll('.minimal-controls button').find((btn) => btn.textContent.startsWith('Unit'));
+  unitBtn.click();
+  assert.equal(speedUnit.textContent, 'm/s', 'Unit pill switches to m/s');
+  assert.ok(unitBtn.textContent.includes('m/s'));
+  unitBtn.click();
+  assert.equal(speedUnit.textContent, 'km/h', 'Unit pill switches back to km/h');
+
+  const viewPop = root.querySelectorAll('.minimal-view-pop')[0];
+  assert.ok(viewPop && viewPop.classList.contains('hidden'), 'View popover starts hidden');
+  assert.ok(viewPop.querySelectorAll('select').length === 1, 'quality select nested inside View popover');
+  assert.ok(!viewPop.querySelectorAll('button').some((btn) => btn.textContent === 'Scenery'), 'Scenery toggle removed from popover (always on)');
+  assert.ok(viewPop.querySelectorAll('button').some((btn) => btn.textContent === 'Showoff'), 'Showoff toggle inside popover');
+  assert.equal(viewPop.querySelectorAll('.minimal-time-btn').length, 4, 'four Pad Local Time pills stay in the popover');
+  const viewBtn = root.querySelectorAll('.minimal-controls button').find((btn) => btn.textContent.startsWith('View'));
+  viewBtn.click();
+  assert.ok(!viewPop.classList.contains('hidden'), 'View pill opens popover');
+  viewBtn.click();
+  assert.ok(viewPop.classList.contains('hidden'), 'View pill closes popover');
+
+  const milestones = root.querySelectorAll('.minimal-milestone');
+  assert.equal(milestones.length, 6, 'six milestone pills preserved');
+  shell.destroy();
+});
+
+
+// ---------------------------------------------------------------------------------------------------
+// 20. [ZADS-4C] Solar override crash fix + takeControl/follow separation, extended telemetry,
+//     exact engine basal snapshot math, phone sheet fill, hidden cheat trigger and flight deck.
+
+test('S22 ZADS-4C earth-sky solar override survives a string global origin and reaches night', () => {
+  const engine = makeEngine({ quality: 'low' });
+  const sc = scenario('pad-ready');
+  const hadOrigin = Object.prototype.hasOwnProperty.call(globalThis, 'origin');
+  const previousOrigin = globalThis.origin;
+  try {
+    globalThis.origin = 'https://zads.invalid/origin';
+    const sky = engine.earthSky;
+    sky.setLocalSolarHour(12);
+    const noon = sky.update(sc.sim, sc.body, engine.origin);
+    sky.setLocalSolarHour(21);
+    const night = sky.update(sc.sim, sc.body, engine.origin);
+    assert.ok(noon.dayFactor > 0.2, `noon must be daylight (dayFactor=${noon.dayFactor})`);
+    assert.ok(night.dayFactor < 0.05, `21:00 local time must be night (dayFactor=${night.dayFactor})`);
+    assert.ok(night.dayFactor < noon.dayFactor, 'night dayFactor must be lower than noon');
+  } finally {
+    if (hadOrigin) globalThis.origin = previousOrigin;
+    else delete globalThis.origin;
+    engine.dispose();
+  }
+});
+
+test('S22 ZADS-4C takeControl vs followBody, extended telemetry fields and engine basal snapshot math', () => {
+  const staged = scenario('staging-gate');
+  const controller = createMissionController({ scenario: staged, data: DATA, sites: SITES });
+  controller.separateStage('s1');
+  controller.stepOnce();
+  const cards = controller.getBodiesSummary();
+  assert.equal(cards.length, 2, 'stage separation creates two live bodies');
+  const initial = controller.getUiState();
+  const otherId = cards.map((card) => card.id).find((id) => id !== initial.controlledBodyId);
+  assert.ok(otherId, 'a second body exists to control/follow');
+
+  const taken = controller.takeControl(otherId);
+  assert.equal(taken.controlledBodyId, otherId, 'takeControl returns the new controlled body');
+  assert.equal(taken.focusBodyId, otherId, 'takeControl moves camera focus by default');
+  let ui = controller.getUiState();
+  assert.equal(ui.controlledBodyId, otherId, 'takeControl switches the telemetry/flight-deck body');
+  assert.equal(ui.focusBodyId, otherId, 'takeControl switches control and camera focus together');
+
+  controller.followBody(otherId);
+  ui = controller.getUiState();
+  assert.equal(ui.focusBodyId, otherId, 'followBody moves camera focus');
+  assert.equal(ui.controlledBodyId, otherId, 'followBody leaves controlledBodyId unchanged');
+
+  const peek = controller.takeControl(initial.controlledBodyId, { moveCamera: false });
+  assert.equal(peek.controlledBodyId, initial.controlledBodyId, 'moveCamera:false switches controlled body');
+  assert.equal(peek.focusBodyId, otherId, 'moveCamera:false leaves camera focus untouched');
+
+  const pad = controllerFor('pad-ready');
+  const ext = pad.getExtendedTelemetry();
+  for (const key of [
+    'downrangeM', 'speedRelativeMps', 'speedInertialMps', 'pitchDeg', 'tiltFromVerticalDeg',
+    'headingDeg', 'rollDeg', 'aoaDeg', 'densityKgM3', 'gravityMps2', 'specificEnergyJkg',
+    'deltaVRemainingMps',
+  ]) {
+    assert.ok(Number.isFinite(ext[key]), `extended telemetry ${key} must be finite, got ${ext[key]}`);
+  }
+  assert.equal(typeof ext.clampsEngaged, 'boolean', 'clampsEngaged is exposed as a boolean');
+
+  const basalSc = scenario('pad-ready');
+  const basalCtrl = createMissionController({ scenario: basalSc, data: DATA, sites: SITES });
+  const body = basalCtrl.sim.state.bodies.get('f9b5');
+  const s1Engines = [...body.assembly.nodes.values()]
+    .filter((part) => part.capabilities?.resolvedEngine && part.capabilities?.stage === 's1')
+    .map((part) => part.id)
+    .sort();
+  assert.equal(s1Engines.length, 9, 'Falcon 9 S1 carries nine sea-level engines');
+  for (const id of s1Engines.slice(0, 3)) basalCtrl.ignite({ engineId: id, throttle: 0.5 });
+  for (let i = 0; i < TICKS(1.5); i += 1) basalCtrl.stepOnce();
+  const basal = basalCtrl.getEngineBasalSnapshot();
+  assert.equal(basal.totalCount, 9, 'basal view shows all nine S1 engines');
+  assert.equal(basal.ignitedCount, 3, 'exactly three engines ignited');
+  const lit = basal.engines.filter((engine) => engine.ignited);
+  const dark = basal.engines.filter((engine) => !engine.ignited);
+  assert.equal(lit.length, 3);
+  assert.equal(dark.length, 6);
+  for (const engine of lit) {
+    assert.ok(Math.abs(engine.brightness - 0.5) < 0.02, `ignited engine brightness ~0.5, got ${engine.brightness}`);
+  }
+  for (const engine of dark) {
+    assert.equal(engine.brightness, 0, 'unignited engines have zero brightness');
+  }
+  assert.ok(Math.abs(basal.outerArcRatio - 0.5) < 0.02, `outerArcRatio ~0.5, got ${basal.outerArcRatio}`);
+});
+
+test('S22 ZADS-4C cockpit: phone sheet fill, Env/Time toggles, hidden double-click cheat and flight deck', () => {
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const controller = controllerFor('pad-ready');
+  const registry = registerDefaultPanels(createPanelRegistry());
+  const layout = createLayoutManager(registry);
+  layout.applyPreset('debug');
+  const shell = mountControlRoom({ root, controller, registry, layoutManager: layout });
+
+  const toggles = root.querySelectorAll('.cr-ptoggle');
+  const panelIds = toggles.map((node) => node.dataset.panel);
+  assert.ok(panelIds.includes('environment'), 'Row 2 includes the environment (Env) toggle');
+  assert.ok(panelIds.includes('time'), 'Row 2 includes the time (Time) toggle id');
+  assert.ok(!panelIds.includes('time-controls'), 'stale time-controls id is gone');
+  assert.ok(!panelIds.includes('cheat'), 'no visible cheat toggle in the topbar');
+  assert.ok(
+    !root.querySelectorAll('.cr-topbar button').some((btn) => btn.textContent.includes('Scenery')),
+    'no Scenery toggle in the topbar',
+  );
+
+  assert.ok(root.querySelectorAll('.cr-att-canvas')[0], 'mini attitude sphere canvas attached');
+  assert.ok(root.querySelectorAll('.cr-basal-canvas')[0], 'engine basal view canvas attached');
+
+  layout.setVisible('cheat', false);
+  const attWrap = root.querySelectorAll('.cr-att-wrap')[0];
+  assert.ok(attWrap, 'mini attitude sphere wrapper attached');
+  attWrap.dispatch('dblclick');
+  assert.equal(layout.get('cheat').visible, true, 'double-click opens the hidden cheat panel');
+  assert.ok(
+    root.querySelectorAll('.cr-panel').some((panel) => panel.dataset.panel === 'cheat'),
+    'cheat panel is rendered after the hidden double-click trigger',
+  );
+
+  assert.equal(root.querySelectorAll('.cr-deck-station').length, 4, 'heavy flight deck has four stations');
+  assert.ok(root.querySelectorAll('.cr-joy-pad')[0], 'TVC joystick pad attached');
+  assert.ok(root.querySelectorAll('.cr-vthr-track')[0], 'vertical throttle lever attached');
+  assert.ok(root.querySelectorAll('.cr-clamp-btn')[0], 'launch clamps switch attached');
+  assert.equal(root.querySelectorAll('.cr-fin-slider').length, 2, 'two grid-fin pair sliders attached');
+  assert.ok(root.querySelectorAll('.cr-fins-mode')[0].textContent.includes('AUTO-STABLE'), 'grid-fin auto-stable toggle attached');
+  assert.ok(root.querySelectorAll('.cr-rcs-pad')[0], 'hold-to-fire RCS pad attached');
+  assert.equal(root.querySelectorAll('.cr-rcs-cell').length, 9, 'RCS pad is a 3x3 cell grid');
+
+  layout.setVisible('command-deck', false);
+  layout.setViewportWidth(412);
+  layout.setActiveSheet('command-deck');
+  const sheet = root.querySelectorAll('.cr-sheet')[0];
+  assert.ok(sheet && !sheet.classList.contains('hidden'), 'phone sheet is visible');
+  const sheetBody = sheet.querySelectorAll('.cr-panel-body')[0];
+  assert.ok(sheetBody && sheetBody.children.length > 0, 'phone sheet renders non-empty active panel even when row.visible is false');
+  shell.destroy();
+});
+
+test('S22 ZADS-4C-HOTFIX: FH 27-engine basal view, 39-row telemetry, tap dedupe and × instrument toggle', () => {
+  const fhSc = scenario('pad-ready', { vehicleId: 'fh' });
+  const fhCtrl = createMissionController({ scenario: fhSc, data: DATA, sites: SITES });
+  const fhBasal = fhCtrl.getEngineBasalSnapshot();
+  assert.equal(fhBasal.totalCount, 27, 'stacked Falcon Heavy basal view shows all 27 booster/core engines');
+  assert.deepEqual([...new Set(fhBasal.engines.map((engine) => engine.stage))].sort(), ['core', 'sl-b', 'sr-b'], 'all three FH cores contribute engines');
+
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const controller = controllerFor('pad-ready');
+  const registry = registerDefaultPanels(createPanelRegistry());
+  const layout = createLayoutManager(registry);
+  layout.applyPreset('debug');
+  const shell = mountControlRoom({ root, controller, registry, layoutManager: layout });
+
+  assert.equal(root.querySelectorAll('.cr-tele-row').length, 39, 'HUD exposes all 39 compact + extended rows');
+  const rowLabels = root.querySelectorAll('.cr-tele-k').map((node) => node.textContent);
+  for (const label of ['Dynamic Q', 'Mass (dry)', 'CoM hc', 'Inertia I', 'Est. Δv', 'Gimbal γ', 'Clamps']) {
+    assert.ok(rowLabels.includes(label), `HUD More mode includes ${label}`);
+  }
+
+  const instToggle = root.querySelectorAll('.cr-inst-toggle')[0];
+  assert.equal(instToggle.textContent, '×', 'expanded instrument pod toggle starts as ×');
+  const attWrap = root.querySelectorAll('.cr-att-wrap')[0];
+  assert.equal((attWrap.handlers.touchend ?? []).length, 0, 'no duplicate touchend listener on attitude sphere');
+  const pointerUp = (attWrap.handlers.pointerup ?? []);
+  assert.equal(pointerUp.length, 1, 'single debounced pointerup touch listener');
+  const realNow = Date.now;
+  let t = 10000;
+  Date.now = () => t;
+  try {
+    layout.setVisible('cheat', false);
+    pointerUp[0]({ pointerType: 'touch', preventDefault() {} });
+    t += 8;
+    pointerUp[0]({ pointerType: 'touch', preventDefault() {} });
+    assert.equal(layout.get('cheat').visible, false, 'near-simultaneous duplicate touch events never trigger hidden cheats');
+    t += 60;
+    pointerUp[0]({ pointerType: 'touch', preventDefault() {} });
+    assert.equal(layout.get('cheat').visible, true, 'a deliberate second touch tap >45ms later opens hidden cheats');
+  } finally {
+    Date.now = realNow;
+    shell.destroy();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 21. [ZADS-4D] Primary-stage-only ignition, independent per-body throttle, unified takeControl,
+//     auto-sequenced Split Fairing, 2-row topbar / Flight Deck and Guided Mission Pro broadcast.
+
+test('S22 ZADS-4D primary-stage-only ignition never lights the stacked S2 MVac', () => {
+  const sc = scenario('pad-ready');
+  const controller = createMissionController({ scenario: sc, data: DATA, sites: SITES });
+  const body = sc.sim.state.bodies.get('f9b5');
+  const s2Ids = new Set([...body.assembly.nodes.values()]
+    .filter((part) => part.capabilities?.resolvedEngine && String(part.capabilities?.stage ?? '').startsWith('s2'))
+    .map((part) => part.id));
+  assert.ok(s2Ids.size >= 1, 'stacked F9 carries the S2 MVac engine');
+
+  const pending = controller.ignite({ throttle: 1 });
+  assert.equal(pending.length, 9, 'stacked F9 default ignite queues only the 9 S1 Merlins');
+  assert.ok(pending.every((cmd) => cmd.type === 'engine.ignite'), 'all commands are engine.ignite');
+  assert.ok(pending.every((cmd) => !s2Ids.has(cmd.engineId)), 'no S2 engine id is ever ignited by default');
+
+  const fhSc = scenario('pad-ready', { vehicleId: 'fh' });
+  const fhCtrl = createMissionController({ scenario: fhSc, data: DATA, sites: SITES });
+  const fhPending = fhCtrl.ignite({ throttle: 1 });
+  assert.equal(fhPending.length, 27, 'stacked Falcon Heavy default ignite queues all 27 core + booster engines');
+});
+
+test('S22 ZADS-4D independent per-body throttle and unified takeControl', () => {
+  const sc = scenario('staging-gate');
+  const controller = createMissionController({ scenario: sc, data: DATA, sites: SITES });
+  controller.separateStage('s1');
+  controller.stepOnce();
+  const bodies = [...controller.sim.state.bodies.values()];
+  const booster = bodies.find((body) => [...body.assembly.nodes.values()]
+    .some((part) => part.capabilities?.resolvedEngine && part.capabilities?.stage === 's1'));
+  const upper = bodies.find((body) => [...body.assembly.nodes.values()]
+    .some((part) => part.capabilities?.resolvedEngine && part.capabilities?.stage === 's2'));
+  assert.ok(booster && upper, 'separation yields a booster body and an upper-stage body');
+
+  controller.takeControl(booster.id);
+  controller.ignite({ throttle: 1 });
+  for (let i = 0; i < TICKS(1.5); i += 1) controller.stepOnce();
+  const boosterUi = controller.getUiState();
+  assert.ok(boosterUi.enginesRunning > 0, 'booster engines are burning');
+  assert.ok(Math.abs(boosterUi.commandedThrottleAvg - 1) < 0.01, 'booster is commanded at 100%');
+
+  const taken = controller.takeControl(upper.id);
+  assert.equal(taken.controlledBodyId, upper.id, 'takeControl switches the controlled body');
+  assert.equal(taken.focusBodyId, upper.id, 'takeControl moves camera focus by default');
+  const upperUi = controller.getUiState();
+  assert.equal(upperUi.controlledBodyId, upper.id, 'controlledBodyId follows the upper stage');
+  assert.equal(upperUi.focusBodyId, upper.id, 'camera focus follows the upper stage');
+  assert.equal(upperUi.enginesRunning, 0, 'upper stage reports zero running engines');
+  assert.equal(upperUi.commandedThrottleAvg, 0, 'upper stage reports zero commanded throttle');
+  assert.equal(upperUi.controlledEngineCount, 1, 'upper stage reports exactly one MVac');
+  assert.equal(upperUi.controlledPrimaryStage, 's2', 'upper stage primary stage is s2');
+
+  const boosterEngines = [...booster.assembly.nodes.values()]
+    .filter((part) => part.capabilities?.resolvedEngine)
+    .map((part) => part.id);
+  for (const id of boosterEngines) {
+    const c = controller.session.controls.get(id);
+    assert.equal(c?.command?.run, true, `booster engine ${id} stays commanded on`);
+    assert.equal(c?.command?.throttle, 1, `booster engine ${id} stays commanded at 100%`);
+  }
+});
+
+test('S22 ZADS-4D Split Fairing auto-unlocks clamps and steps a paused pad rocket', () => {
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const sc = scenario('pad-ready');
+  const controller = createMissionController({ scenario: sc, data: DATA, sites: SITES });
+  const registry = registerDefaultPanels(createPanelRegistry());
+  const layout = createLayoutManager(registry);
+  layout.applyPreset('debug');
+  const shell = mountControlRoom({ root, controller, registry, layoutManager: layout });
+
+  const before = controller.getUiState();
+  assert.equal(before.clampsEngaged, true, 'pad rocket starts clamped');
+  assert.equal(before.paused, true, 'pad rocket starts paused');
+
+  const splitBtn = root.querySelectorAll('.cr-left-rail button').find((btn) => btn.textContent === 'Split Fairing');
+  assert.ok(splitBtn, 'Split Fairing button present in the left rail');
+  splitBtn.click();
+
+  const after = controller.getUiState();
+  assert.equal(after.clampsEngaged, false, 'clamps were released automatically');
+  assert.equal(sc.sim.state.bodies.size, 3, 'both fairing halves detached immediately (core + 2 halves)');
+  shell.destroy();
+});
+
+test('S22 ZADS-4D Flight Deck has no stage select, shows a read-only badge and a 2-row topbar', () => {
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const controller = controllerFor('pad-ready');
+  const registry = registerDefaultPanels(createPanelRegistry());
+  const layout = createLayoutManager(registry);
+  layout.applyPreset('debug');
+  const shell = mountControlRoom({ root, controller, registry, layoutManager: layout });
+
+  const topbar = root.querySelectorAll('.cr-topbar')[0];
+  assert.ok(topbar && topbar.children.length >= 8, 'topbar keeps >= 8 direct children');
+  const row2 = topbar.querySelectorAll('.cr-topbar-row2')[0];
+  assert.ok(row2, 'strict row 2 wrapper attached');
+  assert.ok(row2.querySelectorAll('.cr-transport')[0], 'transport is inside row 2');
+  assert.ok(row2.querySelectorAll('.cr-panel-toggles')[0], 'panel toggles are inside row 2');
+  assert.equal(root.querySelectorAll('.cr-tb-break')[0].parentNode, topbar, 'row break stays a direct topbar child');
+
+  assert.equal(root.querySelectorAll('.cr-deck-select').length, 0, 'Propulsion station has no S1/S2/ALL stage select');
+  const badge = root.querySelectorAll('.cr-prop-stage')[0];
+  assert.ok(badge, 'read-only stage badge attached');
+  assert.ok(badge.textContent.includes('S1') && badge.textContent.includes('9 ENG'), `badge shows S1 · 9 ENG, got ${badge.textContent}`);
+  shell.destroy();
+});
+
+test('S22 ZADS-4D Guided Mission Pro minimal broadcast: basal canvas, SVG arc, FUEL and 9-engine Launch', () => {
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const sc = scenario('pad-ready');
+  const controller = createMissionController({ scenario: sc, data: DATA, sites: SITES });
+  const shell = mountMinimalShell({ root, controller });
+
+  assert.ok(root.querySelectorAll('.minimal-basal-canvas')[0], 'bottom-right engine basal canvas attached');
+  assert.ok(root.querySelectorAll('.minimal-arc')[0], 'curved mission trajectory SVG arc attached');
+  const bottom = root.querySelectorAll('.minimal-bottom')[0];
+  assert.ok(bottom.textContent.includes('FUEL'), 'bottom overlay shows FUEL');
+  assert.ok(root.querySelectorAll('.minimal-fuel-bar')[0], 'crisp fuel progress bar attached');
+
+  const viewPop = root.querySelectorAll('.minimal-view-pop')[0];
+  const links = viewPop.querySelectorAll('a');
+  assert.equal(links.length, 3, 'Control Room / Vehicle Control / Ground links tucked in View popover');
+  assert.ok(links.some((a) => a.textContent === 'Control Room'), 'Control Room link present');
+  assert.ok(links.some((a) => a.textContent === 'Vehicle Control'), 'Vehicle Control link present');
+  assert.ok(links.some((a) => a.textContent === 'Ground'), 'Ground link present');
+
+  const body = sc.sim.state.bodies.get('f9b5');
+  const s2Ids = new Set([...body.assembly.nodes.values()]
+    .filter((part) => part.capabilities?.resolvedEngine && String(part.capabilities?.stage ?? '').startsWith('s2'))
+    .map((part) => part.id));
+  const launch = root.querySelectorAll('.minimal-controls button').find((btn) => btn.textContent.includes('Launch'));
+  launch.click();
+  const pending = controller.session.bus.pending;
+  const ignites = pending.filter((cmd) => cmd.type === 'engine.ignite');
+  assert.equal(ignites.length, 9, 'minimal Launch ignites only the 9 S1 engines');
+  assert.ok(ignites.every((cmd) => !s2Ids.has(cmd.engineId)), 'minimal Launch never lights S2 MVac');
+  shell.destroy();
 });

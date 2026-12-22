@@ -46,9 +46,10 @@ function pixelRatio() {
  * @param {object|null} [options.ephemeris]
  * @param {object|null} [options.sites]
  * @param {string|null} [options.earthTextureUrl]
+ * @param {string|null} [options.earthNightUrl] optional night-lights texture for the planet
  * @param {object} [options.sceneryOptions] S21 scenery toggles (pads/landingZones/droneships/showoffVehicles/cullAltitudeM)
  */
-export function createRenderEngine({ THREE, canvas = null, quality = 'medium', overlays = {}, ephemeris = null, sites = null, earthTextureUrl = null, sceneryOptions = {} } = {}) {
+export function createRenderEngine({ THREE, canvas = null, quality = 'medium', overlays = {}, ephemeris = null, sites = null, earthTextureUrl = null, earthNightUrl = null, sceneryOptions = {} } = {}) {
   if (!THREE) throw new TypeError('createRenderEngine: THREE must be injected');
   if (typeof THREE.WebGLRenderer !== 'function') throw new TypeError('createRenderEngine: the injected THREE has no WebGLRenderer');
 
@@ -121,6 +122,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     ephemeris: ephemeris ?? createEphemeris(),
     sites,
     earthTextureUrl,
+    earthNightUrl,
   });
   const overlaysMgr = createDebugOverlays({ THREE, scene });
   if (overlays && typeof overlays === 'object') overlaysMgr.setFlags(overlays);
@@ -157,14 +159,42 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
    * @param {object} session
    * @returns {{bodiesRendered:number, meshCount:number, quality:string, focusBodyId:string|null, originAltitudeM:number}}
    */
+  function setLayerVisible(layer, visible) {
+    if (!layer) return;
+    if (layer.group && 'visible' in layer.group) layer.group.visible = visible;
+    if (typeof layer.setLayerVisible === 'function') layer.setLayerVisible(visible);
+  }
+
+  function applyLayerVisibility(planetMode) {
+    const visible = !planetMode;
+    setLayerVisible(vehicles, visible);
+    setLayerVisible(plumes, visible);
+    setLayerVisible(scenery, visible);
+    setLayerVisible(overlaysMgr, visible);
+    if (renderer.shadowMap) renderer.shadowMap.enabled = visible && Boolean(qualityState.shadows);
+  }
+
   function sync(sim, session) {
     if (!sim?.state?.bodies) throw new TypeError('renderEngine.sync: pass a simulation');
     const body = focusBody(sim);
+    const planetMode = planetView.viewMode === 'planet';
     if (!body) {
+      applyLayerVisibility(planetMode);
       renderer.render(scene, camera);
       return getStats();
     }
     origin.setOrigin(body.r);
+    applyLayerVisibility(planetMode);
+    if (planetMode) {
+      // Lightweight planet fast-path: skip heavy vehicle/plume/scenery/overlay updates and shadow
+      // maps while still refreshing the globe, cameras, orbital paths, markers and body blips.
+      lastStats = { bodiesRendered: sim.state.bodies.size, meshCount: 0 };
+      earthSky.update(sim, body, origin);
+      cameraRig.update(sim, body);
+      planetView.update(sim, body, origin, cameraRig.distance);
+      renderer.render(scene, camera);
+      return getStats();
+    }
     lastStats = vehicles.sync(sim, session, origin);
     plumes.sync(sim, session, vehicles);
     const skyState = earthSky.update(sim, body, origin);
@@ -184,6 +214,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   function setQuality(presetOrOverrides) {
     qualityState = resolveQuality(presetOrOverrides);
     applyRendererQuality();
+    if (renderer.shadowMap) renderer.shadowMap.enabled = Boolean(qualityState.shadows) && planetView.viewMode !== 'planet';
     earthSky.setQuality(qualityState);
     plumes.setQuality(qualityState);
     scenery.setQuality(qualityState);
@@ -218,6 +249,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   function setViewMode(mode) {
     const next = cameraRig.setViewMode(mode);
     planetView.setViewMode(next);
+    applyLayerVisibility(next === 'planet');
     return next;
   }
 
@@ -227,6 +259,29 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
 
   function getOrbitElements(bodyId) {
     return planetView.getOrbitElements(bodyId);
+  }
+
+  /** Step the orbit-rig distance multiplicatively (0.8 zooms in, 1.25 zooms out). */
+  function zoomBy(factor = 0.8) {
+    if (!isNumber(factor) || factor <= 0) return cameraRig.distance;
+    const next = cameraRig.distance * Math.max(0.05, Math.min(20, factor));
+    return cameraRig.setDistance(next);
+  }
+
+  function setLocalSolarHour(hour) {
+    return earthSky.setLocalSolarHour(hour);
+  }
+
+  function getLocalSolarHour() {
+    return earthSky.getLocalSolarHour();
+  }
+
+  function setOrbitVisible(visible) {
+    return planetView.setOrbitVisible(visible);
+  }
+
+  function setTrailsVisible(visible) {
+    return planetView.setTrailsVisible(visible);
   }
 
   function setSceneryOptions(patch) {
@@ -248,6 +303,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
       originAltitudeM: norm - EARTH.a,
       cameraMode: cameraRig.mode,
       viewMode: planetView.viewMode,
+      lightweightPlanetActive: planetView.viewMode === 'planet',
       orbitKind: orbit?.kind ?? null,
       scenerySites: scenery.listSiteIds().length,
     };
@@ -290,6 +346,11 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     getOrbitElements,
     setSceneryOptions,
     getSceneryOptions,
+    zoomBy,
+    setLocalSolarHour,
+    getLocalSolarHour,
+    setOrbitVisible,
+    setTrailsVisible,
     resize,
     getStats,
     dispose,

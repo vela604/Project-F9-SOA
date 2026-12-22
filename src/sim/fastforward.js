@@ -30,6 +30,7 @@ function validateOptions(options) {
     fail('bad_stop_event', 'fastForward: every stopOnEvent entry must be a non-empty string');
   }
   if (options.stopWhen !== undefined && typeof options.stopWhen !== 'function') fail('bad_stop_when', 'fastForward: stopWhen must be a function');
+  if (options.shouldStop !== undefined && options.shouldStop !== null && typeof options.shouldStop !== 'function') fail('bad_stop_when', 'fastForward: shouldStop must be a function');
   if (options.onProgress !== undefined && typeof options.onProgress !== 'function') fail('bad_progress', 'fastForward: onProgress must be a function');
   const progressIntervalTicks = options.progressIntervalTicks ?? TICKS(10);
   if (!Number.isSafeInteger(progressIntervalTicks) || progressIntervalTicks < 1) {
@@ -39,6 +40,7 @@ function validateOptions(options) {
     maxTicks,
     stopOnEvent: stopOnEvent === null ? null : new Set(Array.isArray(stopOnEvent) ? stopOnEvent : [stopOnEvent]),
     stopWhen: options.stopWhen ?? null,
+    shouldStop: options.shouldStop ?? null,
     onProgress: options.onProgress ?? null,
     progressIntervalTicks,
   };
@@ -55,9 +57,10 @@ function newEvents(log, seen) {
  * @param {number} options.maxTicks
  * @param {string|string[]|null} [options.stopOnEvent]
  * @param {Function} [options.stopWhen]
+ * @param {Function} [options.shouldStop]  cooperative cancel check evaluated every tick
  * @param {Function} [options.onProgress]
  * @param {number} [options.progressIntervalTicks]
- * @returns {{ticksRun:number, startTick:number, endTick:number, stoppedBy:'event'|'predicate'|'max_ticks', event:object|null, hash:string}}
+ * @returns {{ticksRun:number, startTick:number, endTick:number, stoppedBy:'event'|'predicate'|'cancelled'|'max_ticks', event:object|null, hash:string}}
  */
 export function fastForward(session, options = {}) {
   if (!session || !session.sim) fail('bad_session', 'fastForward: pass a flight session');
@@ -85,6 +88,10 @@ export function fastForward(session, options = {}) {
     }
     if (o.stopWhen && o.stopWhen(sim, session)) {
       stoppedBy = 'predicate';
+      break;
+    }
+    if (o.shouldStop && o.shouldStop(sim, session)) {
+      stoppedBy = 'cancelled';
       break;
     }
     if (o.onProgress && ticksRun % o.progressIntervalTicks === 0) o.onProgress(sim.state.tick, ticksRun);
@@ -115,6 +122,7 @@ export async function fastForwardYielding(session, options = {}) {
       maxTicks: chunk,
       stopOnEvent: options.stopOnEvent ?? null,
       stopWhen: o.stopWhen ?? undefined,
+      shouldStop: o.shouldStop ?? undefined,
       progressIntervalTicks: o.progressIntervalTicks,
     });
     ticksRun += result.ticksRun;
