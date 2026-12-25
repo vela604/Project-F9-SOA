@@ -10,6 +10,7 @@ import { createScenario } from '../../src/sim/scenarios.js';
 import { loadSitesFile } from '../../src/sim/runner-node.js';
 import { createEphemeris, sunDirection } from '../../src/world/ephemeris.js';
 import { createRenderEngine } from '../../src/render/scene.js';
+import { buildVehicleMesh } from '../../src/render/vehicle-mesh.js';
 import { buildCurvedOceanGeometry } from '../../src/render/earth-sky.js';
 import { QUALITY_PRESETS } from '../../src/render/quality.js';
 import { PLANET_ZOOM } from '../../src/render/cameras.js';
@@ -442,6 +443,141 @@ test('ZADS-5C focus target ground sites recenter origin and switch cleanly back 
     assert.equal(engine.cameraRig.lastTargetBodyId, sc.body.id, 'camera returns to the rocket body');
     assert.equal(engine.cameraRig.lastTargetSiteId, null);
     assert.ok(bodyError < 1e-6, `floating origin returns to the rocket body (error ${bodyError} m)`);
+  } finally {
+    engine.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 8. ZADS-5I FH black attach hardware, ENU handedness, heading and body screen projection.
+
+test('ZADS-5I FH builds black collar/upper band/lower strut and sl-b separation detaches its attach band', () => {
+  const sc = scenario('pad-ready', { vehicleId: 'fh' });
+  const count = (rig) => {
+    const counts = new Map();
+    rig.group.traverse((node) => {
+      if (node?.name) counts.set(node.name, (counts.get(node.name) ?? 0) + 1);
+    });
+    return counts;
+  };
+
+  const stackRig = buildVehicleMesh(sc.body.assembly, { THREE, segments: 8, detailLevel: 'low' });
+  try {
+    const before = count(stackRig);
+    assert.equal(before.get('multi-core-attachments'), 1, 'FH builds one multi-core attachment assembly');
+    assert.equal(before.get('fh-upper-attach-band'), 2, 'two black upper inter-core attachment bands');
+    assert.equal(before.get('fh-lower-attach-strut'), 2, 'two black lower Octaweb tie struts');
+    assert.ok((before.get('nosecone-carbon-collar') ?? 0) >= 2, 'FH nosecones get full-360 carbon collars');
+    assert.equal(before.get('nosecone-collar-rim'), before.get('nosecone-carbon-collar'), 'each collar carries its dark rim');
+  } finally {
+    stackRig.dispose?.();
+  }
+
+  sc.session.releaseClamps();
+  const separation = sc.session.separateStage('sl-b', { impulseNs: 0 });
+  assert.ok(separation.detached.length >= 1, 'sl-b detaches cleanly');
+  const bodies = [...sc.sim.state.bodies.values()];
+  assert.equal(bodies.length, 2, 'FH stack separates into the core stack and detached side booster');
+  const stack = bodies.find((body) => body.role === 'stack') ?? bodies[0];
+  const booster = bodies.find((body) => body !== stack);
+  assert.ok(booster, 'detached side-booster body exists');
+
+  for (const [label, body, upperBands, lowerStruts] of [
+    ['core stack', stack, 1, 1],
+    ['detached side booster', booster, 0, 0],
+  ]) {
+    const rig = buildVehicleMesh(body.assembly, { THREE, segments: 8, detailLevel: 'low' });
+    try {
+      const counts = count(rig);
+      assert.equal(counts.get('fh-upper-attach-band') ?? 0, upperBands, `${label} upper attach bands`);
+      assert.equal(counts.get('fh-lower-attach-strut') ?? 0, lowerStruts, `${label} lower attach struts`);
+      if (label === 'detached side booster') {
+        assert.ok((counts.get('nosecone-carbon-collar') ?? 0) >= 1, 'detached side booster keeps its own carbon collar');
+      }
+    } finally {
+      rig.dispose?.();
+    }
+  }
+});
+
+test('ZADS-5I ENU basis is right-handed, camera heading hits cardinal points and target projection clamps edges', () => {
+  const sc = scenario('pad-ready');
+  const engine = makeEngine();
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const norm = (v) => Math.hypot(v[0], v[1], v[2]);
+  try {
+    engine.setFocusBody(sc.body.id);
+    engine.sync(sc.sim, sc.session);
+    const theta = earthRotationAngle(sc.sim.state.tick ?? 0, sc.sim.state.theta0 ?? 0);
+    const east = new Float64Array(3);
+    const north = new Float64Array(3);
+    const up = new Float64Array(3);
+    engine.origin.localEnuRender(east, north, up, sc.body.r, theta);
+
+    for (const [label, vector] of [['east', east], ['north', north], ['up', up]]) {
+      assert.ok([...vector].every(Number.isFinite), `${label} is finite`);
+      assert.ok(Math.abs(norm(vector) - 1) < 1e-9, `${label} is unit length (${norm(vector)})`);
+    }
+    assert.ok(Math.abs(dot(east, north)) < 1e-9, 'east ⟂ north');
+    assert.ok(Math.abs(dot(east, up)) < 1e-9, 'east ⟂ up');
+    assert.ok(Math.abs(dot(north, up)) < 1e-9, 'north ⟂ up');
+    const cross = [
+      east[1] * north[2] - east[2] * north[1],
+      east[2] * north[0] - east[0] * north[2],
+      east[0] * north[1] - east[1] * north[0],
+    ];
+    assert.ok(
+      Math.hypot(cross[0] - up[0], cross[1] - up[1], cross[2] - up[2]) < 1e-9,
+      'east × north == up (right-handed ENU)',
+    );
+
+    const camera = engine.camera;
+    const aim = (position, target) => {
+      camera.position.set(position[0], position[1], position[2]);
+      camera.up.set(up[0], up[1], up[2]);
+      camera.lookAt(target[0], target[1], target[2]);
+    };
+    const scaled = (v, k) => [v[0] * k, v[1] * k, v[2] * k];
+    for (const [label, direction, expected] of [
+      ['N', north, 0],
+      ['E', east, 90],
+      ['S', scaled(north, -1), 180],
+      ['W', scaled(east, -1), 270],
+    ]) {
+      aim([0, 0, 0], scaled(direction, 100));
+      const heading = engine.getCameraHeadingDeg();
+      assert.ok(Number.isFinite(heading), `${label} heading is finite (no NaN)`);
+      const error = Math.abs(((heading - expected + 540) % 360) - 180);
+      assert.ok(error < 1e-6, `${label} heading expected ${expected}°, got ${heading}°`);
+    }
+
+    aim(scaled(north, -200), [0, 0, 0]);
+    const onScreen = engine.projectBodyToScreen(sc.sim, sc.body.id);
+    assert.ok(onScreen, 'projection returned for the controlled body');
+    assert.equal(onScreen.onScreen, true, 'body projects on-screen while looking at it');
+    assert.equal(onScreen.inFront, true);
+    assert.ok(Math.abs(onScreen.nx - 0.5) < 1e-6 && Math.abs(onScreen.ny - 0.5) < 1e-6, 'centered projection maps to 0.5,0.5');
+    assert.ok(Math.abs(onScreen.distanceM - 200) < 1e-6, 'projection reports camera distance');
+    assert.ok(Number.isFinite(onScreen.angleRad), 'on-screen angleRad is finite');
+
+    aim(scaled(north, 150), scaled(north, 250));
+    const behind = engine.projectBodyToScreen(sc.sim, sc.body.id);
+    assert.equal(behind.onScreen, false, 'looking away/behind clamps body off-screen');
+    assert.equal(behind.inFront, false, 'body behind the camera has inFront=false');
+    assert.ok(behind.edgeNx >= 0.06 && behind.edgeNx <= 0.94, `edgeNx clamped (${behind.edgeNx})`);
+    assert.ok(behind.edgeNy >= 0.14 && behind.edgeNy <= 0.86, `edgeNy clamped (${behind.edgeNy})`);
+    assert.ok(Number.isFinite(behind.angleRad), 'behind arrow angleRad is finite');
+
+    aim(scaled(north, -10), [east[0] * 100 + north[0] * 5, east[1] * 100 + north[1] * 5, east[2] * 100 + north[2] * 5]);
+    const off = engine.projectBodyToScreen(sc.sim, sc.body.id);
+    assert.equal(off.onScreen, false, 'body far to the side is off-screen');
+    assert.ok(off.edgeNx >= 0.06 && off.edgeNx <= 0.94, `side edgeNx clamped (${off.edgeNx})`);
+    assert.ok(off.edgeNy >= 0.14 && off.edgeNy <= 0.86, `side edgeNy clamped (${off.edgeNy})`);
+    const atEdge = [
+      [off.edgeNx, 0.06], [off.edgeNx, 0.94], [off.edgeNy, 0.14], [off.edgeNy, 0.86],
+    ].some(([value, bound]) => Math.abs(value - bound) < 1e-9);
+    assert.ok(atEdge, 'off-screen arrow lands on the clamped safe-area boundary');
+    assert.ok(Number.isFinite(off.angleRad), 'off-screen arrow angleRad is finite');
   } finally {
     engine.dispose();
   }

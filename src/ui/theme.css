@@ -1718,3 +1718,229 @@ textarea.ui-json { resize: vertical; min-height: 70px; }
   .cr-timebar, .cr-sheet, .cr-tele-hud, .cr-instruments { top: 76px; }
   .cr-tele-handle { top: 84px; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   ZADS-5I — sliding top-center compass tape + controlled-body target HUD
+   ═══════════════════════════════════════════════════════════════════ */
+
+.zads-compass-tape {
+  position: fixed;
+  top: 86px;
+  left: 50%;
+  z-index: 36;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  user-select: none;
+  font-family: var(--mono);
+  transition: opacity 0.18s ease;
+}
+.zads-compass-tape.hidden { display: none; }
+
+.zads-compass-window {
+  position: relative;
+  width: min(320px, 72vw);
+  height: 38px;
+  overflow: hidden;
+  border-radius: 12px;
+  border: 1px solid rgba(53, 214, 255, 0.28);
+  background: linear-gradient(180deg, rgba(9, 15, 28, 0.82), rgba(6, 11, 20, 0.68));
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+          backdrop-filter: blur(14px) saturate(140%);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45), inset 0 0 18px rgba(53, 214, 255, 0.08);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
+          mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 82%, transparent 100%);
+}
+
+.zads-compass-track {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 0;
+  height: 100%;
+  will-change: transform;
+}
+
+.zads-compass-tick {
+  position: absolute;
+  top: 0;
+  display: flex;
+  justify-content: center;
+  transform: translateX(-50%);
+  padding-top: 21px;
+  color: rgba(160, 188, 214, 0.82);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.zads-compass-tick::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 1px;
+  height: 5px;
+  transform: translateX(-50%);
+  background: rgba(132, 164, 196, 0.5);
+}
+.zads-compass-tick.is-minor { padding-top: 0; }
+.zads-compass-tick.is-minor::before { top: 9px; height: 4px; background: rgba(132, 164, 196, 0.36); }
+.zads-compass-tick.is-degree { color: rgba(206, 232, 250, 0.9); font-size: 9px; padding-top: 20px; }
+.zads-compass-tick.is-degree::before { top: 7px; height: 7px; background: rgba(160, 202, 232, 0.72); }
+.zads-compass-tick.is-cardinal {
+  padding-top: 18px;
+  color: #f2fbff;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-shadow: 0 0 10px rgba(53, 214, 255, 0.32);
+}
+.zads-compass-tick.is-cardinal::before {
+  top: 5px;
+  width: 2px;
+  height: 9px;
+  background: rgba(53, 214, 255, 0.78);
+  box-shadow: 0 0 8px rgba(53, 214, 255, 0.55);
+}
+.zads-compass-tick.is-north {
+  color: var(--accent);
+  text-shadow: 0 0 12px rgba(53, 214, 255, 0.8);
+}
+
+.zads-compass-lubber {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 2;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 7px solid var(--accent);
+  filter: drop-shadow(0 0 6px rgba(53, 214, 255, 0.8));
+}
+
+.zads-compass-readout {
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(53, 214, 255, 0.28);
+  background: rgba(6, 11, 20, 0.76);
+  color: #d9f5ff;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.zads-target-indicator {
+  position: fixed;
+  inset: 0;
+  z-index: 26;
+  pointer-events: none;
+}
+.zads-target-indicator.hidden { display: none; }
+
+.zads-target-reticle,
+.zads-target-edge {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  font-family: var(--mono);
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.55));
+}
+.zads-target-reticle.hidden,
+.zads-target-edge.hidden { display: none; }
+
+.zads-target-box {
+  position: relative;
+  width: 46px;
+  height: 46px;
+  border-radius: 3px;
+  background:
+    linear-gradient(#35d6ff, #35d6ff) left top / 13px 2px no-repeat,
+    linear-gradient(#35d6ff, #35d6ff) left top / 2px 13px no-repeat,
+    linear-gradient(#35d6ff, #35d6ff) right top / 13px 2px no-repeat,
+    linear-gradient(#35d6ff, #35d6ff) right top / 2px 13px no-repeat,
+    linear-gradient(#35d6ff, #35d6ff) left bottom / 13px 2px no-repeat,
+    linear-gradient(#35d6ff, #35d6ff) left bottom / 2px 13px no-repeat,
+    linear-gradient(#35d6ff, #35d6ff) right bottom / 13px 2px no-repeat,
+    linear-gradient(#35d6ff, #35d6ff) right bottom / 2px 13px no-repeat;
+  filter: drop-shadow(0 0 6px rgba(53, 214, 255, 0.6));
+}
+.zads-target-box::before,
+.zads-target-box::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(53, 214, 255, 0.6);
+}
+.zads-target-box::before { width: 10px; height: 1px; }
+.zads-target-box::after { width: 1px; height: 10px; }
+
+.zads-target-arrow {
+  width: 0;
+  height: 0;
+  border-top: 6px solid transparent;
+  border-bottom: 6px solid transparent;
+  border-left: 13px solid #35d6ff;
+  filter: drop-shadow(0 0 6px rgba(53, 214, 255, 0.85));
+  transform-origin: 50% 50%;
+}
+
+.zads-target-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(53, 214, 255, 0.38);
+  background: rgba(6, 11, 20, 0.8);
+  color: #dcf6ff;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  line-height: 1.25;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  -webkit-backdrop-filter: blur(10px) saturate(140%);
+          backdrop-filter: blur(10px) saturate(140%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), 0 0 12px rgba(53, 214, 255, 0.12);
+}
+.zads-target-reticle:hover .zads-target-pill,
+.zads-target-edge:hover .zads-target-pill {
+  border-color: var(--accent);
+  color: #fff;
+  background: rgba(10, 30, 46, 0.9);
+}
+
+/* Drag-to-orbit must stay live everywhere except the two explicit focus targets. */
+.cr-root .zads-compass-tape,
+.cr-root .zads-compass-tape *,
+.cr-root .zads-target-indicator { pointer-events: none; }
+.cr-root .zads-target-reticle,
+.cr-root .zads-target-edge { pointer-events: auto; cursor: pointer; }
+
+@media (max-width: 899px) {
+  .zads-compass-window { width: min(272px, 72vw); height: 36px; }
+  .zads-compass-tick.is-cardinal { font-size: 11px; }
+}
+@media (max-width: 520px) {
+  .zads-compass-window { width: min(236px, 70vw); }
+  .zads-compass-tape { top: 82px; }
+  .zads-target-pill { font-size: 8px; padding: 2px 7px; }
+  .zads-target-box { width: 40px; height: 40px; }
+}

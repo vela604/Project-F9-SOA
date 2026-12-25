@@ -12,6 +12,8 @@ import { el } from './panels/dom.js';
 import { renderAttitudeSphere, renderEngineBasalView } from './mini-instruments.js';
 import { focusTargetOptions, focusTargetValue, parseFocusTargetValue } from './focus-targets.js';
 import { getRcsLayout } from '../parts/rcs.js';
+import { createCompassTape } from './compass-tape.js';
+import { createTargetIndicator } from './target-indicator.js';
 
 const REFRESH_MS = 120;
 const DEG = Math.PI / 180;
@@ -152,6 +154,20 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
 
   const bodyWatcher = createBodyWatcher(layoutManager);
   bodyWatcher.sync(controller.sim);
+
+  const compass = createCompassTape(doc);
+  root.append(compass.element);
+  const targetHud = createTargetIndicator(doc, {
+    onFocusControlled: () => {
+      try {
+        const ctrlId = controller.getUiState().controlledBodyId;
+        if (ctrlId) controller.setFocusBody(ctrlId);
+      } catch (error) {
+        flash(`focus failed: ${error.message}`);
+      }
+    },
+  });
+  root.append(targetHud.element);
 
   /* ── flash toast ─────────────────────────────────────────────── */
 
@@ -1361,12 +1377,26 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
 
   /* ── refresh loop ───────────────────────────────────────────── */
 
+  function syncHudOverlays(state) {
+    const engine = controller.renderEngine;
+    const showCompass = !hudClean && state.viewMode !== 'planet' && Boolean(engine?.getCameraHeadingDeg);
+    if (showCompass) compass.update(engine.getCameraHeadingDeg());
+    compass.setVisible(showCompass);
+    const ctrlId = state.controlledBodyId ?? state.activeBodyId ?? null;
+    const showTarget = Boolean(ctrlId)
+      && Boolean(engine?.projectBodyToScreen)
+      && (state.focusSiteId !== null || (state.focusBodyId !== null && state.focusBodyId !== ctrlId));
+    const projection = showTarget ? engine.projectBodyToScreen(controller.sim, ctrlId) : null;
+    targetHud.update(projection, { label: ctrlId ?? '', visible: showTarget && Boolean(projection) });
+  }
+
   let dirty = true;
   let timer = 0;
   function flush() {
     if (!dirty) return;
     dirty = false;
     const state = controller.getUiState();
+    syncHudOverlays(state);
     const latest = controller.getTelemetryLatest?.() ?? {};
     let events = [];
     try { events = controller.getEvents?.() ?? []; } catch { events = []; }
@@ -1550,15 +1580,39 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
   timer = setInterval(flush, REFRESH_MS);
   timer?.unref?.();
 
+  let hudRaf = 0;
+  let hudDisposed = false;
+  function hudFrame() {
+    if (hudDisposed) return;
+    try {
+      syncHudOverlays(controller.getUiState());
+    } catch {
+      // HUD overlays must never break the render loop.
+    }
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      hudRaf = globalThis.requestAnimationFrame(hudFrame);
+    }
+  }
+  if (typeof globalThis.requestAnimationFrame === 'function') {
+    hudRaf = globalThis.requestAnimationFrame(hudFrame);
+  }
+
   return {
     root,
     flash,
     refresh: flush,
     destroy() {
+      hudDisposed = true;
+      if (hudRaf && typeof globalThis.cancelAnimationFrame === 'function') {
+        globalThis.cancelAnimationFrame(hudRaf);
+      }
+      hudRaf = 0;
       clearInterval(timer);
       clearTimeout(toastTimer);
       unsubscribeLayout();
       unsubscribeController();
+      compass.dispose();
+      targetHud.dispose();
       root.replaceChildren();
       root.classList.remove('cr-root');
       root.classList.remove('cr-hud-clean');

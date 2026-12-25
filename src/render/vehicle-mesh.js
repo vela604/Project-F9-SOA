@@ -492,6 +492,28 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       barrel.userData.shadowCaster = true;
       node.add(barrel);
 
+      if (!half && barrelLen > 0.6) {
+        const collarLen = Math.min(1.85, barrelLen * 0.45);
+        const collar = cylinderZ(radius * 1.008, radius * 1.008, collarLen, {
+          material: materials.carbon,
+          openEnded: true,
+          thetaLength,
+        });
+        collar.position.z = barrelZ0;
+        collar.name = 'nosecone-carbon-collar';
+        collar.userData.shadowCaster = true;
+        node.add(collar);
+
+        const collarRim = cylinderZ(radius * 1.012, radius * 1.012, 0.08, {
+          material: materials.darkMetal,
+          openEnded: true,
+          thetaLength,
+        });
+        collarRim.position.z = barrelZ0 + collarLen;
+        collarRim.name = 'nosecone-collar-rim';
+        node.add(collarRim);
+      }
+
       if (rawOgiveLen > 0) {
         const ogiveZ0 = barrelZ0 + barrelLen;
         const points = ogivePoints(radius, rawOgiveLen, 32, noseCapRadius);
@@ -941,6 +963,88 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     else if (findSurface(part.capabilities, 'grid-fin')) buildGridFin(part);
     else if (part.capabilities?.structure) buildStructure(part);
     else buildBody(part);
+  }
+
+  // Data-driven multi-core inter-booster attachment hardware (Falcon Heavy tri-core):
+  // Detects attached radially offset side boosters alongside a central core interstage and builds
+  // the signature jet-black horizontal upper tie/aero-shroud band above the grid fins plus lower
+  // Octaweb thrust-transfer struts. Automatically disappears on side-booster separation!
+  let centerCoreRadius = 1.83;
+  let hasCenterInterstage = false;
+  const sideBoosters = new Map(); // rounded X -> { x, radius, upperZ, lowerZ }
+  for (const part of assembly.nodes.values()) {
+    const pose = assembly.transformOf(part.id);
+    const px = pose.position[0];
+    const pz = pose.position[2];
+    const params = part.capabilities?.geometry?.params ?? {};
+    const partRadius = isNumber(params.radius) ? params.radius : 1.83;
+    if (part.kind === 'interstage' && Math.abs(px) < 1.0) {
+      hasCenterInterstage = true;
+      centerCoreRadius = partRadius;
+    } else if (Math.abs(px) > 2.5) {
+      // Only side-booster body parts define a booster column: skirts and full-ring nosecones.
+      // Engines/grid fins are radially offset components of those columns and must not spawn
+      // duplicate attachment bands.
+      const geoType = part.capabilities?.geometry?.type;
+      const ringFrac = isNumber(part.capabilities?.geometry?.ringFraction) ? part.capabilities.geometry.ringFraction : 1;
+      const isSideNose = geoType === 'ogiveCylinder' && ringFrac >= 0.99;
+      const isSideSkirt = part.kind === 'skirt';
+      if (!isSideNose && !isSideSkirt) continue;
+      const bucket = Math.round(px * 10);
+      let rec = sideBoosters.get(bucket);
+      if (!rec) {
+        rec = { x: px, radius: partRadius, upperZ: null, lowerZ: null };
+        sideBoosters.set(bucket, rec);
+      }
+      if (isSideNose) {
+        rec.upperZ = pz;
+        rec.radius = partRadius;
+      } else {
+        rec.lowerZ = pz;
+        rec.radius = partRadius;
+      }
+    }
+  }
+
+  if (hasCenterInterstage && sideBoosters.size > 0) {
+    const attachGroup = new THREE.Group();
+    attachGroup.name = 'multi-core-attachments';
+    for (const side of sideBoosters.values()) {
+      const absX = Math.abs(side.x);
+      const xMid = side.x * 0.5;
+      const gap = Math.max(0.25, absX - centerCoreRadius - side.radius);
+      const bridgeW = gap + 0.42; // overlaps ~21 cm into both cores' black collars -> zero air gap
+      const zUpper = (isNumber(side.upperZ) ? side.upperZ : (interstageAftZ ?? 39.2)) + 1.02;
+
+      // 1. Signature black horizontal upper alignment/attachment band & aero shroud above grid fins.
+      const upperBand = new THREE.Group();
+      upperBand.name = 'fh-upper-attach-band';
+      upperBand.position.set(xMid, 0, zUpper);
+      // Main matte-black aerodynamic tie-shroud bridging the interstage and side-booster collar.
+      const shroud = boxMesh(upperBand, bridgeW, 1.52, 1.38, materials.carbon, 0, 0, 0, 'fh-upper-attach-shroud');
+      shroud.userData.shadowCaster = true;
+      // Recessed twin front/back structural yoke straps + dark-metal release latch ribs.
+      for (const sy of [-0.74, 0.74]) {
+        boxMesh(upperBand, bridgeW + 0.14, 0.18, 1.18, materials.carbonMatte, 0, sy, 0, 'fh-upper-attach-yoke');
+      }
+      for (const sz of [-0.52, 0.52]) {
+        boxMesh(upperBand, bridgeW + 0.08, 1.66, 0.12, materials.darkMetal, 0, 0, sz, 'fh-upper-attach-trim');
+      }
+      attachGroup.add(upperBand);
+
+      // 2. Lower Octaweb black thrust-transfer tie assembly.
+      const zLower = (isNumber(side.lowerZ) ? side.lowerZ : 0) + 1.45;
+      const lowerGroup = new THREE.Group();
+      lowerGroup.name = 'fh-lower-attach-strut';
+      lowerGroup.position.set(xMid, 0, zLower);
+      for (const sy of [-0.62, 0.62]) {
+        const beam = boxMesh(lowerGroup, bridgeW + 0.18, 0.28, 0.46, materials.carbonMatte, 0, sy, 0, 'fh-lower-tie-beam');
+        beam.userData.shadowCaster = true;
+      }
+      boxMesh(lowerGroup, bridgeW * 0.72, 1.44, 0.34, materials.darkMetal, 0, 0, 0, 'fh-lower-tie-yoke');
+      attachGroup.add(lowerGroup);
+    }
+    group.add(attachGroup);
   }
 
   const nodeKey = [...assembly.nodes.keys()].sort().join('|');

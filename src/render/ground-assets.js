@@ -259,7 +259,7 @@ export function buildStrongbackPadAsset(site, ctx) {
   box(strongback, 4.4, 2.2, 2.6, palette.steel, 0, 56, -2.2, 'umbilical-cradle');
   box(strongback, 0.6, 1.4, 4.4, palette.steel, -2.0, 56, -4.4, 'umbilical-arm');
   box(strongback, 0.6, 1.4, 4.4, palette.steel, 2.0, 56, -4.4, 'umbilical-arm');
-  box(strongback, 0.8, 1.2, 5.2, palette.steelDark, 0, 44, -3.2, 'umbilical-swing-arm');
+  box(strongback, 0.8, 1.2, 3.6, palette.steelDark, 0, 44, -3.4, 'umbilical-swing-arm');
   // Base hydraulic tilt hinge blocks + service pipe riser.
   box(strongback, 5.4, 3.2, 5.0, palette.concrete, 0, 1.6, 0.4, 'strongback-base');
   cyl(strongback, 0.35, 0.35, 62, 10, palette.white, 1.2, 31, 0, 'service-pipe');
@@ -402,12 +402,12 @@ export function buildHeavyStrongbackPadAsset(site, ctx) {
       strut(strongback, hw, y, flip ? hd : -hd, hw, yNext, flip ? -hd : hd, 0.2, palette.steel, 'strongback-brace');
     }
   }
-  // Upper umbilical cradle arms reaching +Z toward the centre core.
-  box(strongback, 0.9, 1.8, 6.8, palette.steel, -1.15, 58, 5.0, 'umbilical-cradle-arm');
-  box(strongback, 0.9, 1.8, 6.8, palette.steel, 1.15, 58, 5.0, 'umbilical-cradle-arm');
-  box(strongback, 3.4, 2.4, 1.2, palette.steelRaw, 0, 58, 8.2, 'umbilical-cradle-head');
-  box(strongback, 2.0, 1.2, 1.8, palette.steelDark, 0, 58, 9.0, 'umbilical-plate');
-  box(strongback, 1.0, 1.4, 6.0, palette.steelDark, 0, 44, 4.6, 'umbilical-swing-arm');
+  // Upper umbilical cradle flanking S2 outside r = 1.83 m; center plate kisses -1.90 m (7 cm clearance).
+  box(strongback, 4.6, 2.2, 0.9, palette.steelRaw, 0, 58, 4.6, 'umbilical-cradle-head');
+  box(strongback, 0.55, 1.6, 4.5, palette.steel, -2.10, 58, 3.95, 'umbilical-cradle-arm');
+  box(strongback, 0.55, 1.6, 4.5, palette.steel, 2.10, 58, 3.95, 'umbilical-cradle-arm');
+  box(strongback, 1.6, 1.2, 0.7, palette.steelDark, 0, 58, 5.35, 'umbilical-plate');
+  box(strongback, 0.9, 1.2, 3.9, palette.steelDark, 0, 44, 3.70, 'umbilical-swing-arm');
   // Base hydraulic tilt hinge blocks + service pipe risers.
   box(strongback, 6.4, 3.4, 5.6, palette.concrete, 0, 1.7, 0.4, 'strongback-base');
   box(strongback, 2.2, 2.2, 2.6, palette.steelDark, -1.9, 2.4, 0.4, 'strongback-hinge');
@@ -461,16 +461,17 @@ export function buildHeavyStrongbackPadAsset(site, ctx) {
   const accessArm = new kit.THREE.Group();
   accessArm.name = 'crew-access-arm';
   accessArm.position.set(0, 56, 0);
-  box(accessArm, 13.5, 1.8, 2.4, palette.whitePaint, -9.6, 0, 0, 'crew-access-arm-beam');
-  box(accessArm, 13.0, 0.4, 2.8, palette.steelWarm, -9.6, 1.05, 0, 'crew-access-arm-roof');
-  box(accessArm, 2.4, 2.0, 2.8, palette.steelDark, -3.6, 0, 0, 'crew-access-arm-hinge');
+  accessArm.rotation.y = -0.30;
+  box(accessArm, 10.5, 1.8, 2.4, palette.whitePaint, -8.2, 0, 0, 'crew-access-arm-beam');
+  box(accessArm, 10.0, 0.4, 2.8, palette.steelWarm, -8.2, 1.05, 0, 'crew-access-arm-roof');
+  box(accessArm, 2.4, 2.0, 2.8, palette.steelDark, -3.4, 0, 0, 'crew-access-arm-hinge');
   for (const sz of [-1.1, 1.1]) {
-    strut(accessArm, -3.4, 0.6, sz, -15.8, 0.6, sz, 0.22, palette.steelWarm, 'crew-access-arm-truss');
+    strut(accessArm, -3.4, 0.6, sz, -13.2, 0.6, sz, 0.22, palette.steelWarm, 'crew-access-arm-truss');
   }
   const whiteRoom = new kit.THREE.Group();
   whiteRoom.name = 'white-room-bridge';
-  whiteRoom.position.set(-16.8, 0, 0);
-  whiteRoom.rotation.y = 0.62;
+  whiteRoom.position.set(-13.8, 0, 0);
+  whiteRoom.rotation.y = 0.42;
   box(whiteRoom, 3.8, 3.0, 4.0, palette.white, 0, 0.2, 0, 'white-room-body');
   box(whiteRoom, 3.4, 0.34, 3.6, palette.steelWarm, 0, 1.86, 0, 'white-room-roof');
   box(whiteRoom, 1.4, 2.2, 0.16, palette.steelDark, 0, -0.2, 2.04, 'white-room-door');

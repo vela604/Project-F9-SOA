@@ -24,6 +24,8 @@ const _q = new Float64Array(4);
 const _ecef = new Float64Array(3);
 const _lla = new Float64Array(3);
 const _upEci = new Float64Array(3);
+const _eastEci = new Float64Array(3);
+const _northEci = new Float64Array(3);
 
 const isFinite3 = (v) => (Array.isArray(v) || ArrayBuffer.isView(v))
   && v.length === 3
@@ -109,7 +111,36 @@ export function createFloatingOrigin(initialEci = [0, 0, 0]) {
     return eciDirToRenderDir(out, _upEci);
   }
 
+  function localEnuRender(eastOut, northOut, upOut, rEci, theta) {
+    requireOut(eastOut, 3, 'floatingOrigin.localEnuRender(east)');
+    requireOut(northOut, 3, 'floatingOrigin.localEnuRender(north)');
+    requireOut(upOut, 3, 'floatingOrigin.localEnuRender(up)');
+    if (!isFinite3(rEci)) throw new RangeError('floatingOrigin.localEnuRender: rEci must be 3 finite numbers');
+    if (!Number.isFinite(theta)) throw new RangeError('floatingOrigin.localEnuRender: theta must be finite');
+    eciToEcef(_ecef, rEci, theta);
+    ecefToGeodetic(_lla, _ecef);
+    const lat = _lla[0];
+    const lonEci = _lla[1] + theta;
+    const cl = Math.cos(lat);
+    const sl = Math.sin(lat);
+    const cL = Math.cos(lonEci);
+    const sL = Math.sin(lonEci);
+    _eastEci[0] = -sL;
+    _eastEci[1] = cL;
+    _eastEci[2] = 0;
+    _northEci[0] = -sl * cL;
+    _northEci[1] = -sl * sL;
+    _northEci[2] = cl;
+    _upEci[0] = cl * cL;
+    _upEci[1] = cl * sL;
+    _upEci[2] = sl;
+    eciDirToRenderDir(eastOut, _eastEci);
+    eciDirToRenderDir(northOut, _northEci);
+    eciDirToRenderDir(upOut, _upEci);
+    return upOut;
+  }
+
   setOrigin(initialEci);
 
-  return Object.freeze({ origin, setOrigin, eciToRenderPos, eciDirToRenderDir, eciQuatToRenderQuat, localUpRender });
+  return Object.freeze({ origin, setOrigin, eciToRenderPos, eciDirToRenderDir, eciQuatToRenderQuat, localUpRender, localEnuRender });
 }

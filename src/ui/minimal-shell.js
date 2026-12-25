@@ -10,6 +10,8 @@
 import { el } from './panels/dom.js';
 import { renderEngineBasalView } from './mini-instruments.js';
 import { focusTargetOptions, focusTargetValue, parseFocusTargetValue } from './focus-targets.js';
+import { createCompassTape } from './compass-tape.js';
+import { createTargetIndicator } from './target-indicator.js';
 
 const REFRESH_MS = 120;
 
@@ -200,6 +202,21 @@ export function mountMinimalShell({
   const restoreBtn = appendEl(root, 'button', { class: 'minimal-restore', type: 'button', text: 'HUD' });
   restoreBtn.hidden = true;
   restoreBtn.addEventListener('click', () => setHudVisible(true));
+
+  const compass = createCompassTape(doc);
+  hud.append(compass.element);
+  const targetHud = createTargetIndicator(doc, {
+    onFocusControlled: () => {
+      try {
+        const ctrlId = controller.getUiState().controlledBodyId;
+        if (ctrlId) controller.setFocusBody(ctrlId);
+      } catch (error) {
+        status(`focus failed: ${error.message}`);
+      }
+      refresh();
+    },
+  });
+  hud.append(targetHud.element);
 
   function status(message) {
     const text = String(message);
@@ -526,8 +543,22 @@ export function mountMinimalShell({
   }
 
   let focusSignature = '';
+  function syncHudOverlays(state) {
+    const engine = renderEngine ?? controller.renderEngine;
+    const showCompass = state.viewMode !== 'planet' && Boolean(engine?.getCameraHeadingDeg);
+    if (showCompass) compass.update(engine.getCameraHeadingDeg());
+    compass.setVisible(showCompass);
+    const ctrlId = state.controlledBodyId ?? state.activeBodyId ?? null;
+    const showTarget = Boolean(ctrlId)
+      && Boolean(engine?.projectBodyToScreen)
+      && (state.focusSiteId !== null || (state.focusBodyId !== null && state.focusBodyId !== ctrlId));
+    const projection = showTarget ? engine.projectBodyToScreen(controller.sim, ctrlId) : null;
+    targetHud.update(projection, { label: ctrlId ?? '', visible: showTarget && Boolean(projection) });
+  }
+
   function refresh() {
     const state = controller.getUiState();
+    syncHudOverlays(state);
     const latest = controller.getTelemetryLatest?.() ?? {};
     const events = controller.getEvents?.() ?? [];
 
@@ -641,10 +672,34 @@ export function mountMinimalShell({
   timer?.unref?.();
   refresh();
 
+  let hudRaf = 0;
+  let hudDisposed = false;
+  function hudFrame() {
+    if (hudDisposed) return;
+    try {
+      syncHudOverlays(controller.getUiState());
+    } catch {
+      // HUD overlays must never break the render loop.
+    }
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      hudRaf = globalThis.requestAnimationFrame(hudFrame);
+    }
+  }
+  if (typeof globalThis.requestAnimationFrame === 'function') {
+    hudRaf = globalThis.requestAnimationFrame(hudFrame);
+  }
+
   function destroy() {
+    hudDisposed = true;
+    if (hudRaf && typeof globalThis.cancelAnimationFrame === 'function') {
+      globalThis.cancelAnimationFrame(hudRaf);
+    }
+    hudRaf = 0;
     globalThis.clearInterval?.(timer);
     globalThis.clearTimeout?.(toastTimer);
     keyTarget?.removeEventListener?.('keydown', onKeydown);
+    compass.dispose();
+    targetHud.dispose();
     root.replaceChildren();
     root.classList.remove('minimal-root');
   }

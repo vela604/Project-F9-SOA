@@ -143,6 +143,58 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   const _focusSiteEnu = new Float64Array(3);
   const _focusSiteVelocity = new Float64Array(3);
   const _focusSiteAnchor = { r: _focusSiteEci, v: _focusSiteVelocity };
+  let lastTheta = 0;
+  const _camRight = new Float64Array(3);
+  const _camUp = new Float64Array(3);
+  const _camFwd = new Float64Array(3);
+  const _enuEast = new Float64Array(3);
+  const _enuNorth = new Float64Array(3);
+  const _enuUp = new Float64Array(3);
+  const _projPos = new Float64Array(3);
+
+  function readCameraBasis(rightOut, upOut, fwdOut) {
+    const q = camera.quaternion;
+    const isIdentityQ = !q || (Math.abs(q.x) < 1e-12 && Math.abs(q.y) < 1e-12 && Math.abs(q.z) < 1e-12 && Math.abs((q.w ?? 1) - 1) < 1e-12);
+    const lt = camera.lookTarget;
+    if (isIdentityQ && lt && isNumber(lt.x) && isNumber(lt.y) && isNumber(lt.z)) {
+      const fx = lt.x - camera.position.x;
+      const fy = lt.y - camera.position.y;
+      const fz = lt.z - camera.position.z;
+      const fl = Math.hypot(fx, fy, fz);
+      if (fl > 1e-9) {
+        fwdOut[0] = fx / fl; fwdOut[1] = fy / fl; fwdOut[2] = fz / fl;
+        const ux = camera.up?.x ?? 0;
+        const uy = camera.up?.y ?? 1;
+        const uz = camera.up?.z ?? 0;
+        let rx = fwdOut[1] * uz - fwdOut[2] * uy;
+        let ry = fwdOut[2] * ux - fwdOut[0] * uz;
+        let rz = fwdOut[0] * uy - fwdOut[1] * ux;
+        let rl = Math.hypot(rx, ry, rz);
+        if (rl < 1e-9) {
+          rx = 1; ry = 0; rz = 0; rl = 1;
+        }
+        rightOut[0] = rx / rl; rightOut[1] = ry / rl; rightOut[2] = rz / rl;
+        upOut[0] = rightOut[1] * fwdOut[2] - rightOut[2] * fwdOut[1];
+        upOut[1] = rightOut[2] * fwdOut[0] - rightOut[0] * fwdOut[2];
+        upOut[2] = rightOut[0] * fwdOut[1] - rightOut[1] * fwdOut[0];
+        return true;
+      }
+    }
+    const x = q?.x ?? 0;
+    const y = q?.y ?? 0;
+    const z = q?.z ?? 0;
+    const w = q?.w ?? 1;
+    rightOut[0] = 1 - 2 * (y * y + z * z);
+    rightOut[1] = 2 * (x * y + w * z);
+    rightOut[2] = 2 * (x * z - w * y);
+    upOut[0] = 2 * (x * y - w * z);
+    upOut[1] = 1 - 2 * (x * x + z * z);
+    upOut[2] = 2 * (y * z + w * x);
+    fwdOut[0] = -(2 * (x * z + w * y));
+    fwdOut[1] = -(2 * (y * z - w * x));
+    fwdOut[2] = -(1 - 2 * (x * x + y * y));
+    return true;
+  }
 
   function applyRendererQuality() {
     renderer.setPixelRatio(Math.min(pixelRatio(), qualityState.pixelRatioCap));
@@ -231,6 +283,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
       return getStats();
     }
     const theta = earthRotationAngle(sim.state.tick ?? 0, sim.state.theta0 ?? 0);
+    lastTheta = theta;
     let focusAnchor = body;
     if (site) {
       _focusSiteEnu[0] = 0;
@@ -383,6 +436,78 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     };
   }
 
+  function getCameraHeadingDeg() {
+    const o = origin.origin;
+    if (Math.hypot(o[0], o[1], o[2]) < 1) return 0;
+    readCameraBasis(_camRight, _camUp, _camFwd);
+    origin.localEnuRender(_enuEast, _enuNorth, _enuUp, o, lastTheta);
+    let e = _camFwd[0] * _enuEast[0] + _camFwd[1] * _enuEast[1] + _camFwd[2] * _enuEast[2];
+    let n = _camFwd[0] * _enuNorth[0] + _camFwd[1] * _enuNorth[1] + _camFwd[2] * _enuNorth[2];
+    if (Math.hypot(e, n) < 1e-4) {
+      e = _camUp[0] * _enuEast[0] + _camUp[1] * _enuEast[1] + _camUp[2] * _enuEast[2];
+      n = _camUp[0] * _enuNorth[0] + _camUp[1] * _enuNorth[1] + _camUp[2] * _enuNorth[2];
+    }
+    if (!Number.isFinite(e) || !Number.isFinite(n) || (e === 0 && n === 0)) return 0;
+    const deg = (Math.atan2(e, n) * 180) / Math.PI;
+    return ((deg % 360) + 360) % 360;
+  }
+
+  function projectBodyToScreen(sim, bodyId) {
+    if (!sim?.state?.bodies || !bodyId) return null;
+    const body = sim.state.bodies.get(bodyId);
+    if (!body?.r) return null;
+    origin.eciToRenderPos(_projPos, body.r);
+    const dx = _projPos[0] - camera.position.x;
+    const dy = _projPos[1] - camera.position.y;
+    const dz = _projPos[2] - camera.position.z;
+    const distanceM = Math.hypot(dx, dy, dz);
+    readCameraBasis(_camRight, _camUp, _camFwd);
+    const viewX = dx * _camRight[0] + dy * _camRight[1] + dz * _camRight[2];
+    const viewY = dx * _camUp[0] + dy * _camUp[1] + dz * _camUp[2];
+    const viewZ = dx * _camFwd[0] + dy * _camFwd[1] + dz * _camFwd[2];
+    const fovDeg = isNumber(camera.fov) && camera.fov > 1 ? camera.fov : CAMERA_FOV_DEG;
+    const aspect = isNumber(camera.aspect) && camera.aspect > 0.05 ? camera.aspect : 1;
+    const tanHalfFov = Math.tan((fovDeg * Math.PI) / 360);
+    const inFront = viewZ > 1e-3;
+    let onScreen = false;
+    let nx = 0.5;
+    let ny = 0.5;
+    let dirX = viewX;
+    let dirY = -viewY;
+    if (inFront) {
+      const ndcX = viewX / (viewZ * tanHalfFov * aspect);
+      const ndcY = viewY / (viewZ * tanHalfFov);
+      onScreen = Math.abs(ndcX) <= 0.94 && Math.abs(ndcY) <= 0.90;
+      nx = ndcX * 0.5 + 0.5;
+      ny = -ndcY * 0.5 + 0.5;
+      dirX = ndcX;
+      dirY = -ndcY;
+    }
+    const mag = Math.hypot(dirX, dirY);
+    if (mag < 1e-6) { dirX = 0; dirY = 1; } else { dirX /= mag; dirY /= mag; }
+    const minX = 0.06;
+    const maxX = 0.94;
+    const minY = 0.14;
+    const maxY = 0.86;
+    const sX = dirX > 1e-6 ? (maxX - 0.5) / dirX : (dirX < -1e-6 ? (minX - 0.5) / dirX : 1e9);
+    const sY = dirY > 1e-6 ? (maxY - 0.5) / dirY : (dirY < -1e-6 ? (minY - 0.5) / dirY : 1e9);
+    const sEdge = Math.min(sX, sY);
+    const edgeNx = Math.max(minX, Math.min(maxX, 0.5 + dirX * sEdge));
+    const edgeNy = Math.max(minY, Math.min(maxY, 0.5 + dirY * sEdge));
+    const angleRad = Math.atan2(dirY, dirX);
+    return {
+      bodyId: body.id,
+      onScreen,
+      inFront,
+      nx,
+      ny,
+      edgeNx,
+      edgeNy,
+      angleRad,
+      distanceM,
+    };
+  }
+
   function dispose() {
     if (canvas?.removeEventListener) {
       canvas.removeEventListener('webglcontextlost', onContextLost);
@@ -436,6 +561,8 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     setTrailsVisible,
     resize,
     getStats,
+    getCameraHeadingDeg,
+    projectBodyToScreen,
     dispose,
   };
 }

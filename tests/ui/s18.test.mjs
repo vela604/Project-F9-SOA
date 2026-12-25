@@ -355,3 +355,32 @@ test('S18 camera focus target selects ground sites, recenters origin and exposes
     engine.dispose();
   }
 });
+
+test('S18 setFocusBody emits a focus notification so HUD overlays resync to the controlled rocket', () => {
+  const sc = scenario('pad-ready');
+  const controller = createMissionController({ scenario: sc, data: DATA, sites: SITES });
+  const seen = [];
+  const unsubscribe = controller.subscribe(({ reason, state }) => {
+    seen.push({
+      reason,
+      focusSiteId: state.focusSiteId,
+      focusBodyId: state.focusBodyId,
+      controlledBodyId: state.controlledBodyId,
+    });
+  });
+  try {
+    controller.setFocusSite('lz-fl-1');
+    assert.equal(controller.getUiState().focusSiteId, 'lz-fl-1');
+    seen.length = 0;
+    const controlledId = controller.getUiState().controlledBodyId;
+    controller.setFocusBody(controlledId);
+    assert.equal(seen.length, 1, 'setFocusBody emits exactly one focus update');
+    assert.equal(seen[0].reason, 'focus');
+    assert.equal(seen[0].focusSiteId, null, 'focusing the body clears the focused site');
+    assert.equal(seen[0].focusBodyId, controlledId);
+    assert.equal(seen[0].controlledBodyId, controlledId);
+  } finally {
+    unsubscribe();
+    controller.dispose();
+  }
+});

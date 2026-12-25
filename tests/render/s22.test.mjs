@@ -2012,3 +2012,106 @@ test('S22 ZADS-4D Guided Mission Pro minimal broadcast: basal canvas, SVG arc, F
   assert.ok(ignites.every((cmd) => !s2Ids.has(cmd.engineId)), 'minimal Launch never lights S2 MVac');
   shell.destroy();
 });
+
+// ---------------------------------------------------------------------------------------------------
+// 6. ZADS-5I heavy strongback umbilical clearance, control-room HUD overlays and focus switching.
+
+test('S22 ZADS-5I heavy strongback umbilicals stay outside the center core in both builders', () => {
+  const umbilicalNames = ['umbilical-cradle-head', 'umbilical-plate', 'umbilical-swing-arm'];
+  const checkBuilder = (root, label) => {
+    const found = new Map();
+    const walk = (node, inheritedZ) => {
+      const z = inheritedZ + (node.position?.z ?? 0);
+      if (umbilicalNames.includes(node.name)) {
+        const depth = node.geometry?.parameters?.depth;
+        assert.ok(Number.isFinite(depth), `${label} ${node.name} has a box depth`);
+        found.set(node.name, [...(found.get(node.name) ?? []), z + depth / 2]);
+      }
+      for (const child of node.children ?? []) walk(child, z);
+    };
+    walk(root, 0);
+    for (const name of umbilicalNames) {
+      const frontEdges = found.get(name);
+      assert.ok(frontEdges && frontEdges.length > 0, `${label} contains ${name}`);
+      for (const front of frontEdges) {
+        assert.ok(
+          front <= -1.85 + 1e-9,
+          `${label} ${name} world z + depth/2 = ${front.toFixed(3)} must stay <= -1.85`,
+        );
+      }
+    }
+  };
+
+  const manager = createSceneryManager({ THREE, scene: new Scene(), sites: SITES });
+  try {
+    const heavy = manager.getSiteGroup('launch-fh-fl');
+    const alignment = heavy.children.find((child) => child.name === 'heavy-pad-alignment');
+    assert.ok(alignment, 'scenery heavy pad keeps its alignment wrapper');
+    const built = alignment.children[0];
+    assert.ok(built, 'scenery heavy pad has its built ground asset');
+    checkBuilder(built, 'ground-assets');
+  } finally {
+    manager.dispose();
+  }
+
+  const stage = createShowcaseStage({
+    THREE,
+    canvas: null,
+    data: DATA,
+    structures: DATA.structures,
+    activeBase: 'lc-39a',
+    autoStart: false,
+    reducedMotion: true,
+  });
+  try {
+    checkBuilder(stage.getBaseGroup('pad-39a-h'), 'showcase-stage');
+  } finally {
+    stage.dispose();
+  }
+});
+
+test('S22 ZADS-5I control room mounts compass tape and controlled-body target HUD with focus switching', () => {
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const sc = scenario('pad-ready');
+  const controller = createMissionController({ scenario: sc, data: DATA, sites: SITES });
+  const engine = makeEngine();
+  controller.attachRenderEngine(engine);
+  const registry = registerDefaultPanels(createPanelRegistry());
+  const layout = createLayoutManager(registry);
+  layout.applyPreset('debug');
+  const shell = mountControlRoom({ root, controller, registry, layoutManager: layout });
+  try {
+    const compass = root.querySelectorAll('.zads-compass-tape')[0];
+    const target = root.querySelectorAll('.zads-target-indicator')[0];
+    assert.ok(compass, 'control room mounts the sliding compass tape');
+    assert.ok(target, 'control room mounts the controlled-body target indicator');
+    assert.ok(!compass.classList.contains('hidden'), 'compass tape visible in local view');
+    assert.ok(Number.isFinite(Number(compass.dataset.heading)), 'compass heading is finite');
+    assert.ok(target.classList.contains('hidden'), 'target HUD hidden while focused on the controlled rocket');
+    assert.equal(target.dataset.mode, 'hidden');
+
+    engine.setFocusSite('lz-fl-1');
+    engine.sync(sc.sim, sc.session);
+    controller.setFocusSite('lz-fl-1');
+    assert.ok(!target.classList.contains('hidden'), 'target HUD shows when focused on lz-fl-1');
+    assert.ok(
+      target.dataset.mode === 'onscreen' || target.dataset.mode === 'offscreen',
+      `target HUD enters a visible mode (${target.dataset.mode})`,
+    );
+
+    const controlledId = controller.getUiState().controlledBodyId;
+    engine.setFocusBody(controlledId);
+    engine.sync(sc.sim, sc.session);
+    controller.setFocusBody(controlledId);
+    assert.ok(target.classList.contains('hidden'), 'target HUD hides when focused back on the controlled rocket');
+    assert.equal(target.dataset.mode, 'hidden');
+    assert.ok(!compass.classList.contains('hidden'), 'compass tape stays visible after returning focus');
+  } finally {
+    shell.destroy();
+    controller.dispose();
+    engine.dispose();
+  }
+  assert.equal(root.children.length, 0, 'control room destroy clears the page');
+});

@@ -641,17 +641,21 @@ export function createMissionController({
     focusSiteId = null;
     if (bodyId === null || bodyId === undefined) {
       focusBodyId = null;
-      return withEngine((e) => {
+      const result = withEngine((e) => {
         e.setFocusSite?.(null);
         return e.setFocusBody(null);
       });
+      notify('focus');
+      return result;
     }
     const body = resolveBody(bodyId);
     focusBodyId = body.id;
-    return withEngine((e) => {
+    const result = withEngine((e) => {
       e.setFocusSite?.(null);
       return e.setFocusBody(body.id);
     });
+    notify('focus');
+    return result;
   }
   function setQuality(preset) { return withEngine((e) => e.setQuality(preset)); }
   function setOverlays(flags) { return withEngine((e) => e.setOverlays(flags)); }

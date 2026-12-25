@@ -339,6 +339,55 @@ test('S21 mountMinimalShell attaches brand, controls and telemetry bar; Launch r
   assert.equal(root.children.length, 0, 'destroy clears the mounted page');
 });
 
+test('S21 ZADS-5I minimal shell mounts compass tape and controlled-body target HUD with focus switching', () => {
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const sc = scenario('pad-ready');
+  const controller = createMissionController({ scenario: sc, data: DATA, sites: SITES });
+  const engine = makeEngine();
+  controller.attachRenderEngine(engine);
+  const shell = mountMinimalShell({ root, controller, renderEngine: engine });
+  try {
+    const compass = root.querySelectorAll('.zads-compass-tape')[0];
+    const target = root.querySelectorAll('.zads-target-indicator')[0];
+    assert.ok(compass, 'minimal shell mounts the sliding compass tape');
+    assert.ok(target, 'minimal shell mounts the controlled-body target indicator');
+    assert.ok(!compass.classList.contains('hidden'), 'compass tape visible in local view');
+    assert.ok(Number.isFinite(Number(compass.dataset.heading)), 'compass heading is finite');
+    assert.ok(target.classList.contains('hidden'), 'target HUD hidden while focused on the controlled rocket');
+    assert.equal(target.dataset.mode, 'hidden');
+
+    controller.setFocusSite('lz-fl-1');
+    engine.sync(sc.sim, sc.session);
+    shell.refresh();
+    assert.ok(!target.classList.contains('hidden'), 'target HUD shows when focused on lz-fl-1');
+    const mode = target.dataset.mode;
+    assert.ok(mode === 'onscreen' || mode === 'offscreen', `target HUD enters a visible mode (${mode})`);
+    const reticle = target.querySelectorAll('.zads-target-reticle')[0];
+    const edge = target.querySelectorAll('.zads-target-edge')[0];
+    assert.ok(reticle && edge, 'target HUD carries both reticle and edge arrow');
+    if (mode === 'onscreen') {
+      assert.ok(!reticle.classList.contains('hidden') && edge.classList.contains('hidden'), 'reticle shown for on-screen target');
+    } else {
+      assert.ok(reticle.classList.contains('hidden') && !edge.classList.contains('hidden'), 'edge arrow shown for off-screen target');
+    }
+
+    const controlledId = controller.getUiState().controlledBodyId;
+    controller.setFocusBody(controlledId);
+    engine.sync(sc.sim, sc.session);
+    shell.refresh();
+    assert.ok(target.classList.contains('hidden'), 'target HUD hides when focused back on the controlled rocket');
+    assert.equal(target.dataset.mode, 'hidden');
+    assert.ok(!compass.classList.contains('hidden'), 'compass tape stays visible after returning focus');
+  } finally {
+    shell.destroy();
+    controller.dispose();
+    engine.dispose();
+  }
+  assert.equal(root.children.length, 0, 'minimal shell destroy clears the page');
+});
+
 // ---------------------------------------------------------------------------------------------------
 // 4. S20 carryover regression: no duplicate slide panels; string <select> values survive Save Part.
 

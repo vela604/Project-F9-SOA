@@ -792,11 +792,11 @@ export function createShowcaseStage({
       }
     }
     // Upper umbilical cradle arms reaching +Z to the centre core (x = 0).
-    box(tower, 0.9, 1.8, 6.8, mats.steel, -1.15, 58, 5.0, 'umbilical-cradle-arm');
-    box(tower, 0.9, 1.8, 6.8, mats.steel, 1.15, 58, 5.0, 'umbilical-cradle-arm');
-    box(tower, 3.4, 2.4, 1.2, mats.steelRaw, 0, 58, 8.2, 'umbilical-cradle-head');
-    box(tower, 2.0, 1.2, 1.8, mats.steelDark, 0, 58, 9.0, 'umbilical-plate');
-    box(tower, 1.0, 1.4, 6.0, mats.steelDark, 0, 44, 4.6, 'umbilical-swing-arm');
+    box(tower, 4.6, 2.2, 0.9, mats.steelRaw, 0, 58, 4.6, 'umbilical-cradle-head');
+    box(tower, 0.55, 1.6, 4.5, mats.steel, -2.10, 58, 3.95, 'umbilical-cradle-arm');
+    box(tower, 0.55, 1.6, 4.5, mats.steel, 2.10, 58, 3.95, 'umbilical-cradle-arm');
+    box(tower, 1.6, 1.2, 0.7, mats.steelDark, 0, 58, 5.35, 'umbilical-plate');
+    box(tower, 0.9, 1.2, 3.9, mats.steelDark, 0, 44, 3.70, 'umbilical-swing-arm');
     cyl(tower, 0.4, 0.4, 64, 10, mats.white, 1.55, 34, 0.9, 'service-pipe');
     cyl(tower, 0.32, 0.32, 60, 10, mats.steelRaw, -1.55, 32, 0.9, 'service-pipe');
     group.add(tower);
@@ -846,16 +846,17 @@ export function createShowcaseStage({
     const accessArm = new THREE.Group();
     accessArm.name = 'crew-access-arm';
     accessArm.position.set(0, 56, 0);
-    box(accessArm, 13.5, 1.8, 2.4, mats.white, -9.6, 0, 0, 'crew-access-arm-beam');
-    box(accessArm, 13.0, 0.4, 2.8, mats.steelWarm, -9.6, 1.05, 0, 'crew-access-arm-roof');
-    box(accessArm, 2.4, 2.0, 2.8, mats.steelDark, -3.6, 0, 0, 'crew-access-arm-hinge');
+    accessArm.rotation.y = -0.30;
+    box(accessArm, 10.5, 1.8, 2.4, mats.white, -8.2, 0, 0, 'crew-access-arm-beam');
+    box(accessArm, 10.0, 0.4, 2.8, mats.steelWarm, -8.2, 1.05, 0, 'crew-access-arm-roof');
+    box(accessArm, 2.4, 2.0, 2.8, mats.steelDark, -3.4, 0, 0, 'crew-access-arm-hinge');
     for (const sz of [-1.1, 1.1]) {
-      strut(accessArm, -3.4, 0.6, sz, -15.8, 0.6, sz, 0.22, mats.steelWarm, 'crew-access-arm-truss');
+      strut(accessArm, -3.4, 0.6, sz, -13.2, 0.6, sz, 0.22, mats.steelWarm, 'crew-access-arm-truss');
     }
     const whiteRoom = new THREE.Group();
     whiteRoom.name = 'white-room-bridge';
-    whiteRoom.position.set(-16.8, 0, 0);
-    whiteRoom.rotation.y = 0.62;
+    whiteRoom.position.set(-13.8, 0, 0);
+    whiteRoom.rotation.y = 0.42;
     box(whiteRoom, 3.8, 3.0, 4.0, mats.white, 0, 0.2, 0, 'white-room-body');
     box(whiteRoom, 3.4, 0.34, 3.6, mats.steelWarm, 0, 1.86, 0, 'white-room-roof');
     box(whiteRoom, 1.4, 2.2, 0.16, mats.steelDark, 0, -0.2, 2.04, 'white-room-door');
@@ -1821,23 +1822,6 @@ export function createShowcaseStage({
 
   const pad39ah = buildFalconPadGroup('pad-39a-h', true);
   attachVehicle(pad39ah.group, 'fh', 'low', pad39ah.deckTop);
-  // Tri-core structural cross-attach struts: center core (r = 1.83 m edges at x = ±1.83) to side
-  // boosters (r = 1.83 m edges at x = ±2.44, 4.27 m center spacing). Lower Octaweb mount and
-  // upper interstage-to-nosecone attach ring make the three cores read as one mated stack.
-  for (const side of [-1, 1]) {
-    for (const zOff of [-0.62, 0.62]) {
-      box(
-        pad39ah.group, 0.9, 0.34, 0.44, mats.steelDark,
-        side * 2.135, pad39ah.deckTop + 1.6, zOff, 'fh-cross-attach-strut',
-      );
-    }
-    for (const zOff of [-0.5, 0.5]) {
-      box(
-        pad39ah.group, 0.9, 0.28, 0.42, mats.steelWarm,
-        side * 2.135, pad39ah.deckTop + 42.5, zOff, 'fh-upper-attach-strut',
-      );
-    }
-  }
   bases.set('pad-39a-h', { ...pad39ah, rig: vehicleRigs[vehicleRigs.length - 1] ?? null });
   scene.add(pad39ah.group);
 
