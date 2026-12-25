@@ -20,7 +20,7 @@
 
 import { SIM_HZ } from '../config/constants.js';
 import {
-  ACTUATOR_SPECS,
+  getHardwareSnapshot,
   ENGINE_VISUAL_SPEC,
   FAIRING_SPEC,
   GRID_FIN_SPEC,
@@ -29,8 +29,9 @@ import {
 } from '../config/hardware-specs.js';
 
 /** Canonical deploy-demo sweep times in seconds (ZADS-2). */
+const INITIAL_ACTUATORS = getHardwareSnapshot().ACTUATOR_SPECS;
 export const COMPONENT_DEPLOY_SECONDS = Object.freeze({
-  gridFin: Number((1 / Math.max(ACTUATOR_SPECS.gridFinDeploy.maxRate, 1e-3)).toFixed(2)), // 4.55 s @ 0.22/s
+  gridFin: Number((1 / Math.max(INITIAL_ACTUATORS.gridFinDeploy.maxRate, 1e-3)).toFixed(2)), // 4.55 s @ 0.22/s
   landingLeg: 4.25,
   fairing: 3.2,
   aeroFlap: 2.4,

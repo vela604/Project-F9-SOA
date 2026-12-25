@@ -153,6 +153,7 @@ export class FeedSystem {
   #tanks = new Map();
   #engines = new Map();
   #routes = new Map();
+  #removedRoutes = new Map();
 
   /**
    * @param {{crossfeed?: boolean, tankApi?: object}} options  `tankApi` is a test seam; the
@@ -315,6 +316,40 @@ export class FeedSystem {
     if (crosses && !this.#crossfeed) fail('crossfeed_disabled', `route "${id}"`, 'crossfeed is disabled for this system (default); enable it explicitly');
     if (!crosses && crossfeed) fail('crossfeed_on_local_route', `route "${id}"`, 'crossfeed: true on a route inside one domain');
     this.#routes.set(id, Object.freeze({ id, tankId, engineId, component, crossfeed, priority }));
+  }
+
+  /** Remove one route by id. Returns true when a route was removed. */
+  removeRoute(id) {
+    if (typeof id !== 'string') fail('bad_id', 'route.id', `must be a string, got ${String(id)}`);
+    const route = this.#routes.get(id);
+    if (!route) return false;
+    this.#removedRoutes.set(id, route);
+    return this.#routes.delete(id);
+  }
+
+  /**
+   * ZADS-5D: remove every route whose tank and engine now live on different bodies.
+   * @param {Set<string>[]} partSets  one Set of part ids per body assembly
+   * @returns {string[]} sorted ids of the removed routes
+   */
+  severCrossBodyRoutes(partSets) {
+    if (!Array.isArray(partSets)) fail('bad_spec', 'severCrossBodyRoutes', 'partSets must be an array of Set<string>');
+    const owner = new Map();
+    partSets.forEach((set, index) => {
+      if (!(set instanceof Set)) fail('bad_spec', 'severCrossBodyRoutes', `partSets[${index}] must be a Set`);
+      for (const partId of set) if (typeof partId === 'string' && !owner.has(partId)) owner.set(partId, index);
+    });
+    const severed = [];
+    for (const route of [...this.#routes.values()]) {
+      const tankOwner = owner.get(route.tankId);
+      const engineOwner = owner.get(route.engineId);
+      if (tankOwner === undefined || engineOwner === undefined || tankOwner !== engineOwner) {
+        this.#removedRoutes.set(route.id, route);
+        this.#routes.delete(route.id);
+        severed.push(route.id);
+      }
+    }
+    return severed.sort(cmp);
   }
 
   /** How to invalidate the tank's mass: { assembly, partId } or { part }. */
@@ -581,6 +616,7 @@ export class FeedSystem {
     };
     return {
       tanks: [...this.#tanks.values()].sort((a, b) => cmp(a.id, b.id)).map((tank) => ({ id: tank.id, state: clone(tank.state) })),
+      activeRouteIds: [...this.#routes.keys()].sort(cmp),
     };
   }
 
@@ -599,7 +635,36 @@ export class FeedSystem {
       }
       pending.set(item.id, deepFreeze(JSON.parse(JSON.stringify(item.state))));
     }
+    let activeIds = null;
+    if (snap.activeRouteIds !== undefined) {
+      if (!Array.isArray(snap.activeRouteIds) || !snap.activeRouteIds.every((id) => typeof id === 'string')) {
+        fail('bad_snapshot', 'feed.activeRouteIds', 'must be an array of route id strings');
+      }
+      for (const id of snap.activeRouteIds) {
+        if (!this.#routes.has(id) && !this.#removedRoutes.has(id)) {
+          fail('bad_snapshot', 'feed.activeRouteIds', `no route "${id}"`);
+        }
+      }
+      activeIds = new Set(snap.activeRouteIds);
+    }
     this.#commit(pending);
+    if (activeIds !== null) {
+      // Bidirectional route reconciliation: restore archived routes needed by the snapshot and
+      // archive currently-active routes that the snapshot did not have (post-staging rewind).
+      for (const id of [...this.#routes.keys()]) {
+        if (!activeIds.has(id)) {
+          this.#removedRoutes.set(id, this.#routes.get(id));
+          this.#routes.delete(id);
+        }
+      }
+      for (const id of activeIds) {
+        if (this.#routes.has(id)) continue;
+        const route = this.#removedRoutes.get(id);
+        if (!route) fail('bad_snapshot', 'feed.activeRouteIds', `no route "${id}"`);
+        this.#removedRoutes.delete(id);
+        this.#routes.set(id, route);
+      }
+    }
     return this;
   }
 

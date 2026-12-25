@@ -15,11 +15,11 @@ import { getComponentsByCategory, commitComponentFieldUpdates, resetHardwareOver
 import { listMaterials } from '../../parts/materials.js';
 import { listPropellants } from '../../parts/propellants.js';
 import {
-  ACTUATOR_SPECS,
   FAIRING_SPEC,
   GRID_FIN_SPEC,
   INTERSTAGE_SPEC,
   LANDING_LEG_SPEC,
+  getHardwareSnapshot,
 } from '../../config/hardware-specs.js';
 
 const SLIDES = Object.freeze(['families', 'stack', 'payloads', 'missions', 'parts']);
@@ -634,6 +634,7 @@ export function mountFleetPage({
 
   /** Snapshot the live SSOT in the same shape stored on every family member. */
   function liveSpecsSnapshot() {
+    const liveActuators = getHardwareSnapshot().ACTUATOR_SPECS;
     return {
       gridFin: {
         spanM: GRID_FIN_SPEC.spanM,
@@ -641,13 +642,13 @@ export function mountFleetPage({
         depthM: GRID_FIN_SPEC.depthM,
         seamOffsetZ: GRID_FIN_SPEC.seamOffsetZ,
         stowedDragFactor: GRID_FIN_SPEC.stowedDragFactor,
-        maxRate: ACTUATOR_SPECS.gridFinDeploy.maxRate,
+        maxRate: liveActuators.gridFinDeploy.maxRate,
       },
       landingLeg: {
         minCowlingLengthM: LANDING_LEG_SPEC.minCowlingLengthM,
         pistonHullFraction: LANDING_LEG_SPEC.pistonHullFraction,
         pistonLegTipFraction: LANDING_LEG_SPEC.pistonLegTipFraction,
-        maxRate: ACTUATOR_SPECS.legDeploy.maxRate,
+        maxRate: liveActuators.legDeploy.maxRate,
       },
       interstage: {
         visualMinLengthM: INTERSTAGE_SPEC.visualMinLengthM,
@@ -1128,7 +1129,7 @@ export function mountFleetPage({
       try {
         familyStore.updateMember(member.id, patch);
         memberMode = 'detail';
-        flash('member saved — live SSOT applied to physics + 3D', 'accent');
+        flash('member saved to local fleet preview (base sim vehicle JSON unchanged)', 'accent');
         renderSlide('families');
       } catch (error) {
         flash(`save failed: ${error.message}`, 'danger');

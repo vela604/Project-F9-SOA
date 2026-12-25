@@ -110,16 +110,18 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     detailLevel: qualityState.detailLevel,
     textureSize: qualityState.textureSize,
   });
+  vehicles.setShadows(Boolean(qualityState.shadows));
   const plumes = createPlumeManager({
     THREE,
     segments: qualityState.rocketSegments,
     machDiamonds: qualityState.machDiamonds,
   });
+  const resolvedEphemeris = ephemeris ?? createEphemeris();
   const earthSky = createEarthSky({
     THREE,
     scene,
     quality: qualityState,
-    ephemeris: ephemeris ?? createEphemeris(),
+    ephemeris: resolvedEphemeris,
     sites,
     earthTextureUrl,
     earthNightUrl,
@@ -134,6 +136,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   const cameraState = cameraRig.state;
   let focusBodyId = null;
   let lastStats = { bodiesRendered: 0, meshCount: 0 };
+  let contextLost = false;
 
   function applyRendererQuality() {
     renderer.setPixelRatio(Math.min(pixelRatio(), qualityState.pixelRatioCap));
@@ -141,6 +144,33 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     if (renderer.shadowMap && THREE.PCFSoftShadowMap !== undefined) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     if (THREE.ACESFilmicToneMapping !== undefined) renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = qualityState.exposure;
+  }
+
+  const onContextLost = (event) => {
+    event?.preventDefault?.();
+    contextLost = true;
+  };
+  const onContextRestored = () => {
+    contextLost = false;
+    applyRendererQuality();
+  };
+  if (canvas?.addEventListener) {
+    canvas.addEventListener('webglcontextlost', onContextLost, false);
+    canvas.addEventListener('webglcontextrestored', onContextRestored, false);
+  }
+
+  function currentCameraAltitudeM() {
+    const o = origin.origin;
+    const p = camera.position;
+    const camEciX = o[0] + p.x;
+    const camEciY = o[1] - p.z;
+    const camEciZ = o[2] + p.y;
+    return Math.hypot(camEciX, camEciY, camEciZ) - EARTH.a;
+  }
+
+  function renderFrame() {
+    if (contextLost) return;
+    renderer.render(scene, camera);
   }
 
   function focusBody(sim) {
@@ -180,7 +210,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     const planetMode = planetView.viewMode === 'planet';
     if (!body) {
       applyLayerVisibility(planetMode);
-      renderer.render(scene, camera);
+      renderFrame();
       return getStats();
     }
     origin.setOrigin(body.r);
@@ -189,20 +219,22 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
       // Lightweight planet fast-path: skip heavy vehicle/plume/scenery/overlay updates and shadow
       // maps while still refreshing the globe, cameras, orbital paths, markers and body blips.
       lastStats = { bodiesRendered: sim.state.bodies.size, meshCount: 0 };
-      earthSky.update(sim, body, origin);
       cameraRig.update(sim, body);
+      const cameraAltitudeM = currentCameraAltitudeM();
+      earthSky.update(sim, body, origin, { planetMode: true, cameraAltitudeM });
       planetView.update(sim, body, origin, cameraRig.distance);
-      renderer.render(scene, camera);
+      renderFrame();
       return getStats();
     }
     lastStats = vehicles.sync(sim, session, origin);
     plumes.sync(sim, session, vehicles);
-    const skyState = earthSky.update(sim, body, origin);
-    scenery.update(sim, body, origin, { dayFactor: skyState?.dayFactor });
-    overlaysMgr.update({ body, session, origin });
     cameraRig.update(sim, body);
+    const cameraAltitudeM = currentCameraAltitudeM();
+    const skyState = earthSky.update(sim, body, origin, { planetMode: false, cameraAltitudeM });
+    scenery.update(sim, body, origin, { dayFactor: skyState?.dayFactor });
+    overlaysMgr.update({ sim, body, session, origin });
     planetView.update(sim, body, origin, cameraRig.distance);
-    renderer.render(scene, camera);
+    renderFrame();
     return getStats();
   }
 
@@ -220,6 +252,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     scenery.setQuality(qualityState);
     vehicles.setWireframe(Boolean(overlaysMgr.flags.wireframe));
     vehicles.setDetailLevel(qualityState);
+    vehicles.setShadows(Boolean(qualityState.shadows));
     return qualityState;
   }
 
@@ -310,6 +343,10 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   }
 
   function dispose() {
+    if (canvas?.removeEventListener) {
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
+    }
     cameraRig.dispose();
     planetView.dispose();
     scenery.dispose();
@@ -329,11 +366,13 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     vehicles,
     plumes,
     earthSky,
+    ephemeris: resolvedEphemeris,
     overlays: overlaysMgr,
     cameraRig,
     planetView,
     scenery,
     get quality() { return qualityState; },
+    get contextLost() { return contextLost; },
     cameraState,
     sync,
     setFocusBody,

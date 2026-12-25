@@ -54,7 +54,7 @@
     import { createScenario } from '../src/sim/scenarios.js';
     import { createSitesRegistry } from '../src/world/sites.js';
     import { loadSitesData } from '../src/world/sites-store.js';
-    import { createEphemeris } from '../src/world/ephemeris.js';
+    import { createEphemeris, julianDate } from '../src/world/ephemeris.js';
     import { createRenderEngine } from '../src/render/scene.js';
     import { createPanelRegistry } from '../src/ui/panel-registry.js';
     import { registerDefaultPanels } from '../src/ui/panels/index.js';
@@ -90,7 +90,7 @@
     ]);
     const data = { vehicles, structures: structuresFile.parts };
     const sites = createSitesRegistry(loadSitesData(sitesFile, safeStorage));
-    const ephemeris = createEphemeris();
+    const ephemeris = createEphemeris({ jd0: julianDate(2026, 6, 21, 15, 0, 0) });
 
     let engine;
     try {
@@ -113,7 +113,7 @@
 
     if (launch === '1') {
       const handoff = loadLaunchHandoff(safeStorage);
-      controller = createControllerFromHandoff(handoff, { sites, renderEngine: engine });
+      controller = createControllerFromHandoff(handoff, { sites, renderEngine: engine, ephemeris });
       registry = registerDefaultPanels(createPanelRegistry());
       layout = createLayoutManager(registry, { storage: safeStorage, mobileBreakpointPx: 900 });
       layout.setViewportWidth(window.innerWidth);
@@ -123,7 +123,7 @@
       engine.sync(controller.sim, controller.session);
       shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });
     } else {
-      scenario = createScenario('pad-ready', { data, sites, vehicleId: 'f9b5' });
+      scenario = createScenario('pad-ready', { data, sites, vehicleId: 'f9b5', ephemeris });
       controller = createMissionController({ scenario, data, sites, renderEngine: engine });
       registry = registerDefaultPanels(createPanelRegistry());
       layout = createLayoutManager(registry, { storage: safeStorage, mobileBreakpointPx: 900 });
@@ -142,10 +142,18 @@
     window.addEventListener('resize', resize);
     resize();
 
-    let last = performance.now();
+    let lastFrameMs = performance.now();
+    document.addEventListener('visibilitychange', () => {
+      lastFrameMs = performance.now();
+    });
     function frame(now) {
-      const dt = Math.min(0.25, Math.max(0, (now - last) / 1000));
-      last = now;
+      if (document.hidden) {
+        lastFrameMs = now;
+        requestAnimationFrame(frame);
+        return;
+      }
+      const dt = Math.min(0.25, Math.max(0, (now - lastFrameMs) / 1000));
+      lastFrameMs = now;
       try {
         controller.advanceFrame(dt, { sync: false });
         engine.sync(controller.sim, controller.session);

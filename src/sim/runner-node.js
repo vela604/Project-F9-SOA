@@ -217,3 +217,5 @@ if (isMain()) {
     process.exitCode = 1;
   }
 }
+
+export { runBatch } from './batch-node.js';

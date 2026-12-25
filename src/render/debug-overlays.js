@@ -85,14 +85,17 @@ export function createDebugOverlays({ THREE, scene } = {}) {
   const _quaternion = new Float64Array(4);
   const _dir = new Float64Array(3);
   const _axis = new Float64Array(3);
+  const _bodyZ = Float64Array.of(0, 0, 1);
   const _dirThree = new THREE.Vector3(0, 1, 0);
+  let thrustAvailable = false;
+  let aeroAvailable = false;
 
   function applyVisibility() {
     com.visible = flags.comMarker;
     axes.visible = flags.bodyAxes;
     velocity.visible = flags.velocityVector;
-    thrust.visible = flags.thrustVector;
-    aero.visible = flags.aeroVector;
+    thrust.visible = flags.thrustVector && thrustAvailable;
+    aero.visible = flags.aeroVector && aeroAvailable;
   }
 
   function setDirection(arrow, out, eciVector, origin) {
@@ -106,8 +109,10 @@ export function createDebugOverlays({ THREE, scene } = {}) {
   }
 
   /** Refresh the overlays from the focus body. */
-  function update({ body, session, origin } = {}) {
+  function update({ sim, body, session, origin } = {}) {
     if (!body || !origin) {
+      thrustAvailable = false;
+      aeroAvailable = false;
       applyVisibility();
       return { ...flags };
     }
@@ -121,21 +126,42 @@ export function createDebugOverlays({ THREE, scene } = {}) {
     // Velocity: inertial velocity.
     if (flags.velocityVector) setDirection(velocity, _dir, body.v, origin);
 
-    // Thrust: body +Z mapped into ECI, drawn from the body origin.
+    // Thrust: actual gimbaled ECI thrust force recorded by the force assembler.
+    thrustAvailable = false;
     if (flags.thrustVector) {
-      quat.rotate(_axis, body.q, Float64Array.of(0, 0, 1));
-      const anyEngine = session?.engineState && session.controls
-        ? [...session.controls.keys()].some((id) => (session.engineState(id)?.massFlowFraction ?? 0) > 0)
-        : true;
-      if (anyEngine) setDirection(thrust, _dir, _axis, origin);
+      const thrustMap = sim?.lastThrustEci;
+      if (typeof thrustMap?.get === 'function') {
+        const forceEci = thrustMap.get(body.id);
+        if (forceEci) {
+          const magnitude = Math.hypot(forceEci[0], forceEci[1], forceEci[2]);
+          if (magnitude >= 1) thrustAvailable = setDirection(thrust, _dir, forceEci, origin);
+        }
+      } else {
+        // Fallback only when the simulation force map is unavailable (standalone overlays).
+        quat.rotate(_axis, body.q, _bodyZ);
+        const anyEngine = session?.engineState && session.controls
+          ? [...session.controls.keys()].some((id) => (session.engineState(id)?.massFlowFraction ?? 0) > 0)
+          : true;
+        if (anyEngine) thrustAvailable = setDirection(thrust, _dir, _axis, origin);
+      }
     }
 
-    // Aero force: opposite the inertial velocity direction (drag-dominated).
+    // Aero force: actual ECI aerodynamic force recorded by the force assembler.
+    aeroAvailable = false;
     if (flags.aeroVector) {
-      _axis[0] = -body.v[0];
-      _axis[1] = -body.v[1];
-      _axis[2] = -body.v[2];
-      setDirection(aero, _dir, _axis, origin);
+      const aeroMap = sim?.lastAeroEci;
+      if (typeof aeroMap?.get === 'function') {
+        const forceEci = aeroMap.get(body.id);
+        if (forceEci) {
+          const magnitude = Math.hypot(forceEci[0], forceEci[1], forceEci[2]);
+          if (magnitude >= 1) aeroAvailable = setDirection(aero, _dir, forceEci, origin);
+        }
+      } else {
+        _axis[0] = -body.v[0];
+        _axis[1] = -body.v[1];
+        _axis[2] = -body.v[2];
+        aeroAvailable = setDirection(aero, _dir, _axis, origin);
+      }
     }
 
     applyVisibility();

@@ -123,9 +123,47 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
   const _north = new Float64Array(3);
   const _up = new Float64Array(3);
 
+  const materialCache = new Map();
+  const floodlightMatCache = new Map();
+
+  function floodlightMaterials(color) {
+    const key = String(color);
+    let pair = floodlightMatCache.get(key);
+    if (!pair) {
+      const bulbMat = new THREE.MeshStandardMaterial({
+        color, emissive: color, emissiveIntensity: 0.08, roughness: 0.28, metalness: 0.05,
+      });
+      materials.push(bulbMat);
+      let haloMat = null;
+      if (typeof THREE.MeshBasicMaterial === 'function') {
+        haloMat = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.2,
+          blending: THREE.AdditiveBlending !== undefined ? THREE.AdditiveBlending : 1,
+          depthWrite: false,
+        });
+        materials.push(haloMat);
+      }
+      pair = { bulbMat, haloMat };
+      floodlightMatCache.set(key, pair);
+    }
+    return pair;
+  }
+
   function material(color, extra = {}) {
-    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: 0.12, ...extra });
-    materials.push(mat);
+    const roughness = extra.roughness ?? 0.78;
+    const metalness = extra.metalness ?? 0.12;
+    const emissive = extra.emissive ?? 0;
+    const emissiveIntensity = extra.emissiveIntensity ?? 0;
+    const mapKey = extra.map ? 'concrete' : 'none';
+    const key = `${color}|${roughness}|${metalness}|${emissive}|${emissiveIntensity}|${mapKey}`;
+    let mat = materialCache.get(key);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: 0.12, ...extra });
+      materialCache.set(key, mat);
+      materials.push(mat);
+    }
     return mat;
   }
 
@@ -203,13 +241,9 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
         housing.rotation.y = Math.atan2(aimX - x, aimZ - z);
       }
     }
-    const bulbMat = new THREE.MeshStandardMaterial({
-      color, emissive: color, emissiveIntensity: 0.08, roughness: 0.28, metalness: 0.05,
-    });
-    materials.push(bulbMat);
+    const { bulbMat, haloMat } = floodlightMaterials(color);
     let bulb = null;
     let halo = null;
-    let haloMat = null;
     if (THREE.SphereGeometry) {
       bulb = new THREE.Mesh(new THREE.SphereGeometry(bulbRadius, 10, 8), bulbMat);
       bulb.name = 'floodlight-bulb';
@@ -218,15 +252,7 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
       bulb.castShadow = false;
       bulb.receiveShadow = false;
       parent.add(bulb);
-      if (typeof THREE.MeshBasicMaterial === 'function') {
-        haloMat = new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.2,
-          blending: THREE.AdditiveBlending !== undefined ? THREE.AdditiveBlending : 1,
-          depthWrite: false,
-        });
-        materials.push(haloMat);
+      if (haloMat) {
         halo = new THREE.Mesh(new THREE.SphereGeometry(bulbRadius * 1.8, 10, 8), haloMat);
         halo.name = 'floodlight-halo';
         geometries.push(halo.geometry);
@@ -276,8 +302,9 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     return fixture;
   }
 
-  function applyEntryLights(entry, nightFactor, active) {
+  function applyEntryLights(entry, nightFactor, active, allowShadow = false) {
     let activeCount = 0;
+    let shadowUsed = false;
     for (const fixture of entry.lights ?? []) {
       if (!fixture) continue;
       if (active) activeCount += 1;
@@ -288,7 +315,11 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
       if (fixture.light) {
         fixture.light.intensity = active ? fixture.baseIntensity * nightFactor : 0;
         if ('castShadow' in fixture.light) {
-          fixture.light.castShadow = Boolean(active && shadowsEnabled && fixture.castShadow && nightFactor > 0.15);
+          const shadowFixture = Boolean(
+            allowShadow && active && shadowsEnabled && fixture.castShadow && nightFactor > 0.15 && !shadowUsed,
+          );
+          if (shadowFixture) shadowUsed = true;
+          fixture.light.castShadow = shadowFixture;
         }
         if ('visible' in fixture.light) fixture.light.visible = active;
       }
@@ -927,6 +958,9 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     const theta = earthRotationAngle(tick, sim?.state?.theta0 ?? 0);
     let activeSites = 0;
     let activeLights = 0;
+    const litEntries = [];
+    let nearestNightEntry = null;
+    let nearestNightDist = Infinity;
     for (const entry of entries) {
       if (!entry.group.visible) continue;
       siteEciPosition(_siteEci, entry.site.frame, theta);
@@ -935,8 +969,15 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
       orientGroup(entry.group, entry.site, theta, origin);
       const dist = Math.hypot(_siteRender[0], _siteRender[1], _siteRender[2]);
       const lightsActive = nightFactor > 0.02 && dist < 12000;
-      activeLights += applyEntryLights(entry, nightFactor, lightsActive);
+      if (lightsActive && dist < nearestNightDist) {
+        nearestNightDist = dist;
+        nearestNightEntry = entry;
+      }
+      litEntries.push({ entry, lightsActive });
       activeSites += 1;
+    }
+    for (const { entry, lightsActive } of litEntries) {
+      activeLights += applyEntryLights(entry, nightFactor, lightsActive, entry === nearestNightEntry);
     }
     return {
       visible: true, activeSites, showoffVehicles: Boolean(opts.showoffVehicles),
@@ -987,6 +1028,8 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     concreteTex?.dispose?.();
     geometries.length = 0;
     materials.length = 0;
+    materialCache.clear();
+    floodlightMatCache.clear();
     entries.length = 0;
   }
 

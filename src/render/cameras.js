@@ -13,7 +13,7 @@
  * top-level `three` import and stays headless-testable.
  */
 
-import { EARTH, SECONDS } from '../config/constants.js';
+import { EARTH } from '../config/constants.js';
 import { INTERSTAGE_SPEC } from '../config/hardware-specs.js';
 import { DEG } from '../config/units.js';
 import { earthRotationAngle, siteEciPosition, siteToEci } from '../frames/frames.js';
@@ -144,6 +144,9 @@ export function createCameraRig({
     pitch: clamp(pitch, -1.45, 1.45),
     distance: clamp(distance, localLimits().minM, localLimits().maxM),
   };
+  let lastLocalDistance = state.distance;
+  let cinematicAngle = 0;
+  let lastCinematicMs = null;
 
   const freePos = new Float64Array(3);
   let freeInitialized = false;
@@ -166,8 +169,19 @@ export function createCameraRig({
 
   function setViewMode(next) {
     if (!isValidViewMode(next)) throw new RangeError(`cameraRig.setViewMode: unknown view mode "${String(next)}"`);
-    viewMode = next;
-    clampDistance(state.distance);
+    if (next === viewMode) {
+      clampDistance(state.distance);
+      return viewMode;
+    }
+    if (next === 'planet') {
+      if (viewMode === 'local') lastLocalDistance = state.distance;
+      viewMode = 'planet';
+      if (state.distance < 1e6) clampDistance(PLANET_ZOOM.defaultM);
+      else clampDistance(state.distance);
+    } else {
+      viewMode = 'local';
+      clampDistance(lastLocalDistance);
+    }
     return viewMode;
   }
 
@@ -261,13 +275,31 @@ export function createCameraRig({
     lookAtTarget();
   }
 
-  /** Ground station nearest the target (launch pads, landing zones, droneship). */
+  /** True when the straight line from a ground site to the target clears Earth's limb. */
+  function hasLineOfSight(siteEci, targetEci) {
+    const ax = siteEci[0];
+    const ay = siteEci[1];
+    const az = siteEci[2];
+    const bx = targetEci[0] - ax;
+    const by = targetEci[1] - ay;
+    const bz = targetEci[2] - az;
+    const len2 = bx * bx + by * by + bz * bz;
+    let t = len2 > 0 ? -(ax * bx + ay * by + az * bz) / len2 : 0;
+    t = clamp(t, 0, 1);
+    const cx = ax + bx * t;
+    const cy = ay + by * t;
+    const cz = az + bz * t;
+    return Math.hypot(cx, cy, cz) >= EARTH.b;
+  }
+
+  /** Ground station nearest the target with clear line-of-sight (launch pads, landing zones, droneship). */
   function nearestGroundSite(theta) {
     const candidates = groundSiteCandidates(sites);
     let best = null;
     let bestDistance = Infinity;
     for (const site of candidates) {
       siteEciPosition(_siteEci, site.frame, theta);
+      if (!hasLineOfSight(_siteEci, _root)) continue;
       const dx = _siteEci[0] - _root[0];
       const dy = _siteEci[1] - _root[1];
       const dz = _siteEci[2] - _root[2];
@@ -458,9 +490,18 @@ export function createCameraRig({
 
       case 'cinematic': {
         applyFov(46);
-        const t = SECONDS(sim.state.tick ?? 0);
-        const cinematicYaw = state.yaw + 0.08 * t;
-        const cinematicPitch = clamp(state.pitch + 0.06 * Math.sin(0.05 * t), -1.45, 1.45);
+        const nowMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+          ? performance.now()
+          : Date.now();
+        let dt = 1 / 60;
+        if (lastCinematicMs !== null) {
+          const elapsed = (nowMs - lastCinematicMs) / 1000;
+          dt = elapsed > 0 ? Math.min(0.1, elapsed) : 1 / 60;
+        }
+        lastCinematicMs = nowMs;
+        cinematicAngle += 0.12 * dt;
+        const cinematicYaw = state.yaw + cinematicAngle;
+        const cinematicPitch = clamp(state.pitch + 0.06 * Math.sin(cinematicAngle * 0.5), -1.45, 1.45);
         const cinematicDistance = clamp(state.distance, 20, 400);
         localOrbit(_target, cinematicDistance, cinematicYaw, cinematicPitch);
         break;

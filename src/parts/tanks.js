@@ -108,6 +108,7 @@ import {
 const COMPONENTS = Object.freeze(['fuel', 'oxidizer']);
 const LIQUID_PHASE = 'liquid';
 const GAS_PHASE = 'gas';
+const ULLAGE_MODES = Object.freeze(['ambient', 'copv-stored', 'autogenous']);
 
 // Validity limits of the theories used (dimensionless, conventional engineering bounds).
 const THIN_SHELL_LIMIT = 0.1; // t / smallest radius of curvature: shell membrane theory
@@ -137,6 +138,8 @@ export const TANK_PARAMS = defineSchema({
   minimumWallThickness: { unit: 'm', display: 'mm', min: 0, max: 0.05, default: 0.002, label: 'Minimum gauge thickness' },
   baffleThickness: { unit: 'm', display: 'mm', min: 0, max: 0.05, default: 0.004, label: 'Baffle plate thickness', description: '0 means no baffles may be specified' },
   bulkheadPlateCoefficient: { unit: '-', min: 0.75, max: 1.5, default: 1.2375, label: 'Flat bulkhead plate stress coefficient', description: 'beta in sigma = beta p (r/t)^2: 0.75 clamped edge, 1.2375 simply supported (nu = 0.3, conservative)' },
+  hydrostaticAccelMps2: { unit: 'm/s2', min: 0, max: 100, default: 0, label: 'Design axial acceleration for hydrostatic head' },
+  rollCouplingFraction: { unit: '-', min: 0, max: 1, default: 1, label: 'Effective liquid rigid-roll inertia fraction' },
 });
 
 function text(value, name) {
@@ -270,10 +273,13 @@ function requireThickness(thickness, segment, id) {
 }
 
 /** Barrel membrane sizing: hoop stress governs, t = p r / sigma_allow * SF (Plan §5). */
-function sizeBarrel({ params, allowable, id }) {
-  const membrane = (params.meop * params.outerRadius * params.wallSafetyFactor) / allowable.stressPa;
+function sizeBarrel({ params, allowable, propellant, contents, id }) {
+  const liquidDensity = componentDensity(propellant, contents[0].component, id);
+  const hydrostaticPa = 0.5 * liquidDensity * params.hydrostaticAccelMps2 * params.barrelLength;
+  const designPressurePa = params.meop + hydrostaticPa;
+  const membrane = (designPressurePa * params.outerRadius * params.wallSafetyFactor) / allowable.stressPa;
   const thickness = requireThickness(Math.max(membrane, params.minimumWallThickness), 'barrel', id);
-  const hoopStressPa = (params.meop * params.outerRadius) / thickness;
+  const hoopStressPa = (designPressurePa * params.outerRadius) / thickness;
   const ratio = thickness / params.outerRadius;
   const within = ratio <= THIN_SHELL_LIMIT;
   return Object.freeze({
@@ -287,6 +293,8 @@ function sizeBarrel({ params, allowable, id }) {
     hoopStressPa,
     axialStressPa: hoopStressPa / 2,
     vonMisesStressPa: (Math.sqrt(3) / 2) * hoopStressPa,
+    designPressurePa,
+    hydrostaticPa,
     thinWall: Object.freeze({ ratio, limit: THIN_SHELL_LIMIT, within }),
   });
 }
@@ -447,8 +455,8 @@ function sizeFlatBulkhead({ id, params, allowable, radius, segment }) {
   });
 }
 
-function sizeWall({ params, allowable, id }) {
-  const barrel = sizeBarrel({ params, allowable, id });
+function sizeWall({ params, allowable, propellant, contents, id }) {
+  const barrel = sizeBarrel({ params, allowable, propellant, contents, id });
   const radius = params.outerRadius;
   const plateRadius = radius - barrel.thickness;
   if (!(plateRadius > 0)) {
@@ -786,12 +794,22 @@ function resolveUllage(spec, meop, id) {
       `tank "${id}".ullage.pressure: ${pressurePa} Pa exceeds ${meop > 0 ? `the tank MEOP ${meop} Pa` : `ambient ${limit} Pa (meop is 0, a vented tank)`} the walls were sized for; raise params.meop or lower the ullage pressure`,
     );
   }
+  const mode = spec.mode ?? 'ambient';
+  if (!ULLAGE_MODES.includes(mode)) {
+    throw new RangeError(`tank "${id}".ullage.mode: must be one of ${ULLAGE_MODES.join(', ')}, got ${String(mode)}`);
+  }
+  const copvStationFraction = spec.copvStationFraction ?? 0.5;
+  if (typeof copvStationFraction !== 'number' || !Number.isFinite(copvStationFraction) || copvStationFraction < 0 || copvStationFraction > 1) {
+    throw new RangeError(`tank "${id}".ullage.copvStationFraction: must be a finite number in [0, 1], got ${copvStationFraction}`);
+  }
   return Object.freeze({
     gasId,
     component,
     pressurePa,
     temperatureK,
     density: gasDensityKgM3(component, pressurePa, temperatureK),
+    mode,
+    copvStationFraction,
   });
 }
 
@@ -890,6 +908,10 @@ function stateFromVolumes(tank, volumes) {
     const zTo = zAtFluidVolume(inner, baffles, availableVolume, target);
     if (!(zTo > cursor)) continue;
     const properties = fluidPropertiesBetween(inner, baffles, density, cursor, zTo);
+    const rollFrac = tank.params.rollCouplingFraction;
+    const layerInertia = rollFrac === 1
+      ? properties.inertia
+      : Object.freeze({ Ixx: properties.inertia.Ixx, Iyy: properties.inertia.Iyy, Izz: properties.inertia.Izz * rollFrac });
     layers.push(Object.freeze({
       component: entry.component,
       volume: properties.volume,
@@ -898,7 +920,7 @@ function stateFromVolumes(tank, volumes) {
       zFrom: cursor,
       zTo,
       centroidZ: properties.centroidZ,
-      inertia: properties.inertia,
+      inertia: layerInertia,
     }));
     liquidVolume += properties.volume;
     cursor = zTo;
@@ -917,6 +939,16 @@ function stateFromVolumes(tank, volumes) {
     else oxidizerMass += layer.mass;
   }
   const ullageMass = ullageProperties ? ullageProperties.mass : 0;
+  const ullageMode = tank.ullage.mode;
+  const copvGasRemainingKg = ullageMode === 'copv-stored'
+    ? Math.max(0, tank.copvSupplyMassKg - ullageMass)
+    : 0;
+  const copvStationZ = inner.zMin + tank.ullage.copvStationFraction * (inner.zMax - inner.zMin);
+  const ullageExtras = ullageMode === 'copv-stored'
+    ? { mode: ullageMode, copvGasRemainingKg, copvStationZ }
+    : ullageMode === 'autogenous'
+      ? { mode: ullageMode, autogenousGasKg: ullageMass }
+      : {};
 
   return Object.freeze({
     fillFraction: liquidVolume / availableVolume,
@@ -940,8 +972,9 @@ function stateFromVolumes(tank, volumes) {
       zFrom: cursor,
       centroidZ: ullageProperties ? ullageProperties.centroidZ : cursor,
       inertia: ullageProperties ? ullageProperties.inertia : Object.freeze({ Ixx: 0, Iyy: 0, Izz: 0 }),
+      ...ullageExtras,
     }),
-    mass: fuelMass + oxidizerMass + ullageMass,
+    mass: fuelMass + oxidizerMass + ullageMass + copvGasRemainingKg,
   });
 }
 
@@ -960,13 +993,14 @@ export function createTank(spec) {
   const contents = resolveContents(spec.contents, propellant, id);
   const storageTemperatureK = propellant[contents[0].component]?.storageTemperatureK;
   const allowable = designAllowable(params, material, spec.allowableStressPa, id, storageTemperatureK);
-  const wall = sizeWall({ params, allowable, id });
+  const wall = sizeWall({ params, allowable, propellant, contents, id });
   const geometry = buildGeometry({ params, wall, id });
   const baffles = buildBaffles({ specs: spec.baffles, thickness: params.baffleThickness, inner: geometry.inner, id });
   const capacity = capacityOf(geometry.inner, baffles, id);
   const pieces = structurePieces({ geometry, baffles, material, id });
   const dry = combineMassProperties(pieces.map((piece) => ({ ...piece.properties, volume: piece.volume })));
   const ullage = resolveUllage(spec.ullage, params.meop, id);
+  const copvSupplyMassKg = ullage.mode === 'copv-stored' ? ullage.density * capacity.availableVolume : 0;
 
   const defaultFillFraction = spec.defaultFillFraction === undefined ? 1 : spec.defaultFillFraction;
   if (typeof defaultFillFraction !== 'number' || !Number.isFinite(defaultFillFraction) || defaultFillFraction < 0 || defaultFillFraction > 1) {
@@ -989,6 +1023,7 @@ export function createTank(spec) {
     capacity,
     pieces,
     dry,
+    copvSupplyMassKg,
     warnings: Object.freeze(warnings),
     defaultFillFraction,
   });
@@ -1053,5 +1088,14 @@ export function tankMassProperties(tank, state) {
   const items = [{ mass: tank.dry.mass, centroidZ: tank.dry.centroidZ, inertia: tank.dry.inertia }];
   for (const layer of state.layers) items.push({ mass: layer.mass, centroidZ: layer.centroidZ, inertia: layer.inertia });
   if (state.ullage.mass > 0) items.push({ mass: state.ullage.mass, centroidZ: state.ullage.centroidZ, inertia: state.ullage.inertia });
+  const copvKg = state.ullage.copvGasRemainingKg;
+  if (copvKg > 0) {
+    const sphereI = 0.4 * copvKg * 0.3 * 0.3;
+    items.push({
+      mass: copvKg,
+      centroidZ: state.ullage.copvStationZ,
+      inertia: { Ixx: sphereI, Iyy: sphereI, Izz: sphereI },
+    });
+  }
   return combineMassProperties(items);
 }

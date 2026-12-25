@@ -42,7 +42,7 @@ export function validateBodyId(id) {
 export function createSimState({ tick = 0, theta0 = 0 } = {}) {
   if (!Number.isSafeInteger(tick)) fail('bad_tick', `tick must be a safe integer, got ${tick}`);
   if (!Number.isFinite(theta0)) fail('bad_theta0', `theta0 must be finite, got ${theta0}`);
-  return { tick, theta0, bodies: new Map() };
+  return { tick, theta0, bodies: new Map(), groundState: null };
 }
 
 export const simTime = (state) => SECONDS(state.tick);
@@ -209,5 +209,139 @@ export function hashState(state) {
     for (let i = 0; i < 3; i += 1) mixNumber(lanes, b.comRoot[i]);
     for (let i = 0; i < 9; i += 1) mixNumber(lanes, b.inertia[i]);
   }
+  return lanes.map((l) => l.toString(16).padStart(8, '0')).join('');
+}
+
+
+/**
+ * Feed any JSON-like value into the 64-bit FNV-1a lanes used by hashState / hashFullState.
+ * Object keys are visited in sorted code-unit order; -0 folds to +0; numbers hash by IEEE-754 bits.
+ */
+export function mixCanonicalValue(lanes, value) {
+  if (value === null || value === undefined) { mix(lanes, 0x01); return; }
+  if (typeof value === 'boolean') { mix(lanes, value ? 0x02 : 0x03); return; }
+  if (typeof value === 'number') {
+    mix(lanes, 0x04);
+    if (Number.isFinite(value)) mixNumber(lanes, value);
+    else mix(lanes, 0x05);
+    return;
+  }
+  if (typeof value === 'string') { mix(lanes, 0x06); mixString(lanes, value); return; }
+  if (Array.isArray(value)) {
+    mix(lanes, 0x07);
+    mix(lanes, value.length);
+    for (const item of value) mixCanonicalValue(lanes, item);
+    return;
+  }
+  if (typeof value === 'object') {
+    mix(lanes, 0x08);
+    const keys = Object.keys(value).sort();
+    mix(lanes, keys.length);
+    for (const key of keys) {
+      mixString(lanes, key);
+      mixCanonicalValue(lanes, value[key]);
+    }
+    return;
+  }
+  mix(lanes, 0x09);
+  mixString(lanes, String(value));
+}
+
+const canonicalObject = (value) => JSON.parse(JSON.stringify(value));
+
+/**
+ * ZADS-5D (D1): deterministic full-state digest covering everything outside `sim.state` that
+ * changes the future trajectory: session control/gimbal state, engine delivery, feed tanks and
+ * routes, hardware actuators/RCS propellant, contact tracker, event latches, bus queue and the
+ * run manifest hash. `hashState(sim.state)` remains the canonical body-state-only digest.
+ */
+export function hashFullState(session, manifest = null) {
+  if (!session || !session.sim || !session.sim.state) throw new TypeError('hashFullState: pass a flight session');
+  const sim = session.sim;
+  const lanes = [...LANE_OFFSETS];
+  mixString(lanes, hashState(sim.state));
+  mixString(lanes, String(session.activeBodyId ?? session.activeBody?.id ?? ''));
+  mixNumber(lanes, Number.isFinite(session.timeScale) ? session.timeScale : 1);
+
+  const controls = session.controls instanceof Map
+    ? [...session.controls.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    : [];
+  mixNumber(lanes, controls.length);
+  for (const [partId, c] of controls) {
+    mixString(lanes, partId);
+    const cmd = c?.command ?? {};
+    const st = c?.state ?? {};
+    const gimbal = (axis) => (axis ? {
+      position: axis.state?.position ?? 0,
+      velocity: axis.state?.velocity ?? 0,
+      target: axis.target ?? 0,
+    } : null);
+    mixCanonicalValue(lanes, {
+      phase: st.phase ?? 'off',
+      massFlowFraction: st.massFlowFraction ?? 0,
+      ignitionsUsed: st.ignitionsUsed ?? 0,
+      phaseTimeS: st.phaseTimeS ?? 0,
+      failed: c?.failed === true,
+      run: cmd.run === true,
+      throttle: cmd.throttle ?? 0,
+      pitchTarget: c?.pitchTarget ?? 0,
+      yawTarget: c?.yawTarget ?? 0,
+      pitch: gimbal(c?.pitch),
+      yaw: gimbal(c?.yaw),
+    });
+  }
+
+  const delivery = sim.engineDelivery instanceof Map
+    ? [...sim.engineDelivery.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    : [];
+  mixCanonicalValue(lanes, delivery);
+  mixCanonicalValue(lanes, session.feed?.exportState ? canonicalObject(session.feed.exportState()) : null);
+  mixCanonicalValue(lanes, session.hardware?.exportState ? canonicalObject(session.hardware.exportState()) : null);
+  const trackerState = session.contactTracker?.exportState ? session.contactTracker.exportState() : null;
+  mixCanonicalValue(lanes, trackerState ? canonicalObject(trackerState) : null);
+  const contactSolverState = sim.contactSolverState?.exportState ? sim.contactSolverState.exportState() : null;
+  if (contactSolverState !== null && contactSolverState !== undefined) {
+    mixCanonicalValue(lanes, canonicalObject(contactSolverState));
+  }
+  const events = session.events;
+  const eventBodies = events?.exportState ? events.exportState().bodies : null;
+  mixCanonicalValue(lanes, {
+    logLength: events?.log ? events.log.length : 0,
+    bodies: eventBodies ? canonicalObject(eventBodies) : null,
+    mecoLogged: session.mecoLogged instanceof Set ? [...session.mecoLogged].sort() : [],
+    mecoCounts: session.mecoCounts instanceof Map
+      ? [...session.mecoCounts.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      : [],
+  });
+  const busState = session.bus ? {
+    currentTick: session.bus.currentTick,
+    pending: [...session.bus.pending].sort((a, b) => (a.tick - b.tick) || (a.seq - b.seq)),
+  } : null;
+  mixCanonicalValue(lanes, busState);
+  // ZADS-5E (B7): hash non-null GNC states only. A no-op GNC whose exportState() is null leaves
+  // the digest bit-identical to a session with no GNC registered at all.
+  const gncEntries = [];
+  if (session.gncRegistry instanceof Map) {
+    for (const [bodyId, entry] of [...session.gncRegistry.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
+      let state = null;
+      try { state = entry?.instance?.exportState?.(); } catch { state = undefined; }
+      if (state !== null && state !== undefined) {
+        gncEntries.push({
+          bodyId,
+          id: entry?.instance?.id ?? null,
+          state: canonicalObject(state),
+          periodTicks: entry?.periodTicks ?? 1,
+          phaseTicks: entry?.phaseTicks ?? 0,
+        });
+      }
+    }
+  }
+  if (gncEntries.length > 0) {
+    mixCanonicalValue(lanes, gncEntries);
+  }
+  if (sim.state.groundState !== null && sim.state.groundState !== undefined) {
+    mixCanonicalValue(lanes, canonicalObject(sim.state.groundState));
+  }
+  mixString(lanes, String(manifest?.hash ?? sim.manifest?.hash ?? ''));
   return lanes.map((l) => l.toString(16).padStart(8, '0')).join('');
 }

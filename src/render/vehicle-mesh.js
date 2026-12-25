@@ -78,14 +78,15 @@ function findSurface(capability, kind) {
 /**
  * Build a 1:1 data-driven Falcon 9 / Falcon Heavy mesh for one S10 assembly.
  */
-export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = false, detailLevel = 'medium', textureSize = 512 } = {}) {
+export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = false, detailLevel = 'medium', textureSize = 512, sharedTextures = null } = {}) {
   if (!THREE) throw new TypeError('buildVehicleMesh: THREE must be injected');
   if (!assembly || !assembly.nodes) throw new TypeError('buildVehicleMesh: pass an S10 assembly');
   const radialSegments = Math.max(3, Math.floor(segments));
   const detailRank = DETAIL_RANK[detailLevel] ?? DETAIL_RANK.medium;
   const atLeast = (level) => detailRank >= (DETAIL_RANK[level] ?? DETAIL_RANK.low);
 
-  const textureAssets = [
+  const ownsTextures = !sharedTextures;
+  const textureAssets = sharedTextures ?? [
     createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: false, seed: 'f9-s2-clean' }),
     createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: true, seed: 'f9-s1-upper' }),
     createHullTextures(THREE, { size: textureSize, sootStrength: 0.42, markings: false, seed: 'f9-s1-lower' }),
@@ -226,7 +227,9 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       ? materials.tankS1Upper
       : (length >= TANK_ROLE_THRESHOLDS.s1Rp1MinM ? materials.tankS1Lower : materials.tankClean);
 
-    node.add(cylinderZ(radius, radius, length, { material: tankMaterial }));
+    const tankShell = cylinderZ(radius, radius, length, { material: tankMaterial });
+    tankShell.userData.shadowCaster = true;
+    node.add(tankShell);
 
     // 1:1 sleek aerodynamic external cable/LOX raceways along +X (main white) and -X (avionics).
     // Tapered nose/tail fairings keep the silhouette authentic without boxy bricks.
@@ -357,6 +360,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
         capMesh.position.set(-0.08, 0, bodyZ1);
         if (capMesh.scale?.set) capMesh.scale.set(0.55, 1.0, 1.0);
         capMesh.name = 'leg-nose-cap';
+        capMesh.userData.shadowCaster = true;
         shell.add(capMesh);
 
         if (THREE.SphereGeometry) {
@@ -465,6 +469,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
         });
         boatTail.position.z = 0;
         boatTail.name = 'fairing-boattail';
+        boatTail.userData.shadowCaster = true;
         node.add(boatTail);
 
         const boatTailInner = cylinderZ(radius * 0.984, s2Radius * 0.984, boatTailLen, {
@@ -484,15 +489,18 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
         thetaLength,
       });
       barrel.position.z = barrelZ0;
+      barrel.userData.shadowCaster = true;
       node.add(barrel);
 
       if (rawOgiveLen > 0) {
         const ogiveZ0 = barrelZ0 + barrelLen;
         const points = ogivePoints(radius, rawOgiveLen, 32, noseCapRadius);
-        node.add(latheZ(points, ogiveZ0, {
+        const ogiveShell = latheZ(points, ogiveZ0, {
           material: half ? materials.fairing : materials.stage2White,
           phiLength: thetaLength,
-        }));
+        });
+        ogiveShell.userData.shadowCaster = true;
+        node.add(ogiveShell);
         if (half) {
           const inner = latheZ(ogivePoints(radius * 0.982, rawOgiveLen * 0.99, 24, noseCapRadius * 0.96), ogiveZ0, {
             material: materials.fairingInner,
@@ -538,7 +546,9 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       const forward = isNumber(params.forwardRadius) ? params.forwardRadius : 1;
       const length = isNumber(params.length) ? params.length : 1;
       const node = partGroup(part, part.kind === 'adapter' ? 'adapter' : 'structure');
-      node.add(cylinderZ(forward, aft, length, { material: structureMaterial(part, length), openEnded: true }));
+      const frustumShell = cylinderZ(forward, aft, length, { material: structureMaterial(part, length), openEnded: true });
+      frustumShell.userData.shadowCaster = true;
+      node.add(frustumShell);
       group.add(node);
       return;
     }
@@ -552,10 +562,12 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     // which also completely eliminates WebGL coplanar Z-fighting on the upper 1.5 m overlap!
     const shellRadius = part.kind === 'interstage' ? radius * INTERSTAGE_SPEC.sleeveRadiusFactor : radius;
     const node = partGroup(part, part.kind === 'skirt' ? 'skirt' : part.kind);
-    node.add(cylinderZ(shellRadius, shellRadius, length, {
+    const mainShell = cylinderZ(shellRadius, shellRadius, length, {
       material: structureMaterial(part, length),
       openEnded: part.kind === 'interstage',
-    }));
+    });
+    mainShell.userData.shadowCaster = true;
+    node.add(mainShell);
 
     if (part.kind === 'interstage') {
       // Crisp top stage-separation collar ring.
@@ -657,6 +669,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     const bell = new THREE.Mesh(bellGeometry, isVacuum ? materials.niobium : materials.engine);
     bell.position.z = -length;
     bell.name = 'engine-bell';
+    bell.userData.shadowCaster = true;
     meshCount += 1;
     pivot.add(bell);
 
@@ -959,7 +972,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     disposeObject(group);
     for (const material of materialList) material?.dispose?.();
     for (const geometry of geometries) geometry?.dispose?.();
-    for (const asset of textureAssets) asset?.dispose?.();
+    if (ownsTextures) for (const asset of textureAssets) asset?.dispose?.();
     rig.disposed = true;
     group.disposed = true;
   }
@@ -1066,9 +1079,35 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
   let currentWireframe = !!wireframe;
   let currentDetail = detailLevel;
   let currentTexture = textureSize;
+  let shadowsEnabled = false;
+  const textureCache = new Map();
   const _root = new Float64Array(3);
   const _position = new Float64Array(3);
   const _quaternion = new Float64Array(4);
+
+  function sharedTexturesFor(detail, textureSize) {
+    const key = `${detail}|${textureSize}`;
+    let assets = textureCache.get(key);
+    if (!assets) {
+      assets = [
+        createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: false, seed: 'f9-s2-clean' }),
+        createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: true, seed: 'f9-s1-upper' }),
+        createHullTextures(THREE, { size: textureSize, sootStrength: 0.42, markings: false, seed: 'f9-s1-lower' }),
+        createCarbonWeaveTextures(THREE, { size: Math.max(64, Math.round(textureSize * 0.5)) }),
+      ];
+      textureCache.set(key, assets);
+    }
+    return assets;
+  }
+
+  function applyShadowsTo(object) {
+    object?.traverse?.((node) => {
+      if (!node) return;
+      const caster = Boolean(shadowsEnabled && node.userData?.shadowCaster);
+      node.castShadow = caster;
+      node.receiveShadow = caster;
+    });
+  }
 
   function addRig(body, nodeKey) {
     const rig = buildVehicleMesh(body.assembly, {
@@ -1077,13 +1116,21 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
       wireframe: currentWireframe,
       detailLevel: currentDetail,
       textureSize: currentTexture,
+      sharedTextures: sharedTexturesFor(currentDetail, currentTexture),
     });
     rig.group.name = body.id;
     rig.group.visible = layerVisible;
+    applyShadowsTo(rig.group);
     group.add(rig.group);
     tracked.set(body.id, { rig, nodeKey, detailLevel: currentDetail, textureSize: currentTexture });
     builds += 1;
     return rig;
+  }
+
+  function setShadows(enabled) {
+    shadowsEnabled = Boolean(enabled);
+    for (const record of tracked.values()) applyShadowsTo(record.rig.group);
+    return shadowsEnabled;
   }
 
   function sync(sim, session, origin) {
@@ -1175,6 +1222,10 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
       disposals += 1;
     }
     tracked.clear();
+    for (const assets of textureCache.values()) {
+      for (const asset of assets) asset?.dispose?.();
+    }
+    textureCache.clear();
   }
 
   return {
@@ -1189,6 +1240,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
     sync,
     setWireframe,
     setDetailLevel,
+    setShadows,
     disposeAll,
   };
 }

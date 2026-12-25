@@ -18,11 +18,11 @@ import { listMaterials } from '../../parts/materials.js';
 import { listPropellants } from '../../parts/propellants.js';
 import { listEngines, resolveEngine, engineThrust, engineDryMass, AMBIENT_PRESSURE_PA } from '../../parts/engines.js';
 import {
-  ACTUATOR_SPECS,
   FAIRING_SPEC,
   GRID_FIN_SPEC,
   INTERSTAGE_SPEC,
   LANDING_LEG_SPEC,
+  getHardwareSnapshot,
   saveHardwareOverrides,
   resetHardwareOverrides,
 } from '../../config/hardware-specs.js';
@@ -191,7 +191,8 @@ function buildEngineLayoutTypes() {
 }
 
 function buildAeroSurfaceTypes() {
-  const deploySec = ACTUATOR_SPECS.gridFinDeploy.maxRate > 0 ? (1 / ACTUATOR_SPECS.gridFinDeploy.maxRate) : 0;
+  const live = getHardwareSnapshot().ACTUATOR_SPECS;
+  const deploySec = live.gridFinDeploy.maxRate > 0 ? (1 / live.gridFinDeploy.maxRate) : 0;
   return [
     {
       id: 'grid-fin-titanium-b5',
@@ -234,7 +235,8 @@ function buildAeroSurfaceTypes() {
 }
 
 function buildRecoveryTypes() {
-  const legSec = ACTUATOR_SPECS.legDeploy.maxRate > 0 ? (1 / ACTUATOR_SPECS.legDeploy.maxRate) : 0;
+  const live = getHardwareSnapshot().ACTUATOR_SPECS;
+  const legSec = live.legDeploy.maxRate > 0 ? (1 / live.legDeploy.maxRate) : 0;
   return [
     {
       id: 'swing-out-legs-b5',
@@ -399,6 +401,7 @@ export function getComponentsByCategory(categoryId) {
  * @returns {Array<{id:string, displayName:string, description:string, fields:Array<object>}>}
  */
 export function getFleetHardwareGroups() {
+  const liveActuators = getHardwareSnapshot().ACTUATOR_SPECS;
   const dose = (group, subKey, key, label, unit, min, max, step, value) => ({ group, subKey, key, label, unit, min, max, step, value });
   return [
     {
@@ -411,7 +414,7 @@ export function getFleetHardwareGroups() {
         dose('GRID_FIN_SPEC', null, 'depthM', 'Cell depth', 'm', 0.08, 0.45, 0.01, GRID_FIN_SPEC.depthM),
         dose('GRID_FIN_SPEC', null, 'seamOffsetZ', 'Interstage seam offset', 'm', 0.2, 4.5, 0.02, GRID_FIN_SPEC.seamOffsetZ),
         dose('GRID_FIN_SPEC', null, 'stowedDragFactor', 'Stowed drag factor', 'ratio', 0.0, 1.0, 0.01, GRID_FIN_SPEC.stowedDragFactor),
-        dose('ACTUATOR_SPECS', 'gridFinDeploy', 'maxRate', 'Deploy rate', '1/s', 0.05, 2.0, 0.01, ACTUATOR_SPECS.gridFinDeploy.maxRate),
+        dose('ACTUATOR_SPECS', 'gridFinDeploy', 'maxRate', 'Deploy rate', '1/s', 0.05, 2.0, 0.01, liveActuators.gridFinDeploy.maxRate),
       ],
     },
     {
@@ -422,7 +425,7 @@ export function getFleetHardwareGroups() {
         dose('LANDING_LEG_SPEC', null, 'minCowlingLengthM', 'Cowling length', 'm', 4.0, 14.0, 0.1, LANDING_LEG_SPEC.minCowlingLengthM),
         dose('LANDING_LEG_SPEC', null, 'pistonHullFraction', 'Piston hull anchor', 'ratio', 0.3, 0.95, 0.01, LANDING_LEG_SPEC.pistonHullFraction),
         dose('LANDING_LEG_SPEC', null, 'pistonLegTipFraction', 'Piston leg attach', 'ratio', 0.5, 0.99, 0.01, LANDING_LEG_SPEC.pistonLegTipFraction),
-        dose('ACTUATOR_SPECS', 'legDeploy', 'maxRate', 'Deploy rate', '1/s', 0.05, 2.0, 0.01, ACTUATOR_SPECS.legDeploy.maxRate),
+        dose('ACTUATOR_SPECS', 'legDeploy', 'maxRate', 'Deploy rate', '1/s', 0.05, 2.0, 0.01, liveActuators.legDeploy.maxRate),
       ],
     },
     {

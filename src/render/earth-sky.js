@@ -1,15 +1,23 @@
 /**
- * S16/S22/M1-FIX-3 Earth, Rayleigh/Mie Daytime Sky Dome, Atmospheric Haze & Coastal Ground.
+ * S16/S22/M1-FIX-3/ZADS-5C Earth, Rayleigh/Mie Daytime Sky Dome, Atmospheric Haze & Curved Ocean Cap.
  *
  * Adds a smooth procedural Rayleigh/Mie daytime Sky Dome (cobalt zenith -> cerulean mid-sky ->
  * warm sunlit horizon haze + high-altitude cirrus bands + solar glow) paired with distance
- * atmospheric FogExp2 and procedural Cape Canaveral coastal terrain texture so launch-pad views
- * look genuinely photorealistic while seamlessly fading into starlit black space above 25 km.
+ * atmospheric FogExp2 (driven by camera altitude), a WGS84-curved ocean cap centred under the
+ * focus body, shader-composited Earth (day albedo + per-pixel night lights + clouds), daytime-
+ * safe stars and physically grounded sun/eclipse/hemisphere lighting.
  */
 
 import { EARTH } from '../config/constants.js';
 import { createPrng } from '../math/prng.js';
-import { earthRotationAngle, siteEciPosition } from '../frames/frames.js';
+import {
+  earthRotationAngle,
+  ecefToGeodetic,
+  eciToEcef,
+  geodeticToEcef,
+  ecefToEci,
+  siteEciPosition,
+} from '../frames/frames.js';
 import { moonDirection, sunDirection } from '../world/ephemeris.js';
 import { measureBody } from '../sim/events.js';
 import { resolveQuality, QUALITY_PRESETS } from './quality.js';
@@ -20,6 +28,7 @@ const SUN_DISTANCE = 2.5e8;
 const SUN_LIGHT_DISTANCE = 220;
 const SUN_LIGHT_SHADOW_EXTENT = 70;
 const SUN_LIGHT_SHADOW_FAR = 600;
+const SUN_LIGHT_INTENSITY = 3.2;
 const SPACE_BACKGROUND = [0x04 / 255, 0x07 / 255, 0x0d / 255];
 const DAY_SKY_BACKGROUND = [0x4c / 255, 0x89 / 255, 0xd1 / 255];
 const SKY_TRANSITION_ALTITUDE_M = 18000;
@@ -30,20 +39,118 @@ const MOON_RADIUS = 1.4e6;
 const GROUND_ALTITUDE_M = 150e3;
 const GROUND_PATCH_M = 240e3;
 const PAD_RADIUS_M = 950;
+const NEAREST_LAND_MAX_M = 35000;
 const ATMOSPHERE_SCALE = 1.018;
-const CLOUD_SCALE = 1.0035;
 const DEG_RAD = Math.PI / 180;
+const OCEAN_ALT_M = -0.2;
+const HORIZON_FADE_ALTITUDE_M = 120000;
+const ECLIPSE_PENUMBRA_M = 35000;
+const HAZE_DENSITY = 0.00014;
+const TWO_PI = Math.PI * 2;
 
 const isFiniteNumber = (x) => typeof x === 'number' && Number.isFinite(x);
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 
+/**
+ * Pure zero-dependency curved ocean cap builder. A disc of `maxRadiusM` whose vertices follow the
+ * exact spherical curvature drop `y = -(R - sqrt(R^2 - r^2))` and radial spacing `r = maxR * t^2`
+ * so vertices are dense near the pads (0-15 km) and still reach the 120 km horizon in one draw
+ * call (~1,150 vertices, indexed).
+ */
+export function buildCurvedOceanGeometry(
+  THREE,
+  { maxRadiusM = GROUND_PATCH_M / 2, rings = 24, sectors = 48, radiusM = EARTH.a } = {},
+) {
+  if (!THREE) throw new TypeError('buildCurvedOceanGeometry: THREE must be injected');
+  const ringCount = Math.max(1, Math.floor(rings));
+  const sectorCount = Math.max(3, Math.floor(sectors));
+  const maxR = Math.max(1, maxRadiusM);
+  const R = Math.max(1, radiusM);
+  const vertexCount = 1 + ringCount * sectorCount;
+  const positions = new Float32Array(vertexCount * 3);
+  const normals = new Float32Array(vertexCount * 3);
+  const uvs = new Float32Array(vertexCount * 2);
+
+  // Centre vertex (r = 0): tangent-plane origin, outward normal straight up.
+  positions[0] = 0;
+  positions[1] = 0;
+  positions[2] = 0;
+  normals[0] = 0;
+  normals[1] = 1;
+  normals[2] = 0;
+  uvs[0] = 0.5;
+  uvs[1] = 0.5;
+
+  for (let i = 1; i <= ringCount; i += 1) {
+    const t = i / ringCount;
+    const r = maxR * t * t;
+    const drop = R - Math.sqrt(Math.max(0, R * R - r * r));
+    const y = -drop;
+    const ny = (R + y) / R;
+    for (let j = 0; j < sectorCount; j += 1) {
+      const phi = (TWO_PI * j) / sectorCount;
+      const x = r * Math.cos(phi);
+      const z = r * Math.sin(phi);
+      const idx = 1 + (i - 1) * sectorCount + j;
+      positions[idx * 3 + 0] = x;
+      positions[idx * 3 + 1] = y;
+      positions[idx * 3 + 2] = z;
+      normals[idx * 3 + 0] = x / R;
+      normals[idx * 3 + 1] = ny;
+      normals[idx * 3 + 2] = z / R;
+      uvs[idx * 2 + 0] = 0.5 + x / (2 * maxR);
+      uvs[idx * 2 + 1] = 0.5 + z / (2 * maxR);
+    }
+  }
+
+  const triangles = sectorCount * (1 + 2 * (ringCount - 1));
+  const indices = vertexCount > 65535 ? new Uint32Array(triangles * 3) : new Uint16Array(triangles * 3);
+  let ptr = 0;
+  // Centre fan (first ring), CCW from above (+Y).
+  for (let j = 0; j < sectorCount; j += 1) {
+    const aNext = 1 + ((j + 1) % sectorCount);
+    const a = 1 + j;
+    indices[ptr++] = 0;
+    indices[ptr++] = aNext;
+    indices[ptr++] = a;
+  }
+  // Ring-to-ring quads.
+  for (let i = 1; i < ringCount; i += 1) {
+    const innerBase = 1 + (i - 1) * sectorCount;
+    const outerBase = 1 + i * sectorCount;
+    for (let j = 0; j < sectorCount; j += 1) {
+      const jNext = (j + 1) % sectorCount;
+      const a = innerBase + j;
+      const aNext = innerBase + jNext;
+      const b = outerBase + j;
+      const bNext = outerBase + jNext;
+      indices[ptr++] = a;
+      indices[ptr++] = bNext;
+      indices[ptr++] = b;
+      indices[ptr++] = a;
+      indices[ptr++] = aNext;
+      indices[ptr++] = bNext;
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex?.(indices);
+  return geometry;
+}
+
 const ATMOSPHERE_VERTEX = `
 varying vec3 vWorldNormal;
 varying vec3 vWorldPosition;
+#include <common>
+#include <logdepthbuf_pars_vertex>
 void main() {
   vWorldNormal = normalize(mat3(modelMatrix) * normal);
   vWorldPosition = (modelMatrix * vec4(position, 1.0)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
 }
 `;
 
@@ -51,7 +158,10 @@ const ATMOSPHERE_FRAGMENT = `
 uniform vec3 uSunDir;
 varying vec3 vWorldNormal;
 varying vec3 vWorldPosition;
+#include <common>
+#include <logdepthbuf_pars_fragment>
 void main() {
+  #include <logdepthbuf_fragment>
   vec3 n = normalize(vWorldNormal);
   vec3 sunDir = normalize(uSunDir);
   vec3 viewDir = normalize(cameraPosition - vWorldPosition);
@@ -71,9 +181,12 @@ void main() {
 
 const SKYDOME_VERTEX = `
 varying vec3 vLocalDir;
+#include <common>
+#include <logdepthbuf_pars_vertex>
 void main() {
   vLocalDir = normalize(position);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
 }
 `;
 
@@ -82,7 +195,10 @@ const SKYDOME_FRAGMENT = `
 uniform vec3 uSunLocal;
 uniform float uOpacity;
 varying vec3 vLocalDir;
+#include <common>
+#include <logdepthbuf_pars_fragment>
 void main() {
+  #include <logdepthbuf_fragment>
   vec3 d = normalize(vLocalDir);
   float h = clamp(d.y, 0.0, 1.0);
   vec3 zenith = vec3(0.11, 0.30, 0.62);
@@ -99,6 +215,56 @@ void main() {
   float cloud = smoothstep(0.35, 0.88, band * 0.5 + 0.5) * smoothstep(0.04, 0.22, h) * (1.0 - smoothstep(0.45, 0.85, h));
   col = mix(col, vec3(0.95, 0.97, 1.0), cloud * 0.28);
   gl_FragColor = vec4(col, uOpacity);
+}
+`;
+
+// Shader-composited Earth: day albedo + per-pixel night lights + cloud layer (no intersecting sphere).
+const EARTH_VERTEX = `
+varying vec2 vUv;
+varying vec3 vWorldNormal;
+#include <common>
+#include <logdepthbuf_pars_vertex>
+void main() {
+  vUv = uv;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  #include <logdepthbuf_vertex>
+}
+`;
+
+const EARTH_FRAGMENT = `
+uniform sampler2D uDayMap;
+uniform sampler2D uNightMap;
+uniform sampler2D uCloudMap;
+uniform float uHasDayMap;
+uniform float uHasNightMap;
+uniform float uHasCloudMap;
+uniform float uCloudsEnabled;
+uniform float uCloudOffset;
+uniform vec3 uSunDir;
+varying vec2 vUv;
+varying vec3 vWorldNormal;
+#include <common>
+#include <logdepthbuf_pars_fragment>
+void main() {
+  #include <logdepthbuf_fragment>
+  vec3 n = normalize(vWorldNormal);
+  vec3 sunDir = normalize(uSunDir);
+  float ndotl = dot(n, sunDir);
+  vec3 daySample = texture2D(uDayMap, vUv).rgb;
+  vec3 dayAlbedo = mix(vec3(0.05, 0.14, 0.28), daySample, uHasDayMap);
+  vec2 cloudUv = vec2(fract(vUv.x + uCloudOffset), vUv.y);
+  vec4 cloudSample = texture2D(uCloudMap, cloudUv);
+  float cloudAlpha = uCloudsEnabled * uHasCloudMap * cloudSample.a * 0.78;
+  dayAlbedo = mix(dayAlbedo, vec3(0.96, 0.98, 1.0), cloudAlpha);
+  float dayLit = smoothstep(-0.08, 0.22, ndotl) * (0.14 + 0.92 * max(ndotl, 0.0));
+  vec3 dayColor = dayAlbedo * dayLit;
+  vec3 nightSample = texture2D(uNightMap, vUv).rgb;
+  float nightMask = smoothstep(0.08, -0.20, ndotl);
+  vec3 nightColor = nightSample * uHasNightMap * nightMask * (1.0 - cloudAlpha * 0.6) * 1.35;
+  gl_FragColor = vec4(dayColor + nightColor, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
 }
 `;
 
@@ -136,6 +302,17 @@ function createCoastalTerrainTexture(THREE) {
   return tex;
 }
 
+function loadExternalTexture(THREE, url) {
+  if (!url || !THREE.TextureLoader) return null;
+  try {
+    const tex = new THREE.TextureLoader().load(url);
+    if (THREE.SRGBColorSpace !== undefined) tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
 export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = null, sites = null, earthTextureUrl = null, earthNightUrl = null, cloudsTextureUrl = null } = {}) {
   if (!THREE) throw new TypeError('createEarthSky: THREE must be injected');
   if (!scene) throw new TypeError('createEarthSky: pass a Three.js scene');
@@ -150,32 +327,51 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   const earthWidth = isFiniteNumber(q.earthTexWidth) ? q.earthTexWidth : 1024;
   const earthTextures = createEarthTextures(THREE, { width: earthWidth, height: Math.round(earthWidth / 2) });
   let texture = earthTextures.map;
-  if (earthTextureUrl && THREE.TextureLoader) {
-    try {
-      texture = new THREE.TextureLoader().load(earthTextureUrl);
-    } catch {
-      texture = earthTextures.map;
-    }
-  }
-  let nightTexture = null;
-  if (earthNightUrl && THREE.TextureLoader) {
-    try {
-      nightTexture = new THREE.TextureLoader().load(earthNightUrl);
-    } catch {
-      nightTexture = null;
-    }
-  }
-  const earthMaterial = texture
-    ? new THREE.MeshStandardMaterial({
+  const loadedDay = loadExternalTexture(THREE, earthTextureUrl);
+  if (loadedDay) texture = loadedDay;
+  const hasExternalEarthTex = Boolean(earthTextureUrl && texture && texture !== earthTextures.map);
+  let nightTexture = loadExternalTexture(THREE, earthNightUrl);
+  const cloudWidth = isFiniteNumber(q.earthTexWidth) ? q.earthTexWidth : 1024;
+  const cloudTextures = createCloudTexture(THREE, { width: cloudWidth, height: Math.round(cloudWidth / 2) });
+  let cloudMap = cloudTextures.map;
+  const loadedClouds = loadExternalTexture(THREE, cloudsTextureUrl);
+  if (loadedClouds) cloudMap = loadedClouds;
+  const nightMap = nightTexture ?? earthTextures.emissiveMap ?? null;
+
+  const earthUniforms = {
+    uDayMap: { value: texture ?? null },
+    uNightMap: { value: nightMap },
+    uCloudMap: { value: cloudMap ?? null },
+    uHasDayMap: { value: texture ? 1 : 0 },
+    uHasNightMap: { value: nightMap ? 1 : 0 },
+    uHasCloudMap: { value: cloudMap ? 1 : 0 },
+    uCloudsEnabled: { value: q.clouds !== false ? 1 : 0 },
+    uCloudOffset: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+  };
+
+  const usingEarthShader = typeof THREE.ShaderMaterial === 'function';
+  let earthMaterial;
+  if (usingEarthShader) {
+    earthMaterial = new THREE.ShaderMaterial({
+      uniforms: earthUniforms,
+      vertexShader: EARTH_VERTEX,
+      fragmentShader: EARTH_FRAGMENT,
+      fog: false,
+    });
+  } else if (texture) {
+    earthMaterial = new THREE.MeshStandardMaterial({
       map: texture,
-      roughnessMap: earthTextures.roughnessMap ?? null,
-      emissiveMap: nightTexture ?? earthTextures.emissiveMap ?? null,
+      roughnessMap: hasExternalEarthTex ? null : (earthTextures.roughnessMap ?? null),
+      emissiveMap: nightMap,
       emissive: nightTexture ? 0xffffff : 0xffb347,
       emissiveIntensity: nightTexture ? 0.6 : 0.35,
       roughness: 1,
       metalness: 0.02,
-    })
-    : new THREE.MeshStandardMaterial({ color: 0x0b1e36, roughness: 0.92, metalness: 0.02 });
+    });
+  } else {
+    earthMaterial = new THREE.MeshStandardMaterial({ color: 0x0b1e36, roughness: 0.92, metalness: 0.02 });
+  }
   const earth = new THREE.Mesh(earthGeometry, earthMaterial);
   earth.name = 'earth-sphere';
   earth.receiveShadow = q.shadows;
@@ -183,32 +379,8 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   earthGroup.scale.set(1, EARTH.b / EARTH.a, 1);
   scene.add(earthGroup);
 
-  // S22 rotating 3D cloud deck.
-  const cloudWidth = isFiniteNumber(q.earthTexWidth) ? q.earthTexWidth : 1024;
-  const cloudTextures = createCloudTexture(THREE, { width: cloudWidth, height: Math.round(cloudWidth / 2) });
-  let cloudMap = cloudTextures.map;
-  if (cloudsTextureUrl && THREE.TextureLoader) {
-    try {
-      cloudMap = new THREE.TextureLoader().load(cloudsTextureUrl);
-    } catch {
-      cloudMap = cloudTextures.map;
-    }
-  }
-  const cloudsMaterial = new THREE.MeshStandardMaterial({
-    map: cloudMap ?? null,
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.78,
-    depthWrite: false,
-    roughness: 1,
-    metalness: 0,
-  });
-  const cloudsGeometry = new THREE.SphereGeometry(
-    EARTH.a * CLOUD_SCALE,
-    Math.max(12, Math.round(q.earthSegments * 0.75)),
-    Math.max(8, Math.round(q.earthSegments * 0.4)),
-  );
-  const clouds = new THREE.Mesh(cloudsGeometry, cloudsMaterial);
+  // ZADS-5C: zero-geometry cloud compatibility handle (clouds live in the Earth shader).
+  const clouds = new THREE.Group();
   clouds.name = 'clouds';
   clouds.visible = q.clouds !== false;
   earthGroup.add(clouds);
@@ -221,6 +393,7 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     fragmentShader: ATMOSPHERE_FRAGMENT,
     transparent: true,
     depthWrite: false,
+    fog: false,
     blending: THREE.AdditiveBlending,
     side: THREE.BackSide !== undefined ? THREE.BackSide : undefined,
   });
@@ -241,6 +414,7 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     fragmentShader: SKYDOME_FRAGMENT,
     transparent: true,
     depthWrite: false,
+    fog: false,
     side: THREE.BackSide !== undefined ? THREE.BackSide : undefined,
   });
   const skyDomeGeometry = new THREE.SphereGeometry(SKY_DOME_RADIUS_M, 32, 18);
@@ -261,13 +435,21 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   }
   const starGeometry = new THREE.BufferGeometry();
   starGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starPositions, 3));
-  const starsMaterial = new THREE.PointsMaterial({ color: 0xdfe8ff, size: 1.2, sizeAttenuation: false });
+  const starsMaterial = new THREE.PointsMaterial({
+    color: 0xdfe8ff,
+    size: 1.2,
+    sizeAttenuation: false,
+    transparent: true,
+    opacity: 1,
+    depthWrite: false,
+    fog: false,
+  });
   const stars = new THREE.Points(starGeometry, starsMaterial);
   stars.name = 'stars';
   scene.add(stars);
 
   // Lights: warm sunlight key + crisp sky/ground bounce + subtle rim fill.
-  const sunLight = new THREE.DirectionalLight(0xfff6e8, 3.2);
+  const sunLight = new THREE.DirectionalLight(0xfff6e8, SUN_LIGHT_INTENSITY);
   sunLight.name = 'sun-light';
   sunLight.castShadow = q.shadows;
   if (sunLight.shadow?.mapSize?.set) sunLight.shadow.mapSize.set(q.shadowMapSize, q.shadowMapSize);
@@ -302,7 +484,7 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   moon.name = 'moon-disc';
   scene.add(moon);
 
-  // Local ocean & Cape Canaveral coastal terrain patch.
+  // Local curved ocean cap & Cape Canaveral coastal terrain patch.
   const groundGroup = new THREE.Group();
   groundGroup.name = 'local-ground';
   groundGroup.visible = false;
@@ -313,8 +495,7 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     transparent: true,
     opacity: 0.95,
   });
-  const groundGeometry = new THREE.PlaneGeometry(GROUND_PATCH_M, GROUND_PATCH_M);
-  if (groundGeometry.rotateX) groundGeometry.rotateX(-Math.PI / 2);
+  const groundGeometry = buildCurvedOceanGeometry(THREE);
   const ocean = new THREE.Mesh(groundGeometry, waterMaterial);
   ocean.name = 'ocean-patch';
   ocean.receiveShadow = q.shadows;
@@ -346,6 +527,9 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   const _moonEci = new Float64Array(3);
   const _siteEci = new Float64Array(3);
   const _siteRender = new Float64Array(3);
+  const _candEci = new Float64Array(3);
+  const _landEci = new Float64Array(3);
+  const _siteUp = new Float64Array(3);
   const _up = new Float64Array(3);
   const _upEci = new Float64Array(3);
   const _eastEci = new Float64Array(3);
@@ -353,6 +537,19 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   const _overrideUpR = new Float64Array(3);
   const _overrideEastR = new Float64Array(3);
   const _overrideNorthR = new Float64Array(3);
+  const _eciEcef = new Float64Array(3);
+  const _lla = new Float64Array(3);
+  const _seaEcef = new Float64Array(3);
+  const _seaEci = new Float64Array(3);
+  const _seaRender = new Float64Array(3);
+  const _seaUp = new Float64Array(3);
+  const _eastRender = new Float64Array(3);
+  const _northRender = new Float64Array(3);
+  const _threeUp = THREE.Vector3 ? new THREE.Vector3(0, 1, 0) : null;
+  const _threeTarget = THREE.Vector3 ? new THREE.Vector3(0, 1, 0) : null;
+  const _threeEast = THREE.Vector3 ? new THREE.Vector3(1, 0, 0) : null;
+  const _threeNorth = THREE.Vector3 ? new THREE.Vector3(0, 0, 1) : null;
+  const _basisMatrix = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
 
   function setLocalSolarHour(hour) {
     if (hour === null || hour === undefined) {
@@ -411,6 +608,11 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     }
     const len = Math.hypot(sunDirectionRender[0], sunDirectionRender[1], sunDirectionRender[2]) || 1;
     for (let i = 0; i < 3; i += 1) sunDirectionRender[i] /= len;
+    // ZADS-5C-HOTFIX: keep _sunEci in sync with the override so the eclipse check
+    // cannot extinguish local noon when the real ephemeris has Florida at night.
+    _sunEci[0] = sunDirectionRender[0];
+    _sunEci[1] = -sunDirectionRender[2];
+    _sunEci[2] = sunDirectionRender[1];
   }
 
   function pickSite() {
@@ -419,26 +621,58 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     return sites.sites?.[0] ?? null;
   }
 
+  function findNearestLandSite(focusBody, theta) {
+    if (!Array.isArray(sites?.sites)) return null;
+    let best = null;
+    let bestDist = NEAREST_LAND_MAX_M;
+    for (const candidate of sites.sites) {
+      if (candidate.type !== 'launchPad' && candidate.type !== 'landingZone') continue;
+      siteEciPosition(_candEci, candidate.frame, theta);
+      const d = Math.hypot(
+        _candEci[0] - focusBody.r[0],
+        _candEci[1] - focusBody.r[1],
+        _candEci[2] - focusBody.r[2],
+      );
+      if (d < bestDist) {
+        bestDist = d;
+        best = candidate;
+        _landEci[0] = _candEci[0];
+        _landEci[1] = _candEci[1];
+        _landEci[2] = _candEci[2];
+      }
+    }
+    return best;
+  }
+
   function setQuality(next = {}) {
     q = { ...q, ...next };
     atmosphere.visible = q.atmosphere;
     clouds.visible = q.clouds !== false;
+    if (earthUniforms.uCloudsEnabled?.value !== undefined) {
+      earthUniforms.uCloudsEnabled.value = clouds.visible ? 1 : 0;
+    }
     sunLight.castShadow = q.shadows;
     earth.receiveShadow = q.shadows;
-    clouds.receiveShadow = q.shadows;
     ocean.receiveShadow = q.shadows;
     pad.receiveShadow = q.shadows;
     if (!q.ocean) groundGroup.visible = false;
     return { ...q };
   }
 
-  function update(sim, focusBody, origin) {
+  function update(sim, focusBody, origin, options = {}) {
     const tick = sim?.state?.tick ?? 0;
     const theta = earthRotationAngle(tick, sim?.state?.theta0 ?? 0);
     origin.eciToRenderPos(_earthRender, ZERO_ECI);
     earthGroup.position.set(_earthRender[0], _earthRender[1], _earthRender[2]);
     earthGroup.rotation.y = theta;
     clouds.rotation.y = theta * 0.02;
+    if (earthUniforms.uCloudOffset?.value !== undefined) {
+      earthUniforms.uCloudOffset.value = (theta * 0.02) / TWO_PI;
+    }
+    const cloudsVisible = Boolean(q.clouds !== false && clouds.visible);
+    if (earthUniforms.uCloudsEnabled?.value !== undefined) {
+      earthUniforms.uCloudsEnabled.value = cloudsVisible ? 1 : 0;
+    }
 
     const site = pickSite();
     let solarOverrideActive = false;
@@ -469,63 +703,169 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     if (atmosphereUniforms.uSunDir.value?.set) {
       atmosphereUniforms.uSunDir.value.set(sunDirectionRender[0], sunDirectionRender[1], sunDirectionRender[2]);
     }
+    if (earthUniforms.uSunDir.value?.set) {
+      earthUniforms.uSunDir.value.set(sunDirectionRender[0], sunDirectionRender[1], sunDirectionRender[2]);
+    }
 
     const altitude = focusBody ? measureBody(sim, focusBody).altitudeM : Infinity;
+    const planetMode = Boolean(options.planetMode);
+    const camAlt = isFiniteNumber(options.cameraAltitudeM) ? options.cameraAltitudeM : altitude;
+    const effAlt = Math.max(0, isFiniteNumber(camAlt) ? camAlt : (isFiniteNumber(altitude) ? altitude : Infinity));
     atmosphere.visible = q.atmosphere;
-    if (site && altitude < GROUND_ALTITUDE_M) {
-      siteEciPosition(_siteEci, site.frame, theta);
-      origin.eciToRenderPos(_siteRender, _siteEci);
-      origin.localUpRender(_up, _siteEci, theta);
-      ocean.position.set(
-        _siteRender[0] - _up[0] * 1.2,
-        _siteRender[1] - _up[1] * 1.2,
-        _siteRender[2] - _up[2] * 1.2,
-      );
-      pad.position.set(
-        _siteRender[0] - _up[0] * 0.35,
-        _siteRender[1] - _up[1] * 0.35,
-        _siteRender[2] - _up[2] * 0.35,
-      );
-      if (ocean.quaternion?.setFromUnitVectors && THREE.Vector3) {
-        ocean.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(_up[0], _up[1], _up[2]));
-        pad.quaternion.copy?.(ocean.quaternion);
-        skyDome.quaternion.copy?.(ocean.quaternion);
-      }
-      groundGroup.visible = q.ocean;
-    } else {
-      groundGroup.visible = false;
-    }
+
+    if (focusBody) origin.localUpRender(_up, focusBody.r, theta);
+    else { _up[0] = 0; _up[1] = 1; _up[2] = 0; }
 
     const sunUp = _up[0] * sunDirectionRender[0] + _up[1] * sunDirectionRender[1] + _up[2] * sunDirectionRender[2];
     const dayFactor = clamp01(sunUp * 2.2 + 0.45);
-    if (nightTexture && earthMaterial) {
-      earthMaterial.emissiveIntensity = 0.12 + (1 - dayFactor) * 0.95;
-    }
-    const atmoFactor = Number.isFinite(altitude) ? Math.exp(-Math.max(0, altitude) / SKY_TRANSITION_ALTITUDE_M) : 0;
+    const atmoFactor = Number.isFinite(effAlt) ? Math.exp(-effAlt / SKY_TRANSITION_ALTITUDE_M) : 0;
     const skyBlend = dayFactor * atmoFactor;
 
-    skyDome.visible = q.atmosphere && skyBlend > 0.04;
-    skyDomeUniforms.uOpacity.value = skyBlend;
-    if (skyDomeUniforms.uSunLocal.value?.set) {
-      skyDomeUniforms.uSunLocal.value.set(0.35, Math.max(0.25, sunUp), 0.55);
+    // Local curved ocean cap & nearest coastal land patch.
+    if (!planetMode && focusBody && altitude < GROUND_ALTITUDE_M) {
+      eciToEcef(_eciEcef, focusBody.r, theta);
+      ecefToGeodetic(_lla, _eciEcef);
+      geodeticToEcef(_seaEcef, _lla[0], _lla[1], OCEAN_ALT_M);
+      ecefToEci(_seaEci, _seaEcef, theta);
+      origin.eciToRenderPos(_seaRender, _seaEci);
+      origin.localUpRender(_seaUp, _seaEci, theta);
+      ocean.position.set(_seaRender[0], _seaRender[1], _seaRender[2]);
+      if (ocean.quaternion?.setFromUnitVectors && THREE.Vector3) {
+        _threeUp?.set(0, 1, 0);
+        _threeTarget?.set(_seaUp[0], _seaUp[1], _seaUp[2]);
+        ocean.quaternion.setFromUnitVectors(_threeUp, _threeTarget);
+      }
+
+      const land = findNearestLandSite(focusBody, theta);
+      if (land) {
+        origin.eciToRenderPos(_siteRender, _landEci);
+        origin.localUpRender(_siteUp, _landEci, theta);
+        pad.position.set(
+          _siteRender[0] - _siteUp[0] * 0.35,
+          _siteRender[1] - _siteUp[1] * 0.35,
+          _siteRender[2] - _siteUp[2] * 0.35,
+        );
+        if (pad.quaternion?.setFromUnitVectors && THREE.Vector3) {
+          _threeUp?.set(0, 1, 0);
+          _threeTarget?.set(_siteUp[0], _siteUp[1], _siteUp[2]);
+          pad.quaternion.setFromUnitVectors(_threeUp, _threeTarget);
+        }
+        pad.visible = true;
+      } else {
+        pad.visible = false;
+      }
+    } else if (!planetMode && focusBody) {
+      pad.visible = false;
     }
 
-    // Distance atmospheric horizon haze near sea level (fades to zero in space).
-    if (fog) {
-      const hazeDensity = skyBlend > 0.05 ? 0.00018 * skyBlend : 0;
-      fog.density = hazeDensity;
-      scene.fog = hazeDensity > 0 ? fog : null;
+    if (planetMode) {
+      skyDome.visible = false;
+      skyDomeUniforms.uOpacity.value = 0;
+      groundGroup.visible = false;
+      if (fog) fog.density = 0;
+      scene.fog = null;
+      starsMaterial.opacity = 1;
+      stars.visible = true;
+      const background = scene.background;
+      if (background && typeof background.setRGB === 'function') {
+        background.setRGB(SPACE_BACKGROUND[0], SPACE_BACKGROUND[1], SPACE_BACKGROUND[2]);
+      }
+    } else {
+      groundGroup.visible = Boolean(q.ocean && altitude < GROUND_ALTITUDE_M);
+
+      // Local geodetic horizon basis in render space (pole is render +Y).
+      const ux = _up[0], uy = _up[1], uz = _up[2];
+      let ex = uz;
+      let ey = 0;
+      let ez = -ux;
+      const eLen = Math.hypot(ex, ey, ez);
+      if (eLen > 1e-9) {
+        ex /= eLen; ey /= eLen; ez /= eLen;
+      } else {
+        ex = 1; ey = 0; ez = 0;
+      }
+      // north = up x east
+      const nx = uy * ez - uz * ey;
+      const ny = uz * ex - ux * ez;
+      const nz = ux * ey - uy * ex;
+      _eastRender[0] = ex; _eastRender[1] = ey; _eastRender[2] = ez;
+      _northRender[0] = nx; _northRender[1] = ny; _northRender[2] = nz;
+
+      if (_basisMatrix && _threeEast && _threeUp && _threeNorth && skyDome.quaternion?.setFromRotationMatrix) {
+        _threeEast.set(ex, ey, ez);
+        _threeUp.set(ux, uy, uz);
+        _threeNorth.set(-nx, -ny, -nz);
+        _basisMatrix.makeBasis(_threeEast, _threeUp, _threeNorth);
+        skyDome.quaternion.setFromRotationMatrix(_basisMatrix);
+      } else if (skyDome.quaternion?.setFromUnitVectors && _threeUp && _threeTarget) {
+        _threeUp.set(0, 1, 0);
+        _threeTarget.set(ux, uy, uz);
+        skyDome.quaternion.setFromUnitVectors(_threeUp, _threeTarget);
+      }
+
+      const sunLocalX = sunDirectionRender[0] * ex + sunDirectionRender[1] * ey + sunDirectionRender[2] * ez;
+      const sunLocalY = sunDirectionRender[0] * ux + sunDirectionRender[1] * uy + sunDirectionRender[2] * uz;
+      const sunLocalZ = -(sunDirectionRender[0] * nx + sunDirectionRender[1] * ny + sunDirectionRender[2] * nz);
+      const sunLocalLen = Math.hypot(sunLocalX, sunLocalY, sunLocalZ) || 1;
+      if (skyDomeUniforms.uSunLocal.value?.set) {
+        skyDomeUniforms.uSunLocal.value.set(sunLocalX / sunLocalLen, sunLocalY / sunLocalLen, sunLocalZ / sunLocalLen);
+      }
+
+      skyDome.visible = Boolean(q.atmosphere && skyBlend > 0.04);
+      skyDomeUniforms.uOpacity.value = skyBlend;
+      starsMaterial.opacity = clamp01(1 - skyBlend * 1.6);
+      stars.visible = starsMaterial.opacity > 0.02;
+
+      if (fog) {
+        const hazeDensity = skyBlend > 0.05 ? HAZE_DENSITY * skyBlend : 0;
+        fog.density = hazeDensity;
+        scene.fog = hazeDensity > 0 ? fog : null;
+      } else {
+        scene.fog = null;
+      }
+      const background = scene.background;
+      if (background && typeof background.setRGB === 'function') {
+        background.setRGB(
+          SPACE_BACKGROUND[0] + (DAY_SKY_BACKGROUND[0] - SPACE_BACKGROUND[0]) * skyBlend,
+          SPACE_BACKGROUND[1] + (DAY_SKY_BACKGROUND[1] - SPACE_BACKGROUND[1]) * skyBlend,
+          SPACE_BACKGROUND[2] + (DAY_SKY_BACKGROUND[2] - SPACE_BACKGROUND[2]) * skyBlend,
+        );
+      }
     }
 
-    const background = scene.background;
-    if (background && typeof background.setRGB === 'function') {
-      background.setRGB(
-        SPACE_BACKGROUND[0] + (DAY_SKY_BACKGROUND[0] - SPACE_BACKGROUND[0]) * skyBlend,
-        SPACE_BACKGROUND[1] + (DAY_SKY_BACKGROUND[1] - SPACE_BACKGROUND[1]) * skyBlend,
-        SPACE_BACKGROUND[2] + (DAY_SKY_BACKGROUND[2] - SPACE_BACKGROUND[2]) * skyBlend,
-      );
+    if (!usingEarthShader && earthMaterial) {
+      earthMaterial.emissiveIntensity = 0.12 + (1 - dayFactor) * 0.95;
     }
-    return { theta, sunDirection: sunDirectionRender, moonDirection: moonDirectionRender, dayFactor, atmoFactor };
+
+    // Real sun intensity: surface horizon fade + orbital Earth eclipse penumbra.
+    let eclipseLit = 1;
+    if (focusBody) {
+      const r = focusBody.r;
+      const r2 = r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+      const rDotS = r[0] * _sunEci[0] + r[1] * _sunEci[1] + r[2] * _sunEci[2];
+      if (rDotS < 0) {
+        const dPerp = Math.sqrt(Math.max(0, r2 - rDotS * rDotS));
+        eclipseLit = clamp01((dPerp - EARTH.b) / ECLIPSE_PENUMBRA_M);
+      }
+    }
+    const horizonLit = clamp01((sunUp + 0.06) / 0.18);
+    const sunLit = altitude < HORIZON_FADE_ALTITUDE_M
+      ? Math.min(eclipseLit, horizonLit)
+      : eclipseLit;
+    sunLight.intensity = SUN_LIGHT_INTENSITY * sunLit;
+    hemisphere.position.set(_up[0], _up[1], _up[2]);
+    hemisphere.intensity = planetMode ? 0.35 : (0.18 + 0.87 * dayFactor);
+
+    return {
+      theta,
+      sunDirection: sunDirectionRender,
+      moonDirection: moonDirectionRender,
+      dayFactor,
+      atmoFactor,
+      skyBlend: planetMode ? 0 : skyBlend,
+      sunUp,
+      sunLit,
+    };
   }
 
   function dispose() {
@@ -536,19 +876,20 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     scene.remove?.(sun);
     scene.remove?.(moon);
     scene.remove?.(sunLight);
+    scene.remove?.(hemisphere);
     scene.fog = null;
     earthGeometry.dispose?.();
-    cloudsGeometry.dispose?.();
     atmosphereGeometry.dispose?.();
     skyDomeGeometry.dispose?.();
     starGeometry.dispose?.();
     groundGeometry.dispose?.();
     padGeometry.dispose?.();
-    for (const material of [earthMaterial, cloudsMaterial, atmosphereMaterial, skyDomeMaterial, starsMaterial, padMaterial, waterMaterial]) {
+    for (const material of [earthMaterial, atmosphereMaterial, skyDomeMaterial, starsMaterial, padMaterial, waterMaterial]) {
       material?.dispose?.();
     }
-    texture?.dispose?.();
-    nightTexture?.dispose?.();
+    if (texture && texture !== earthTextures.map) texture?.dispose?.();
+    if (nightTexture) nightTexture?.dispose?.();
+    if (cloudMap && cloudMap !== cloudTextures.map) cloudMap?.dispose?.();
     terrainTex?.dispose?.();
     earthTextures.dispose?.();
     cloudTextures.dispose?.();

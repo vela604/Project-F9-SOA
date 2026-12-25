@@ -32,6 +32,14 @@ jobs:
           cp index.html .nojekyll _site/
           cp -r web src data _site/
 
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Quality gate
+        run: npm run check && npm test
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
 

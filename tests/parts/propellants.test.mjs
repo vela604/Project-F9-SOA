@@ -18,13 +18,13 @@ import {
   splitMass,
 } from '../../src/parts/propellants.js';
 
-const IDS = ['rp1-lox', 'rp1-lox-chilled', 'ch4-lox', 'n2-cold-gas', 'hydrazine-placeholder'];
+const IDS = ['rp1-lox', 'rp1-lox-chilled', 'ch4-lox', 'n2-cold-gas', 'he-cold-gas', 'hydrazine-placeholder'];
 
 /** Unfrozen deep copy of a catalog record, to break on purpose. */
 const copyOf = (id) => structuredClone(getPropellant(id));
 const codes = (record) => checkPropellantRecord(record).map((e) => e.code);
 
-test('catalog holds exactly the five required propellants in order', () => {
+test('catalog holds exactly the six required propellants in order', () => {
   assert.deepEqual(listPropellants().map((p) => p.id), IDS);
   assert.deepEqual(Object.keys(PROPELLANTS), IDS);
   for (const id of IDS) assert.ok(hasPropellant(id));

@@ -63,14 +63,21 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
     return value;
   }
 
-  /** Cone aligned along the engine axis: apex at z = 0, widening toward -z. */
-  function exhaustCone(radius, length, color) {
-    const geometry = new THREE.CylinderGeometry(0.001, radius, length, radialSegments, 1, true);
-    // Three.js cylinders are built along +Y; rotate so the axis is +Z, then put the apex at 0.
+  /**
+   * Cone aligned along the engine axis: wide nozzle exit (`nozzleRadius`) at z = 0,
+   * tapering smoothly to `tailRadius` at z = -length.
+   * With rotateX(+PI/2), Three.js +Y (radiusTop) maps to +Z (z=0 nozzle exit)
+   * and -Y (radiusBottom) maps to -Z (z=-length aft tip).
+   */
+  function exhaustCone(nozzleRadius, tailRadius, length, color, ownedGeos, ownedMats) {
+    const geometry = new THREE.CylinderGeometry(nozzleRadius, tailRadius, length, radialSegments, 1, true);
     if (geometry.rotateX) geometry.rotateX(HALF_TURN / 2);
     if (geometry.translate) geometry.translate(0, 0, -length / 2);
     geometries.push(geometry);
-    return new THREE.Mesh(geometry, material(color));
+    ownedGeos?.push(geometry);
+    const mat = material(color);
+    ownedMats?.push(mat);
+    return new THREE.Mesh(geometry, mat);
   }
 
   function attachRig(bodyId, rig) {
@@ -82,8 +89,24 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
       group.visible = false;
       // The bell now spans z = 0 (throat) to -length (exit); start the plume at the exit plane.
       group.position.z = -engine.length;
-      const inner = exhaustCone(engine.exitRadius * INNER_RADIUS_FACTOR, engine.exitRadius * INNER_LENGTH_FACTOR, 0xfff4cc);
-      const outer = exhaustCone(engine.exitRadius * OUTER_RADIUS_FACTOR, engine.exitRadius * OUTER_LENGTH_FACTOR, 0xff7a1a);
+      const ownedGeos = [];
+      const ownedMats = [];
+      const inner = exhaustCone(
+        engine.exitRadius * INNER_RADIUS_FACTOR,
+        Math.max(0.02, engine.exitRadius * 0.08),
+        engine.exitRadius * INNER_LENGTH_FACTOR,
+        0xfff4cc,
+        ownedGeos,
+        ownedMats,
+      );
+      const outer = exhaustCone(
+        engine.exitRadius * 0.96,
+        engine.exitRadius * 0.32,
+        engine.exitRadius * OUTER_LENGTH_FACTOR,
+        0xff7a1a,
+        ownedGeos,
+        ownedMats,
+      );
       group.add(inner);
       group.add(outer);
 
@@ -92,7 +115,10 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
       for (let i = 0; i < MACH_DIAMOND_OFFSETS.length; i += 1) {
         const diamondGeometry = new THREE.SphereGeometry(engine.exitRadius * 0.26, 8, 6);
         geometries.push(diamondGeometry);
-        const diamond = new THREE.Mesh(diamondGeometry, material(0xfff9e6, 0));
+        ownedGeos.push(diamondGeometry);
+        const diamondMat = material(0xfff9e6, 0);
+        ownedMats.push(diamondMat);
+        const diamond = new THREE.Mesh(diamondGeometry, diamondMat);
         diamond.name = `${key}-mach-diamond-${i}`;
         diamond.position.z = -MACH_DIAMOND_OFFSETS[i] * engine.exitRadius;
         if (diamond.scale?.set) diamond.scale.set(1, 1, 1.8);
@@ -104,7 +130,10 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
       // Glowing nozzle exit disc.
       const glowGeometry = new THREE.CircleGeometry(engine.exitRadius * 0.92, radialSegments);
       geometries.push(glowGeometry);
-      const glow = new THREE.Mesh(glowGeometry, material(0xffd8a8, 0));
+      ownedGeos.push(glowGeometry);
+      const glowMat = material(0xffd8a8, 0);
+      ownedMats.push(glowMat);
+      const glow = new THREE.Mesh(glowGeometry, glowMat);
       glow.name = `${key}-nozzle-glow`;
       glow.position.z = 0.01;
       glow.rotation.y = HALF_TURN; // face aft, down the plume axis
@@ -120,6 +149,8 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
         outer,
         diamonds,
         glow,
+        ownedGeos,
+        ownedMats,
         flow: 0,
         pressurePa: AIR.seaLevelPressure,
         phase: phaseOf(key),
@@ -128,16 +159,31 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
     attachedRigs.set(bodyId, rig);
   }
 
+  function releaseOwned(entry) {
+    for (const geometry of entry.ownedGeos ?? []) {
+      geometry?.dispose?.();
+      const index = geometries.indexOf(geometry);
+      if (index >= 0) geometries.splice(index, 1);
+    }
+    for (const mat of entry.ownedMats ?? []) {
+      mat?.dispose?.();
+      const index = materials.indexOf(mat);
+      if (index >= 0) materials.splice(index, 1);
+    }
+  }
+
   function detachRig(bodyId) {
     attachedRigs.delete(bodyId);
     for (const [key, entry] of plumes) {
       if (entry.bodyId !== bodyId) continue;
       entry.group.parent?.remove?.(entry.group);
+      releaseOwned(entry);
       plumes.delete(key);
     }
     for (const [key, entry] of rcsPuffs) {
       if (entry.bodyId !== bodyId) continue;
       entry.group.parent?.remove?.(entry.group);
+      releaseOwned(entry);
       rcsPuffs.delete(key);
     }
   }
@@ -226,10 +272,14 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
       if (rcsPuffs.has(key)) continue;
       const geometry = new THREE.CylinderGeometry(0.001, RCS_PUFF_RADIUS, RCS_PUFF_LENGTH, 8, 1, true);
       geometries.push(geometry);
+      const ownedGeos = [geometry];
+      const ownedMats = [];
       const group = new THREE.Group();
       group.name = `${key}-puff`;
       group.position.set(thruster.position.y, thruster.position.z, thruster.position.x + stationZ);
-      const mesh = new THREE.Mesh(geometry, material(0xffffff));
+      const rcsMat = material(0xffffff);
+      ownedMats.push(rcsMat);
+      const mesh = new THREE.Mesh(geometry, rcsMat);
       mesh.position.set(0, 0, -RCS_PUFF_LENGTH / 2);
       group.add(mesh);
       const direction = new THREE.Vector3(thruster.direction.y, thruster.direction.z, thruster.direction.x);
@@ -240,7 +290,7 @@ export function createPlumeManager({ THREE, segments = 16, machDiamonds = true }
       }
       group.visible = false;
       rig.group.add(group);
-      rcsPuffs.set(key, { bodyId, group, mesh });
+      rcsPuffs.set(key, { bodyId, group, mesh, ownedGeos, ownedMats });
     }
   }
 

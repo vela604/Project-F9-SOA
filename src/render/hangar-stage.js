@@ -20,7 +20,7 @@
  * Drag-to-orbit (touch-action: pan-y), wheel zoom, ResizeObserver and idempotent dispose().
  */
 
-import { ACTUATOR_SPECS } from '../config/hardware-specs.js';
+import { getHardwareSnapshot } from '../config/hardware-specs.js';
 import { buildVehicleMesh, updateArticulation } from './vehicle-mesh.js';
 
 const TWO_PI = Math.PI * 2;
@@ -83,12 +83,12 @@ function moveToward(current, target, maxDelta) {
 
 /** Live SSOT actuator rates (1/s) with safe fallbacks if specs are unavailable. */
 function legDeployRate() {
-  const rate = ACTUATOR_SPECS?.legDeploy?.maxRate;
+  const rate = getHardwareSnapshot().ACTUATOR_SPECS?.legDeploy?.maxRate;
   return isNum(rate) && rate > 0 ? rate : 0.25;
 }
 
 function gridFinDeployRate() {
-  const rate = ACTUATOR_SPECS?.gridFinDeploy?.maxRate;
+  const rate = getHardwareSnapshot().ACTUATOR_SPECS?.gridFinDeploy?.maxRate;
   return isNum(rate) && rate > 0 ? rate : 0.22;
 }
 

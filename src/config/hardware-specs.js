@@ -95,8 +95,13 @@ export const HARDWARE_DEFAULTS = deepFreeze({
   },
 });
 
-/** Live SSOT objects imported by physics, aero, cameras, and 3D renderers. */
-export const ACTUATOR_SPECS = deepClone(HARDWARE_DEFAULTS.ACTUATOR_SPECS);
+/**
+ * Immutable canonical physics specs. ACTUATOR_SPECS is the deep-frozen defaults record itself:
+ * runtime edits are persisted as overrides and resolved into snapshots, never written here.
+ */
+export const ACTUATOR_SPECS = HARDWARE_DEFAULTS.ACTUATOR_SPECS;
+
+/** Live visual SSOT objects imported by cameras, 3D renderers and UI controls. */
 export const GRID_FIN_SPEC = deepClone(HARDWARE_DEFAULTS.GRID_FIN_SPEC);
 export const LANDING_LEG_SPEC = deepClone(HARDWARE_DEFAULTS.LANDING_LEG_SPEC);
 export const INTERSTAGE_SPEC = deepClone(HARDWARE_DEFAULTS.INTERSTAGE_SPEC);
@@ -105,7 +110,6 @@ export const ENGINE_VISUAL_SPEC = deepClone(HARDWARE_DEFAULTS.ENGINE_VISUAL_SPEC
 export const TANK_ROLE_THRESHOLDS = deepClone(HARDWARE_DEFAULTS.TANK_ROLE_THRESHOLDS);
 
 const LIVE_GROUPS = {
-  ACTUATOR_SPECS,
   GRID_FIN_SPEC,
   LANDING_LEG_SPEC,
   INTERSTAGE_SPEC,
@@ -113,6 +117,9 @@ const LIVE_GROUPS = {
   ENGINE_VISUAL_SPEC,
   TANK_ROLE_THRESHOLDS,
 };
+
+/** Mutable runtime override ledger, persisted by saveHardwareOverrides(). */
+let userOverrides = {};
 
 function mergeNumeric(target, defaults, patch) {
   if (!patch || typeof patch !== 'object') return;
@@ -127,13 +134,44 @@ function mergeNumeric(target, defaults, patch) {
   }
 }
 
+function mergeNumericOverride(target, defaults, patch) {
+  if (!patch || typeof patch !== 'object') return;
+  for (const [k, defVal] of Object.entries(defaults)) {
+    if (!Object.hasOwn(patch, k)) continue;
+    const val = patch[k];
+    if (typeof defVal === 'number' && typeof val === 'number' && Number.isFinite(val)) {
+      target[k] = val;
+    } else if (defVal && typeof defVal === 'object' && val && typeof val === 'object' && !Array.isArray(val)) {
+      if (!target[k] || typeof target[k] !== 'object') target[k] = {};
+      mergeNumericOverride(target[k], defVal, val);
+    }
+  }
+}
+
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * Resolve the full hardware spec set for a given overrides payload without mutating any live
+ * object. Returns a deep-frozen snapshot (safe to embed in a run manifest).
+ */
+export function resolveHardwareSpecs(overrides = null) {
+  const snapshot = deepClone(HARDWARE_DEFAULTS);
+  if (isPlainObject(overrides)) {
+    for (const [groupName, defGroup] of Object.entries(HARDWARE_DEFAULTS)) {
+      if (isPlainObject(overrides[groupName])) mergeNumeric(snapshot[groupName], defGroup, overrides[groupName]);
+    }
+  }
+  return deepFreeze(snapshot);
+}
+
 export function getHardwareSnapshot() {
-  return deepClone(LIVE_GROUPS);
+  return resolveHardwareSpecs(userOverrides);
 }
 
 export function resetHardwareOverrides(storage = null) {
-  for (const [groupName, defGroup] of Object.entries(HARDWARE_DEFAULTS)) {
-    mergeNumeric(LIVE_GROUPS[groupName], defGroup, defGroup);
+  userOverrides = {};
+  for (const [groupName, defGroup] of Object.entries(LIVE_GROUPS)) {
+    mergeNumeric(defGroup, HARDWARE_DEFAULTS[groupName], HARDWARE_DEFAULTS[groupName]);
   }
   if (storage && typeof storage.setItem === 'function') {
     try { storage.setItem(HARDWARE_OVERRIDES_KEY, '{}'); } catch { /* ignore */ }
@@ -142,10 +180,16 @@ export function resetHardwareOverrides(storage = null) {
 }
 
 export function applyHardwareOverrides(overrides) {
-  if (!overrides || typeof overrides !== 'object') return getHardwareSnapshot();
+  if (!isPlainObject(overrides)) return getHardwareSnapshot();
   for (const [groupName, defGroup] of Object.entries(HARDWARE_DEFAULTS)) {
-    if (overrides[groupName]) {
-      mergeNumeric(LIVE_GROUPS[groupName], defGroup, overrides[groupName]);
+    const patch = overrides[groupName];
+    if (!isPlainObject(patch)) continue;
+    const next = {};
+    if (isPlainObject(userOverrides[groupName])) mergeNumericOverride(next, defGroup, userOverrides[groupName]);
+    mergeNumericOverride(next, defGroup, patch);
+    userOverrides[groupName] = next;
+    if (Object.hasOwn(LIVE_GROUPS, groupName)) {
+      mergeNumeric(LIVE_GROUPS[groupName], defGroup, patch);
     }
   }
   return getHardwareSnapshot();

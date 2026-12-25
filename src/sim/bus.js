@@ -29,6 +29,7 @@ export const COMMAND_TYPES = Object.freeze([
   'engine.gimbal',
   'engine.ignite',
   'engine.shutdown',
+  'engine.fail',
   'attitude.pitch',
   'attitude.set',
   'clamp.release',
@@ -38,7 +39,9 @@ export const COMMAND_TYPES = Object.freeze([
   'fairing.split',
   'legs.deploy',
   'fin.deflect',
+  'fin.deploy',
   'rcs.fire',
+  'rcs.pulse',
 ]);
 
 /** Types the flight session can execute (S12 commands plus the S13 separations). */
@@ -47,6 +50,7 @@ export const IMPLEMENTED_TYPES = Object.freeze([
   'engine.gimbal',
   'engine.ignite',
   'engine.shutdown',
+  'engine.fail',
   'attitude.pitch',
   'attitude.set',
   'clamp.release',
@@ -56,7 +60,9 @@ export const IMPLEMENTED_TYPES = Object.freeze([
   'fairing.split',
   'legs.deploy',
   'fin.deflect',
+  'fin.deploy',
   'rcs.fire',
+  'rcs.pulse',
 ]);
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/;
@@ -107,16 +113,19 @@ const PAYLOAD = Object.freeze({
   'engine.gimbal': ['bodyId', 'engineId', 'partId', 'pitch', 'yaw'],
   'engine.ignite': ['bodyId', 'engineId', 'partId', 'throttle'],
   'engine.shutdown': ['bodyId', 'engineId', 'partId'],
+  'engine.fail': ['bodyId', 'engineId', 'partId', 'mode'],
   'attitude.pitch': ['bodyId', 'pitch'],
   'attitude.set': ['bodyId', 'q'],
   'clamp.release': ['bodyId'],
   'fuel.load': ['bodyId', 'tankId', 'fraction'],
   'time.scale': ['scale'],
-  'stage.separate': ['bodyId', 'stageId'],
-  'fairing.split': ['bodyId'],
+  'stage.separate': ['bodyId', 'stageId', 'impulseNs'],
+  'fairing.split': ['bodyId', 'impulseNs'],
   'legs.deploy': ['bodyId', 'deploy'],
   'fin.deflect': ['bodyId', 'finId', 'angle', 'deflections'],
-  'rcs.fire': ['bodyId', 'duties'],
+  'fin.deploy': ['bodyId', 'deploy'],
+  'rcs.fire': ['bodyId', 'duties', 'durationTicks'],
+  'rcs.pulse': ['bodyId', 'duties', 'durationTicks'],
 });
 
 function rejectUnknownFields(input, allowed) {
@@ -183,6 +192,17 @@ export function validateCommand(input, { tick = 0, seq = 0 } = {}) {
       out.engineId = requireId(engineIdOf(input), 'engineId');
       break;
     }
+    case 'engine.fail': {
+      out.bodyId = requireId(input.bodyId, 'bodyId');
+      out.engineId = requireId(engineIdOf(input), 'engineId');
+      if (input.mode !== undefined) {
+        if (input.mode !== 'cutoff' && input.mode !== 'locked') fail('bad_field', 'mode', 'must be "cutoff" or "locked"');
+        out.mode = input.mode;
+      } else {
+        out.mode = 'cutoff';
+      }
+      break;
+    }
     case 'attitude.pitch': {
       out.bodyId = requireId(input.bodyId, 'bodyId');
       out.pitch = requireAngle(input.pitch, 'pitch');
@@ -221,10 +241,20 @@ export function validateCommand(input, { tick = 0, seq = 0 } = {}) {
     case 'stage.separate': {
       out.bodyId = requireId(input.bodyId, 'bodyId');
       if (input.stageId !== undefined) out.stageId = requireId(input.stageId, 'stageId');
+      if (input.impulseNs !== undefined) {
+        const v = requireFinite(input.impulseNs, 'impulseNs');
+        if (v < 0) fail('bad_impulse', 'impulseNs', `must be >= 0, got ${v}`);
+        out.impulseNs = v;
+      }
       break;
     }
     case 'fairing.split': {
       out.bodyId = requireId(input.bodyId, 'bodyId');
+      if (input.impulseNs !== undefined) {
+        const v = requireFinite(input.impulseNs, 'impulseNs');
+        if (v < 0) fail('bad_impulse', 'impulseNs', `must be >= 0, got ${v}`);
+        out.impulseNs = v;
+      }
       break;
     }
     case 'legs.deploy': {
@@ -249,6 +279,12 @@ export function validateCommand(input, { tick = 0, seq = 0 } = {}) {
       }
       break;
     }
+    case 'fin.deploy': {
+      out.bodyId = requireId(input.bodyId, 'bodyId');
+      if (typeof input.deploy !== 'boolean') fail('bad_field', 'deploy', 'must be a boolean');
+      out.deploy = input.deploy;
+      break;
+    }
     case 'rcs.fire': {
       out.bodyId = requireId(input.bodyId, 'bodyId');
       if (!isObject(input.duties)) fail('bad_field', 'duties', 'must be an object { thrusterId: fraction }');
@@ -256,6 +292,21 @@ export function validateCommand(input, { tick = 0, seq = 0 } = {}) {
         if (!isFiniteNumber(value) || value < 0 || value > 1) fail('bad_field', `duties.${key}`, 'must be a finite number in [0, 1]');
       }
       out.duties = Object.freeze({ ...input.duties });
+      if (input.durationTicks !== undefined) {
+        if (!Number.isSafeInteger(input.durationTicks) || input.durationTicks < 1) fail('bad_duration', 'durationTicks', `must be a positive safe integer >= 1, got ${String(input.durationTicks)}`);
+        out.durationTicks = input.durationTicks;
+      }
+      break;
+    }
+    case 'rcs.pulse': {
+      out.bodyId = requireId(input.bodyId, 'bodyId');
+      if (!isObject(input.duties)) fail('bad_field', 'duties', 'must be an object { thrusterId: fraction }');
+      for (const [key, value] of Object.entries(input.duties)) {
+        if (!isFiniteNumber(value) || value < 0 || value > 1) fail('bad_field', `duties.${key}`, 'must be a finite number in [0, 1]');
+      }
+      out.duties = Object.freeze({ ...input.duties });
+      if (!Number.isSafeInteger(input.durationTicks) || input.durationTicks < 1) fail('bad_duration', 'durationTicks', `must be a positive safe integer >= 1, got ${String(input.durationTicks)}`);
+      out.durationTicks = input.durationTicks;
       break;
     }
     default:

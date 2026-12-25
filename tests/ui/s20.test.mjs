@@ -660,7 +660,8 @@ test('fleet hardware groups update live hardware-specs, persist to storage, and 
   ], storage);
 
   assert.equal(hw.GRID_FIN_SPEC.spanM, 2.25, 'live SSOT object updated in place');
-  assert.equal(hw.ACTUATOR_SPECS.legDeploy.maxRate, 0.5, 'nested actuator override updated live');
+  assert.equal(hw.getHardwareSnapshot().ACTUATOR_SPECS.legDeploy.maxRate, 0.5, 'nested actuator override resolved into the live snapshot');
+  assert.equal(hw.ACTUATOR_SPECS.legDeploy.maxRate, hw.HARDWARE_DEFAULTS.ACTUATOR_SPECS.legDeploy.maxRate, 'immutable ACTUATOR_SPECS stays canonical');
   const persisted = JSON.parse(storage.getItem(hw.HARDWARE_OVERRIDES_KEY));
   assert.equal(persisted.GRID_FIN_SPEC.spanM, 2.25, 'span persisted to storage');
   assert.equal(persisted.ACTUATOR_SPECS.legDeploy.maxRate, 0.5, 'actuator rate persisted to storage');

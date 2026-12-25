@@ -23,6 +23,7 @@ export const EVENT_TYPES = Object.freeze([
   'max-q',
   'apogee',
   'entry-interface',
+  'sea-level-crossing',
   'touchdown',
   'staging-conditions',
   'separation',
@@ -30,6 +31,7 @@ export const EVENT_TYPES = Object.freeze([
   'clamp-release',
   'legs-deploy',
   'fin-deflect',
+  'fin-deploy',
   'rcs-fire',
   'landed',
   'crash',
@@ -224,7 +226,7 @@ export function measureBody(sim, body, scratch = null) {
  *   max-q              once, after dynamic pressure has clearly fallen from its peak
  *   apogee             vertical speed crosses zero above a minimum altitude
  *   entry-interface    descending through the configured altitude
- *   touchdown          descending through the ground altitude
+ *   sea-level-crossing descending through the ground altitude (touchdown is ContactTracker-only)
  *   staging-conditions altitude and inertial speed both reach the configured staging gates
  *   S14 adds the contact outcome events (touchdown / landed / crash / tip-over / splashdown),
  *   recorded by the session's contact tracker rather than the altitude gates above.
@@ -266,7 +268,7 @@ export class EventSystem {
   update(sim) {
     const before = this.#log.length;
     for (const body of sim.state.bodies.values()) this.#updateBody(sim, body);
-    return Object.freeze(this.#log.toJSON().slice(before));
+    return this.#log.slice(before);
   }
 
   #stateFor(bodyId) {
@@ -303,32 +305,33 @@ export class EventSystem {
       state.maxQEvent = { tick, altitudeM: now.altitudeM, speedMps: now.speedMps };
     } else if (!state.maxQLogged && state.maxQ >= this.#options.maxQMinPa && now.dynamicPressurePa < state.maxQ * (1 - this.#options.maxQDropFraction)) {
       state.maxQLogged = true;
-      this.#record('max-q', tick, { ...state.maxQEvent, dynamicPressurePa: state.maxQ }, 'maximum dynamic pressure', 'info');
+      this.#record('max-q', tick, { bodyId: body.id, ...state.maxQEvent, dynamicPressurePa: state.maxQ }, 'maximum dynamic pressure', 'info');
     }
 
     if (!state.liftoffLogged && !body.constraint && now.verticalSpeedMps >= this.#options.liftoffMinVerticalSpeedMps) {
       state.liftoffLogged = true;
-      this.#record('liftoff', tick, { altitudeM: now.altitudeM, verticalSpeedMps: now.verticalSpeedMps }, 'liftoff', 'info');
+      this.#record('liftoff', tick, { bodyId: body.id, altitudeM: now.altitudeM, verticalSpeedMps: now.verticalSpeedMps }, 'liftoff', 'info');
     }
 
     if (previous) {
       if (!state.apogeeLogged && previous.verticalSpeedMps > 0 && now.verticalSpeedMps <= 0 && now.altitudeM > this.#options.apogeeMinAltitudeM) {
         state.apogeeLogged = true;
-        this.#record('apogee', tick, { altitudeM: now.altitudeM, speedMps: now.speedMps }, 'apogee', 'info');
+        this.#record('apogee', tick, { bodyId: body.id, altitudeM: now.altitudeM, speedMps: now.speedMps }, 'apogee', 'info');
       }
       if (!state.entryLogged && previous.altitudeM > this.#options.entryInterfaceAltitudeM && now.altitudeM <= this.#options.entryInterfaceAltitudeM) {
         state.entryLogged = true;
-        this.#record('entry-interface', tick, { altitudeM: now.altitudeM, verticalSpeedMps: now.verticalSpeedMps }, 'entry interface', 'info');
+        this.#record('entry-interface', tick, { bodyId: body.id, altitudeM: now.altitudeM, verticalSpeedMps: now.verticalSpeedMps }, 'entry interface', 'info');
       }
       if (!state.touchdownLogged && previous.altitudeM > this.#options.touchdownAltitudeM && now.altitudeM <= this.#options.touchdownAltitudeM) {
         state.touchdownLogged = true;
-        this.#record('touchdown', tick, { altitudeM: now.altitudeM, verticalSpeedMps: now.verticalSpeedMps }, 'touchdown', 'info');
+        this.#record('sea-level-crossing', tick, { bodyId: body.id, altitudeM: now.altitudeM, verticalSpeedMps: now.verticalSpeedMps }, 'sea-level altitude crossing', 'info');
       }
     }
 
     if (!state.stagingLogged && now.altitudeM >= this.#options.stagingAltitudeM && now.speedMps >= this.#options.stagingSpeedMps) {
       state.stagingLogged = true;
       this.#record('staging-conditions', tick, {
+        bodyId: body.id,
         altitudeM: now.altitudeM,
         speedMps: now.speedMps,
         targetAltitudeM: this.#options.stagingAltitudeM,
@@ -337,6 +340,26 @@ export class EventSystem {
     }
 
     state.previous = now;
+  }
+
+  /**
+   * Transfer flight-phase latches to a newly separated child body so ascent milestones
+   * (liftoff, max-Q, staging-conditions) never re-fire on the upper stage or fairing, while
+   * per-body trajectory milestones (apogee, entry-interface, sea-level-crossing) remain active.
+   */
+  inheritBody(parentId, childId) {
+    const parent = this.#bodies.get(parentId);
+    if (!parent) return;
+    const child = this.#stateFor(childId);
+    child.previous = parent.previous ? { ...parent.previous } : null;
+    child.maxQ = parent.maxQ;
+    child.maxQEvent = parent.maxQEvent ? { ...parent.maxQEvent } : null;
+    child.maxQLogged = parent.maxQLogged;
+    child.liftoffLogged = parent.liftoffLogged;
+    child.stagingLogged = parent.stagingLogged;
+    child.apogeeLogged = false;
+    child.entryLogged = false;
+    child.touchdownLogged = false;
   }
 
   /** S15: per-body latch state plus the underlying event log. */

@@ -57,7 +57,7 @@ test('rcs: a gimbal-capable engine is not accepted as an RCS thruster', () => {
 });
 
 test('rcs: catalog ids and frozen records', () => {
-  assert.deepEqual(listRcsLayoutIds(), ['generic-gn2-acs-reference']);
+  assert.deepEqual(listRcsLayoutIds(), ['generic-gn2-acs-reference', 'f9-booster-cold-gas']);
   assert.ok(Object.isFrozen(layout()) && Object.isFrozen(layout().thrusters));
 });
 

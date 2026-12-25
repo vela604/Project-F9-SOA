@@ -93,6 +93,30 @@ function buildSite(entry, index) {
     ? defaultContactAltM
     : requireNumber(`${where} (${id})`, entry.contactAltM, 'contactAltM');
   if (contactAltM < 0) fail(`${where} (${id})`, 'contactAltM must be >= 0');
+  // ZADS-5E: split the legacy render/contact altitude into the physical support height and
+  // the Mechazilla catch-arm height while preserving both legacy fields.
+  const defaultSupportAltM = type === 'droneship'
+    ? contactAltM
+    : type === 'landingZone'
+      ? 0.5
+      : 0;
+  const supportAltM = entry.supportAltM === undefined
+    ? defaultSupportAltM
+    : requireNumber(`${where} (${id})`, entry.supportAltM, 'supportAltM');
+  if (supportAltM < 0) fail(`${where} (${id})`, 'supportAltM must be >= 0');
+  const defaultCatchAltM = padStyle === 'mechazilla' ? contactAltM : null;
+  const catchAltM = entry.catchAltM === undefined
+    ? defaultCatchAltM
+    : (entry.catchAltM === null ? null : requireNumber(`${where} (${id})`, entry.catchAltM, 'catchAltM'));
+  if (catchAltM !== null && catchAltM < 0) fail(`${where} (${id})`, 'catchAltM must be >= 0');
+  const deckLengthM = type === 'droneship'
+    ? (entry.deckLengthM === undefined ? 91 : requireNumber(`${where} (${id})`, entry.deckLengthM, 'deckLengthM'))
+    : null;
+  const deckWidthM = type === 'droneship'
+    ? (entry.deckWidthM === undefined ? 52 : requireNumber(`${where} (${id})`, entry.deckWidthM, 'deckWidthM'))
+    : null;
+  if (deckLengthM !== null && !(deckLengthM > 0)) fail(`${where} (${id})`, 'deckLengthM must be > 0');
+  if (deckWidthM !== null && !(deckWidthM > 0)) fail(`${where} (${id})`, 'deckWidthM must be > 0');
   const frame = frameFromDegrees(`${where} (${id})`, entry);
   return Object.freeze({
     id,
@@ -107,6 +131,10 @@ function buildSite(entry, index) {
     oceanAreaId: typeof entry.oceanAreaId === 'string' && entry.oceanAreaId.length > 0 ? entry.oceanAreaId : null,
     contactAltM,
     contactElevationM: frame.alt + contactAltM,
+    supportAltM,
+    catchAltM,
+    deckLengthM,
+    deckWidthM,
     custom: Boolean(entry.custom),
   });
 }

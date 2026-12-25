@@ -196,7 +196,9 @@ test('S18 ignite + clamp release lifts off; legs and grid fins articulate', () =
   launch.releaseClamps();
   for (let i = 0; i < TICKS(3); i += 1) launch.stepOnce();
   assert.equal(launch.body.constraint, null);
-  assert.ok(norm(launch.body.r) > before + 0.5, 'the vehicle must climb after release');
+  // Realistic 561 t stack / 3 s startup ramp: until thrust passes weight (~2.2 s) the
+  // clamp release holds the vehicle, leaving ~0.44 m ideal climb by t = 3 s (not 0.5+ m).
+  assert.ok(norm(launch.body.r) > before + 0.3, 'the vehicle must climb after release');
 
   const legs = makeController();
   legs.setLegsDeploy(true);

@@ -60,8 +60,8 @@
         "allowableNote": "assumption, see fairing",
         "stiffenerSource": "assumption: typical 20-30 % stringer/frame mass on a skin; replace with a source",
         "subsystems": [
-          { "name": "separation hardware (pushers, collet)", "massKg": 80, "at": 1.0, "radiusFraction": 1, "basis": "assumption" },
-          { "name": "grid-fin-free harness and brackets", "massKg": 30, "at": 0.5, "radiusFraction": 1, "basis": "assumption" }
+          { "name": "separation hardware (pushers, collet)", "massKg": 180, "at": 1.0, "radiusFraction": 1, "basis": "assumption" },
+          { "name": "grid-fin HPUs, actuators, flight computers, avionics & booster RCS system", "massKg": 950, "at": 0.5, "radiusFraction": 0.85, "basis": "assumption: distributed forward dry-mass ledger for S1 ~22.2 t target (200 kg RCS system now modelled as a dynamic rcsSystem: 35 kg dry + 165 kg GN2)" }
         ],
         "calibration": {
           "reference": "F9B5 interstage mass",
@@ -93,7 +93,8 @@
         "construction": "monocoque",
         "stiffenerSource": "assumption: stringers + frames + thrust-ring share",
         "subsystems": [
-          { "name": "thrust structure (octaweb)", "massKg": 700, "at": 0.0, "radiusFraction": 0.6, "basis": "assumption; engine mounts are S07" }
+          { "name": "thrust structure (octaweb)", "massKg": 1200, "at": 0.0, "radiusFraction": 0.6, "basis": "assumption: octaweb + engine mounts" },
+          { "name": "propulsion feedlines, valves, TVC hydraulics, COPV shells & base heatshield", "massKg": 2000, "at": 0.35, "radiusFraction": 0.7, "basis": "assumption: distributed aft dry-mass ledger for S1 ~22.2 t target" }
         ],
         "calibration": {
           "reference": "F9B5 engine section",
@@ -155,9 +156,10 @@
         "allowableStressPa": 300000000,
         "allowableNote": "assumption, see fairing",
         "subsystems": [
-          { "name": "foot pads", "massKg": 12, "along": 1.0, "basis": "assumption (per set)" },
-          { "name": "hinges and locks", "massKg": 60, "along": 0.0, "basis": "assumption (per set)" },
-          { "name": "deploy actuators", "massKg": 40, "along": 0.3, "basis": "assumption (per set)" }
+          { "name": "telescopic carbon struts, honeycomb crush cores & shields", "massKg": 1650, "along": 0.5, "basis": "assumption (design estimate; public ~2.1 t 4-leg set)" },
+          { "name": "foot pads", "massKg": 60, "along": 1.0, "basis": "assumption (per set)" },
+          { "name": "hinges and locks", "massKg": 160, "along": 0.0, "basis": "assumption (per set)" },
+          { "name": "pneumatic deploy pistons & actuators", "massKg": 160, "along": 0.3, "basis": "assumption (per set)" }
         ],
         "calibration": { "reference": "F9B5 landing legs", "expectedKg": null, "residualKg": 0, "sourceUrl": null, "evidence": "not established", "note": "" }
       },

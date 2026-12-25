@@ -302,3 +302,98 @@ export function plateSets({ generic = false } = {}) {
     },
   ];
 }
+
+// ---------------------------------------------------------------- blunt base / end-face data
+
+/** Mach nodes of the blunt-base / end-face correlation (0-25). */
+export const BASE_DISC_MACH_AXIS = Object.freeze([0, 0.3, 0.6, 0.85, 1.05, 1.3, 2.0, 3.5, 5.0, 10.0, 25.0]);
+
+const BASE_WINDWARD_CD = Object.freeze([
+  0.95, 0.95, 0.95, 1.15, 1.35, 1.32, 1.20, 1.45,
+  newtonianCpMax(5), newtonianCpMax(10), newtonianCpMax(25),
+]);
+const BASE_SUCTION_CD = Object.freeze([0.18, 0.18, 0.18, 0.20, 0.35, 0.30, 0.15, 0.08, 0.04, 0, 0]);
+
+/**
+ * Blunt base / end-face correlation sets. For an aft-facing base face (the booster engine-bay
+ * base at z = 0), tail-first flow sees windward blunt-base drag (CA < 0) and nose-first flow sees
+ * leeward base suction (CA > 0); both scale with cos^2(alpha), CN = 0, XCP = 0.
+ * Returns an array of coefficient-set specs (one set) for createAeroSurface({ kind: 'base-disc' }).
+ */
+export function baseDiscSets({ facing = 'aft' } = {}) {
+  const alpha = alphaAxisDeg(5);
+  const rad = alpha.map((a) => (a * Math.PI) / 180);
+  const machAxis = [...BASE_DISC_MACH_AXIS];
+  const CA = machAxis.map((m, i) => rad.map((r) => {
+    const c = Math.cos(r);
+    if (c > 0) return BASE_SUCTION_CD[i] * c * c;
+    if (c < 0) return -BASE_WINDWARD_CD[i] * c * c;
+    return 0;
+  }));
+  const zeros = machAxis.map(() => alpha.map(() => 0));
+  const id = `base-disc-${facing}`;
+  const provenance = () => ({
+    sourceUrl: null,
+    sourceNote: 'Correlation trends from Hoerner blunt-base drag, Jorgensen high-alpha crossflow and DLR RETALT1 (Zenodo 7027367, CC BY 4.0): transonic base-drag peak near M 1.05, subsonic blunt-base drag ~0.95, hypersonic approach to modified Newtonian Cp_max, and leeward base suction during nose-first flow. Not a Falcon 9 measurement.',
+    evidence: 'correlation',
+    confidence: 'low',
+    conditions: {
+      machRange: [0, 25],
+      reynoldsRange: null,
+      note: 'Axisymmetric blunt base / end-face correlation trend; base heating, plume interaction and fin/body interference are not modelled.',
+    },
+    uncertainty: { relative: 0.25, note: '±25% correlation trend uncertainty; not a validated Falcon 9 coefficient set.' },
+  });
+  const xcpZeros = machAxis.map(() => alpha.map(() => 0));
+  return [{
+    id,
+    CA: { id: `${id}/CA`, quantity: 'CA', referenceArea: 'axial', machAxis: [...machAxis], alphaAxisDeg: [...alpha], values: CA, provenance: provenance() },
+    CN: { id: `${id}/CN`, quantity: 'CN', referenceArea: 'normal', machAxis: [...machAxis], alphaAxisDeg: [...alpha], values: zeros, provenance: provenance() },
+    XCP: { id: `${id}/XCP`, quantity: 'XCP', referenceArea: null, machAxis: [...machAxis], alphaAxisDeg: [...alpha], values: xcpZeros, provenance: provenance() },
+  }];
+}
+
+// ---------------------------------------------------------------- lattice grid-fin data
+
+/** Mach nodes of the lattice grid-fin correlation (0-25). */
+export const LATTICE_GRID_FIN_MACH_AXIS = Object.freeze([0, 0.5, 0.85, 1.05, 1.3, 2.0, 3.5, 5.0, 10.0, 25.0]);
+const LATTICE_CN_ALPHA = Object.freeze([3.5, 3.5, 2.8, 1.8, 2.1, 2.5, 2.2, 1.8, 1.6, 1.5]);
+const LATTICE_CA0 = Object.freeze([0.70, 0.72, 0.95, 1.35, 1.15, 0.95, 0.88, 0.85, 0.85, 0.85]);
+const LATTICE_CN_MAX = 1.45;
+
+/**
+ * Lattice grid-fin cascade correlation sets, referenced to the gross frontal outline area.
+ * Normal force follows a linear low-angle slope with smooth stall saturation and a transonic
+ * cell-choking dip; axial drag opposes the axial flow (CA > 0 nose-first, CA < 0 tail-first);
+ * XCP is 0.5 (centered on the hinge). Returns an array with one coefficient-set spec.
+ */
+export function latticeGridFinSets() {
+  const alpha = alphaAxisDeg(5);
+  const rad = alpha.map((a) => (a * Math.PI) / 180);
+  const machAxis = [...LATTICE_GRID_FIN_MACH_AXIS];
+  const CN = machAxis.map((m, i) => rad.map((r) => {
+    const aEff = Math.min(r, Math.PI - r);
+    return LATTICE_CN_MAX * Math.tanh((LATTICE_CN_ALPHA[i] * aEff) / LATTICE_CN_MAX);
+  }));
+  const CA = machAxis.map((m, i) => rad.map((r) => LATTICE_CA0[i] * Math.cos(r)));
+  const XCP = machAxis.map(() => alpha.map(() => 0.5));
+  const id = 'lattice-grid-fin';
+  const provenance = () => ({
+    sourceUrl: null,
+    sourceNote: 'Correlation trends from Washington & Miller (1993) and Burkhalter & Frank (1996) lattice grid-fin wind-tunnel studies: linear lift slope, transonic cell-choking dip around M 0.85-1.3, smooth stall saturation and axial lattice drag. Not a Falcon 9 grid-fin measurement.',
+    evidence: 'correlation',
+    confidence: 'low',
+    conditions: {
+      machRange: [0, 25],
+      reynoldsRange: null,
+      note: 'Lattice cascade correlation referenced to gross frontal outline area; finite thickness, frame blockage, body interference and hinge-gap detail are not modelled.',
+    },
+    uncertainty: { relative: 0.25, note: '±25% correlation trend uncertainty; not a validated Falcon 9 grid-fin coefficient set.' },
+  });
+  return [{
+    id,
+    CA: { id: `${id}/CA`, quantity: 'CA', referenceArea: 'axial', machAxis: [...machAxis], alphaAxisDeg: [...alpha], values: CA, provenance: provenance() },
+    CN: { id: `${id}/CN`, quantity: 'CN', referenceArea: 'normal', machAxis: [...machAxis], alphaAxisDeg: [...alpha], values: CN, provenance: provenance() },
+    XCP: { id: `${id}/XCP`, quantity: 'XCP', referenceArea: null, machAxis: [...machAxis], alphaAxisDeg: [...alpha], values: XCP, provenance: provenance() },
+  }];
+}

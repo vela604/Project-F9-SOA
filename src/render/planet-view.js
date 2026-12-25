@@ -17,7 +17,7 @@ import { computeOsculatingOrbit, sampleOsculatingOrbit } from './orbit-math.js';
 
 export { VIEW_MODES };
 
-const ORBIT_SAMPLES = 180;
+const ORBIT_SAMPLES = 360;
 const MARKER_RADIUS = 1;
 
 const COLOR_FOCUS = 0x38d9a9;
@@ -53,7 +53,7 @@ function isValidViewMode(mode) {
  * @param {number} [options.trailSampleEveryTicks=40]
  * @param {number} [options.trailMinMoveM=250]
  * @param {boolean} [options.showOrbitInLocal=false]
- * @param {number} [options.orbitSamples=180]
+ * @param {number} [options.orbitSamples=360]
  */
 export function createPlanetView({
   THREE,
@@ -161,13 +161,16 @@ export function createPlanetView({
   function ensureOrbitLine(bodyId, focusId) {
     let entry = orbitLines.get(bodyId);
     if (entry) return entry;
+    const capacity = Math.max(orbitSamples + 4, 364);
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(0), 3));
+    const positions = new Float32Array(capacity * 3);
+    const attr = new THREE.Float32BufferAttribute(positions, 3);
+    geometry.setAttribute('position', attr);
     const line = new THREE.Line(geometry, orbitMaterials[roleFor(bodyId, focusId)]);
     line.name = `orbit-${bodyId}`;
     line.visible = false;
     orbitGroup.add(line);
-    entry = { line, geometry };
+    entry = { line, geometry, positions, attr, capacity };
     orbitLines.set(bodyId, entry);
     return entry;
   }
@@ -187,14 +190,21 @@ export function createPlanetView({
       entry.line.visible = false;
       return 0;
     }
-    const positions = new Float32Array(points.length * 3);
+    if (points.length > entry.capacity) {
+      entry.capacity = Math.max(points.length + 4, 364);
+      entry.positions = new Float32Array(entry.capacity * 3);
+      entry.attr = new THREE.Float32BufferAttribute(entry.positions, 3);
+      entry.geometry.setAttribute('position', entry.attr);
+    }
     for (let i = 0; i < points.length; i += 1) {
       origin.eciToRenderPos(_scratch, points[i]);
-      positions[i * 3] = _scratch[0];
-      positions[i * 3 + 1] = _scratch[1];
-      positions[i * 3 + 2] = _scratch[2];
+      entry.positions[i * 3] = _scratch[0];
+      entry.positions[i * 3 + 1] = _scratch[1];
+      entry.positions[i * 3 + 2] = _scratch[2];
     }
-    entry.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    entry.attr.needsUpdate = true;
+    entry.attr.count = points.length;
+    entry.geometry.setDrawRange?.(0, points.length);
     entry.geometry.computeBoundingSphere?.();
     entry.line.visible = true;
     return points.length;
@@ -250,13 +260,16 @@ export function createPlanetView({
   function ensureTrail(bodyId) {
     let entry = trails.get(bodyId);
     if (entry) return entry;
+    const capacity = Math.max(maxTrailPoints, 400);
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(0), 3));
+    const positions = new Float32Array(capacity * 3);
+    const attr = new THREE.Float32BufferAttribute(positions, 3);
+    geometry.setAttribute('position', attr);
     const line = new THREE.Line(geometry, orbitMaterials[isFairing(bodyId) ? 'fairing' : 'booster']);
     line.name = `trail-${bodyId}`;
     line.visible = false;
     trailGroup.add(line);
-    entry = { samples: [], lastTick: null, lastPos: null, line, geometry };
+    entry = { samples: [], lastTick: null, lastPos: null, line, geometry, positions, attr, capacity };
     trails.set(bodyId, entry);
     return entry;
   }
@@ -287,17 +300,25 @@ export function createPlanetView({
       entry.line.visible = false;
       return 0;
     }
-    const positions = new Float32Array(entry.samples.length * 3);
-    for (let i = 0; i < entry.samples.length; i += 1) {
-      origin.eciToRenderPos(_scratch, entry.samples[i]);
-      positions[i * 3] = _scratch[0];
-      positions[i * 3 + 1] = _scratch[1];
-      positions[i * 3 + 2] = _scratch[2];
+    const count = entry.samples.length;
+    if (count > entry.capacity) {
+      entry.capacity = Math.max(count + 4, 400);
+      entry.positions = new Float32Array(entry.capacity * 3);
+      entry.attr = new THREE.Float32BufferAttribute(entry.positions, 3);
+      entry.geometry.setAttribute('position', entry.attr);
     }
-    entry.geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    for (let i = 0; i < count; i += 1) {
+      origin.eciToRenderPos(_scratch, entry.samples[i]);
+      entry.positions[i * 3] = _scratch[0];
+      entry.positions[i * 3 + 1] = _scratch[1];
+      entry.positions[i * 3 + 2] = _scratch[2];
+    }
+    entry.attr.needsUpdate = true;
+    entry.attr.count = count;
+    entry.geometry.setDrawRange?.(0, count);
     entry.geometry.computeBoundingSphere?.();
     entry.line.visible = viewMode === 'planet';
-    return entry.samples.length;
+    return count;
   }
 
   function updateVelocity(focusBody, origin, cameraDistance) {
@@ -435,6 +456,7 @@ export function createPlanetView({
     orbitsByBody,
     markers,
     velocityArrow,
+    get orbitSamples() { return orbitSamples; },
     get viewMode() { return viewMode; },
     get orbitsEnabled() { return orbitsEnabled; },
     get trailsEnabled() { return trailsEnabled; },

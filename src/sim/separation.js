@@ -254,6 +254,19 @@ export function unshroudAeroSurface(part) {
   return true;
 }
 
+/**
+ * Inverse of unshroudAeroSurface for snapshot topology reconciliation: hide a surface again when
+ * it was exposed purely by a separation detach and still matches its shrouded original.
+ */
+export function reshroudAeroSurface(part) {
+  const caps = part?.capabilities;
+  if (!caps || caps.shroudedAeroSurface === undefined || caps.aeroSurface === undefined) return false;
+  if (caps.aeroSurface !== caps.shroudedAeroSurface) return false;
+  const { aeroSurface: _removed, ...rest } = caps;
+  part.capabilities = Object.freeze(rest);
+  return true;
+}
+
 function applyLinearAndAngularImpulse(body, impulseEci, applicationPointEci, sign) {
   const arm = Float64Array.of(
     applicationPointEci[0] - body.r[0],
@@ -306,7 +319,7 @@ export function separateSubtree(sim, parentBody, partId, options = {}) {
   const omegaEci = quat.rotate(new Float64Array(3), body.q, body.w);
   const parentMassBefore = body.mass;
 
-  const { assembly: childAssembly, placement } = body.assembly.detach(partId);
+  const { assembly: childAssembly, placement, attachment } = body.assembly.detach(partId);
   refreshMassProperties(body);
 
   // Parent COM after the mass shift, at the same root position and orientation.
@@ -384,15 +397,26 @@ export function separateSubtree(sim, parentBody, partId, options = {}) {
     }
   }
 
+  // ZADS-5D: propellant/routing lines cannot cross body boundaries after separation.
+  let severedRoutes = [];
+  if (options.feed && typeof options.feed.severCrossBodyRoutes === 'function') {
+    const partSets = [...sim.state.bodies.values()]
+      .filter((b) => b.assembly)
+      .map((b) => new Set(b.assembly.nodes.keys()));
+    severedRoutes = options.feed.severCrossBodyRoutes(partSets);
+  }
+
   const after = captureSystem(sim);
   return {
     parent: body,
     child,
     placement,
+    attachment,
     stage: stageOf(part),
     parentMassBefore,
     impulse: Object.freeze({ impulseNs, direction: Float64Array.from(direction) }),
     check: checkConservation(before, after, { toleranceRel: options.toleranceRel }),
+    severedRoutes,
   };
 }
 

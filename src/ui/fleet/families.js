@@ -10,11 +10,11 @@
  */
 
 import {
-  ACTUATOR_SPECS,
   FAIRING_SPEC,
   GRID_FIN_SPEC,
   INTERSTAGE_SPEC,
   LANDING_LEG_SPEC,
+  getHardwareSnapshot,
   resetHardwareOverrides,
 } from '../../config/hardware-specs.js';
 
@@ -36,6 +36,7 @@ function uid(prefix) {
 }
 
 function currentSpecs() {
+  const liveActuators = getHardwareSnapshot().ACTUATOR_SPECS;
   return {
     gridFin: {
       spanM: GRID_FIN_SPEC.spanM,
@@ -43,13 +44,13 @@ function currentSpecs() {
       depthM: GRID_FIN_SPEC.depthM,
       seamOffsetZ: GRID_FIN_SPEC.seamOffsetZ,
       stowedDragFactor: GRID_FIN_SPEC.stowedDragFactor,
-      maxRate: ACTUATOR_SPECS.gridFinDeploy.maxRate,
+      maxRate: liveActuators.gridFinDeploy.maxRate,
     },
     landingLeg: {
       minCowlingLengthM: LANDING_LEG_SPEC.minCowlingLengthM,
       pistonHullFraction: LANDING_LEG_SPEC.pistonHullFraction,
       pistonLegTipFraction: LANDING_LEG_SPEC.pistonLegTipFraction,
-      maxRate: ACTUATOR_SPECS.legDeploy.maxRate,
+      maxRate: liveActuators.legDeploy.maxRate,
     },
     interstage: {
       visualMinLengthM: INTERSTAGE_SPEC.visualMinLengthM,

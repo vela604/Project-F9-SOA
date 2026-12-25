@@ -45,7 +45,9 @@
         "engines": {
           "layout": "falcon9-octaweb", "datumZ": 0, "datumBasis": "assumption: engine exit plane at the skirt aft plane",
           "acceptLegacy": true,
-          "acceptLegacyBasis": "Merlin 1D startup/shutdown durations, throttle rates and gimbal limits are legacy values (engine-data.js)"
+          "acceptLegacyBasis": "Merlin 1D startup/shutdown durations, throttle rates and gimbal limits are legacy values (engine-data.js)",
+          "ignitionLimit": 4,
+          "ignitionLimitBasis": "design_assumption: TEA-TEB restart budget (4 ignitions per Merlin 1D)"
         }
       }
     ],
@@ -57,8 +59,8 @@
           "material": "al-li-2195", "propellant": "rp1-lox", "component": "fuel",
           "totalPropellantKg": 411000, "totalBasis": "approx. published F9 first-stage propellant load (~411 t); verify",
           "fillFraction": 0.98, "barrelGuessM": 10,
-          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000 },
-          "ullage": { "gas": "n2-cold-gas", "pressure": 300000, "temperature": 288 }
+          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000, "hydrostaticAccelMps2": 34.323, "rollCouplingFraction": 0.1 },
+          "ullage": { "gas": "he-cold-gas", "pressure": 300000, "temperature": 288, "mode": "copv-stored", "copvStationFraction": 0.5 }
         } },
         "attachments": [
           {
@@ -75,8 +77,8 @@
           "material": "al-li-2195", "propellant": "rp1-lox", "component": "oxidizer",
           "totalPropellantKg": 411000, "totalBasis": "approx. published F9 first-stage propellant load (~411 t); verify",
           "fillFraction": 0.98, "barrelGuessM": 20,
-          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000 },
-          "ullage": { "gas": "n2-cold-gas", "pressure": 300000, "temperature": 90 }
+          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000, "hydrostaticAccelMps2": 34.323, "rollCouplingFraction": 0.1 },
+          "ullage": { "gas": "he-cold-gas", "pressure": 300000, "temperature": 90, "mode": "copv-stored", "copvStationFraction": 0.5 }
         } }
       }
     ],
@@ -86,8 +88,8 @@
         "stage": "$ps2",
         "name": "F9 second-stage engine section",
         "aero": false,
-        "part": { "structure": "f9b5-engine-section-skirt", "params": { "length": 1.2, "axialLoad": 2500000 }, "options": { "subsystemOverridesKg": { "thrust structure (octaweb)": 100 } } },
-        "engines": { "layout": "falcon9-second-stage", "datumZ": -2.5, "datumBasis": "assumption: MVac exit plane 2.5 m below the stage-2 aft plane (nozzle sits inside the interstage)", "acceptLegacy": true, "acceptLegacyBasis": "MVac dry-mass TWR is a legacy value (engine-data.js)" }
+        "part": { "structure": "f9b5-engine-section-skirt", "params": { "length": 1.2, "axialLoad": 2500000 }, "options": { "subsystemOverridesKg": { "thrust structure (octaweb)": 250, "propulsion feedlines, valves, TVC hydraulics, COPV shells & base heatshield": 740 } }, "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 2.0, "dryMassKg": 10, "gasMassKg": 30, "thrustScale": 0.15, "basis": "design_assumption: upper-stage cold-gas ACS" } },
+        "engines": { "layout": "falcon9-second-stage", "datumZ": -2.5, "datumBasis": "assumption: MVac exit plane 2.5 m below the stage-2 aft plane (nozzle sits inside the interstage)", "acceptLegacy": true, "acceptLegacyBasis": "MVac dry-mass TWR is a legacy value (engine-data.js)", "ignitionLimit": 4, "ignitionLimitBasis": "design_assumption: TEA-TEB restart budget (4 ignitions per MVac)" }
       },
       {
         "id": "$ps2-rp1",
@@ -96,8 +98,8 @@
           "material": "al-li-2195", "propellant": "rp1-lox", "component": "fuel",
           "totalPropellantKg": 107500, "totalBasis": "approx. published F9 second-stage propellant load (~107.5 t); verify",
           "fillFraction": 0.98, "barrelGuessM": 3,
-          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000 },
-          "ullage": { "gas": "n2-cold-gas", "pressure": 300000, "temperature": 288 }
+          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000, "hydrostaticAccelMps2": 34.323, "rollCouplingFraction": 0.1 },
+          "ullage": { "gas": "he-cold-gas", "pressure": 300000, "temperature": 288, "mode": "copv-stored", "copvStationFraction": 0.5 }
         } }
       },
       {
@@ -107,8 +109,8 @@
           "material": "al-li-2195", "propellant": "rp1-lox", "component": "oxidizer",
           "totalPropellantKg": 107500, "totalBasis": "approx. published F9 second-stage propellant load (~107.5 t); verify",
           "fillFraction": 0.98, "barrelGuessM": 5,
-          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000 },
-          "ullage": { "gas": "n2-cold-gas", "pressure": 300000, "temperature": 90 }
+          "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000, "hydrostaticAccelMps2": 34.323, "rollCouplingFraction": 0.1 },
+          "ullage": { "gas": "he-cold-gas", "pressure": 300000, "temperature": 90, "mode": "copv-stored", "copvStationFraction": 0.5 }
         } },
         "attachments": [
           {
@@ -144,12 +146,12 @@
       {
         "id": "$pnose",
         "name": "Booster nose cone",
-        "part": { "structure": "fh-nose-cone" },
+        "part": { "structure": "fh-nose-cone", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" } },
         "attachments": [
           {
             "point": { "name": "gridfin-$k", "zFraction": 0.08, "radius": 1.9, "azimuthDeg": 0 },
             "repeat": { "azimuthsDeg": [45, 135, 225, 315] },
-            "stack": [ { "id": "$pgridfin-$k", "part": { "body": { "kind": "gridfin", "shape": "cylinder", "massKg": 90, "radiusM": 0.5, "lengthM": 0.2, "gridFin": { "frontalArea": 1.8, "solidity": 0.15, "chord": 0.4 }, "basis": "assumption: mass, size and solidity are not published" } } } ]
+            "stack": [ { "id": "$pgridfin-$k", "part": { "body": { "kind": "gridfin", "shape": "cylinder", "massKg": 90, "radiusM": 0.5, "lengthM": 0.2, "gridFin": { "mode": "lattice", "frontalArea": 2.51, "solidity": 0.15, "chord": 0.4, "hingeChordFraction": 0.5 }, "basis": "assumption: mass, size and solidity are not published" } } } ]
           }
         ]
       }
@@ -165,12 +167,12 @@
         {
           "id": "interstage",
           "name": "F9 interstage",
-          "part": { "structure": "f9b5-interstage" },
+          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" } },
           "attachments": [
             {
               "point": { "name": "gridfin-$k", "zFraction": 0.8, "radius": 1.9, "azimuthDeg": 0 },
               "repeat": { "azimuthsDeg": [45, 135, 225, 315] },
-              "stack": [ { "id": "gridfin-$k", "part": { "body": { "kind": "gridfin", "shape": "cylinder", "massKg": 90, "radiusM": 0.5, "lengthM": 0.2, "gridFin": { "frontalArea": 1.8, "solidity": 0.15, "chord": 0.4 }, "basis": "assumption: mass, size and solidity are not published" } } } ]
+              "stack": [ { "id": "gridfin-$k", "part": { "body": { "kind": "gridfin", "shape": "cylinder", "massKg": 90, "radiusM": 0.5, "lengthM": 0.2, "gridFin": { "mode": "lattice", "frontalArea": 2.51, "solidity": 0.15, "chord": 0.4, "hingeChordFraction": 0.5 }, "basis": "assumption: mass, size and solidity are not published" } } } ]
             }
           ]
         },
@@ -202,12 +204,12 @@
         {
           "id": "core-interstage",
           "name": "FH core interstage",
-          "part": { "structure": "f9b5-interstage" },
+          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" } },
           "attachments": [
             {
               "point": { "name": "gridfin-$k", "zFraction": 0.8, "radius": 1.9, "azimuthDeg": 0 },
               "repeat": { "azimuthsDeg": [45, 135, 225, 315] },
-              "stack": [ { "id": "core-gridfin-$k", "part": { "body": { "kind": "gridfin", "shape": "cylinder", "massKg": 90, "radiusM": 0.5, "lengthM": 0.2, "gridFin": { "frontalArea": 1.8, "solidity": 0.15, "chord": 0.4 }, "basis": "assumption: mass, size and solidity are not published" } } } ]
+              "stack": [ { "id": "core-gridfin-$k", "part": { "body": { "kind": "gridfin", "shape": "cylinder", "massKg": 90, "radiusM": 0.5, "lengthM": 0.2, "gridFin": { "mode": "lattice", "frontalArea": 2.51, "solidity": 0.15, "chord": 0.4, "hingeChordFraction": 0.5 }, "basis": "assumption: mass, size and solidity are not published" } } } ]
             }
           ]
         },

@@ -64,8 +64,8 @@ export class Recorder {
     const { rateHz = DEFAULTS.recorder.rateHz, maxSamples = null } = options;
     this.#rateHz = requireRate(rateHz, 'rateHz');
     this.#everyTicks = ticksForRate(rateHz);
-    if (maxSamples !== null && (!Number.isSafeInteger(maxSamples) || maxSamples < 1)) {
-      fail('bad_max_samples', 'maxSamples', `must be null or an integer >= 1, got ${String(maxSamples)}`);
+    if (maxSamples !== null && (!Number.isSafeInteger(maxSamples) || maxSamples < 0)) {
+      fail('bad_max_samples', 'maxSamples', `must be null or an integer >= 0, got ${String(maxSamples)}`);
     }
     this.#maxSamples = maxSamples;
   }
@@ -140,6 +140,7 @@ export class Recorder {
       }
       row[channel.id] = channel.last;
     }
+    if (this.#maxSamples === 0) return null;
     this.#rows.push(Object.freeze(row));
     if (this.#maxSamples !== null && this.#rows.length > this.#maxSamples) this.#rows.shift();
     return row;

@@ -314,6 +314,15 @@ export class Assembly {
     if (part === this.root) fail('root_part', 'cannot detach the root part; discard the assembly instead');
     const pose = this.transformOf(id);
     const parent = part.parent;
+    const attachment = {
+      parentId: parent.id,
+      parentPoint: part.parentPoint,
+      mate: part.mate ? {
+        childPoint: part.mate.childPoint,
+        rotation: Array.from(part.mate.rotation),
+        offset: Array.from(part.mate.offset),
+      } : null,
+    };
     parent.children.delete(part.parentPoint);
     const moved = [];
     const stack = [part];
@@ -335,7 +344,7 @@ export class Assembly {
     }
     this._dirty(parent, false);
     detached.revision += 1;
-    return { assembly: detached, placement: { position: pose.position, orientation: pose.orientation } };
+    return { assembly: detached, placement: { position: pose.position, orientation: pose.orientation }, attachment };
   }
 
   // ---- queries -----------------------------------------------------------------------------

@@ -71,7 +71,7 @@ import { airVelocityEci, createWind, windAt, windEnuToEcef } from '../world/wind
 import { engineThrust } from '../parts/engines.js';
 import { SimStateError, createSimState, refreshMassProperties, validateBody } from './state.js';
 
-export const TICK_ORDER = Object.freeze(['commands', 'actuators', 'feed', 'forces', 'integrate', 'events', 'recorder']);
+export const TICK_ORDER = Object.freeze(['sense', 'guidance', 'commands', 'actuators', 'feed', 'forces', 'integrate', 'events', 'recorder']);
 
 const HALF = 0.5;
 const QUAT_LEN = 4;
@@ -110,13 +110,34 @@ export function createSimulation(config = {}) {
     },
     // S12 feed hook publishes delivered fractions here; absent means "fully delivered".
     engineDelivery: new Map(),
+    lastAeroValidity: new Map(),
+    lastThrustEci: new Map(),
+    lastAeroEci: new Map(),
+    lastImu: new Map(),
     scratch: createScratch(),
     rk: createWorkspace(STATE_LEN),
   };
+  for (const body of sim.state.bodies.values()) ensureImu(sim, body.id);
   for (const name of Object.keys(sim.config.hooks)) {
     if (!TICK_ORDER.includes(name)) fail('bad_hook', `unknown hook "${name}"; allowed: ${TICK_ORDER.join(', ')}`);
   }
   return sim;
+}
+
+/** Pre-allocated integrated-IMU record for one body. */
+function ensureImu(sim, bodyId) {
+  let imu = sim.lastImu.get(bodyId);
+  if (!imu) {
+    imu = {
+      dvBody: new Float64Array(3),
+      dthetaBody: new Float64Array(3),
+      specificForceBody: new Float64Array(3),
+      gyroBody: new Float64Array(3),
+      valid: false,
+    };
+    sim.lastImu.set(bodyId, imu);
+  }
+  return imu;
 }
 
 function createScratch() {
@@ -124,7 +145,7 @@ function createScratch() {
   return {
     env: { t: 0, theta: 0, rEcef: v3(), lla: v3(), alt: 0, atm: createAtmosphereState(), windEnu: v3(), windEcef: v3(), vAir: v3(), vRelEci: v3(), vRelBody: v3() },
     forces: { gravity: v3(), thrustBody: v3(), aeroBody: v3(), rcsBody: v3(), contactBody: v3(), thrustTorque: v3(), aeroMoment: v3(), rcsTorque: v3(), contactTorque: v3(), accelNonGravEci: v3(), torqueBody: v3() },
-    tmp: { a: v3(), b: v3(), c: v3(), vh: v3(), g1: v3(), tauBody: v3(), wd: v3(), wL: v3(), qd: new Float64Array(QUAT_LEN), y: new Float64Array(STATE_LEN) },
+    tmp: { a: v3(), b: v3(), c: v3(), vh: v3(), g1: v3(), tauBody: v3(), wd: v3(), wL: v3(), qd: new Float64Array(QUAT_LEN), y: new Float64Array(STATE_LEN), comDelta: v3(), comShift: v3(), comVel: v3() },
     pad: { e1: Float64Array.of(1, 0, 0), e2: Float64Array.of(0, 1, 0), e3: Float64Array.of(0, 0, 1), c1: v3(), c2: v3(), c3: v3(), m: mat3.create(), zero: v3(), omega: v3(), root: v3() },
   };
 }
@@ -251,6 +272,7 @@ export function assembleForces(sim, body) {
       altitude: env.alt,
     });
     if (!result || !finite3(result.forceBody) || !finite3(result.momentBody)) fail('bad_aero', `aero model for body "${body.id}" must return finite { forceBody, momentBody }`);
+    if (result.validity) sim.lastAeroValidity.set(body.id, result.validity);
     f.aeroBody.set(result.forceBody);
     f.aeroMoment.set(result.momentBody);
   }
@@ -301,6 +323,31 @@ export function assembleForces(sim, body) {
     f.torqueBody[i] = f.thrustTorque[i] + f.aeroMoment[i] + f.rcsTorque[i] + f.contactTorque[i];
   }
   quat.rotate(f.accelNonGravEci, body.q, a);
+
+  // ZADS-5E: integrated IMU specific force for the free-flying body (non-gravitational forces).
+  const imu = ensureImu(sim, body.id);
+  for (let i = 0; i < 3; i += 1) {
+    imu.specificForceBody[i] = a[i];
+    imu.dvBody[i] = a[i] * DT;
+    imu.gyroBody[i] = body.w[i];
+    imu.dthetaBody[i] = body.w[i] * DT;
+  }
+  imu.valid = true;
+
+  // ZADS-5C: actual body-frame thrust/aero forces rotated into ECI for debug overlays.
+  // Reuse one Float64Array(3) per body so per-tick rendering bookkeeping allocates nothing.
+  let thrustEci = sim.lastThrustEci.get(body.id);
+  if (!thrustEci) {
+    thrustEci = new Float64Array(3);
+    sim.lastThrustEci.set(body.id, thrustEci);
+  }
+  quat.rotate(thrustEci, body.q, f.thrustBody);
+  let aeroEci = sim.lastAeroEci.get(body.id);
+  if (!aeroEci) {
+    aeroEci = new Float64Array(3);
+    sim.lastAeroEci.set(body.id, aeroEci);
+  }
+  quat.rotate(aeroEci, body.q, f.aeroBody);
   return f;
 }
 
@@ -390,6 +437,24 @@ function applyPadHold(sim, body, tick) {
   body.v[1] = p.omega[2] * body.r[0];
   body.v[2] = 0;
   quat.rotateInverse(body.w, body.q, p.omega); // the body turns with the Earth
+
+  // ZADS-5E: pad-held accelerometer reads ~1 g along local Up (a_cent - g rotated into body axes).
+  const imu = ensureImu(sim, body.id);
+  const g = gravityAcceleration(sim.scratch.tmp.a, body.r, { j2: sim.config.j2 });
+  const wz = p.omega[2];
+  const aCent0 = -(wz * wz) * body.r[0];
+  const aCent1 = -(wz * wz) * body.r[1];
+  const fSpecEci = sim.scratch.tmp.b;
+  fSpecEci[0] = aCent0 - g[0];
+  fSpecEci[1] = aCent1 - g[1];
+  fSpecEci[2] = -g[2];
+  quat.rotateInverse(imu.specificForceBody, body.q, fSpecEci);
+  for (let i = 0; i < 3; i += 1) {
+    imu.dvBody[i] = imu.specificForceBody[i] * DT;
+    imu.gyroBody[i] = body.w[i];
+    imu.dthetaBody[i] = body.w[i] * DT;
+  }
+  imu.valid = true;
 }
 
 // ---------------------------------------------------------------------------------------------- tick
@@ -402,14 +467,41 @@ function runHooks(sim, name) {
 
 /** Advance the simulation by exactly one tick (pipeline in the header). Returns `sim`. */
 export function stepSimulation(sim) {
+  runHooks(sim, 'sense');
+  runHooks(sim, 'guidance');
   runHooks(sim, 'commands');
   runHooks(sim, 'actuators');
   runHooks(sim, 'feed');
   const newTick = sim.state.tick + 1;
   for (const body of sim.state.bodies.values()) {
     // G5: the feed hook may have drained propellant this tick; refresh BEFORE the constraint branch so
-    // a pre-release pad-hold burn never carries stale mass / COM / inertia (or hashes them).
-    if (body.assembly && body.massRevision !== body.assembly.revision) refreshMassProperties(body);
+    // a pre-release pad-hold burn never carries stale mass / COM / inertia (or hashes them). Also keep
+    // the structural root r - R(q) comRoot and its velocity continuous as the COM moves.
+    if (body.assembly && body.massRevision !== body.assembly.revision) {
+      const hasPrev = body.massRevision >= 0 && !body.constraint;
+      const oldX = body.comRoot[0];
+      const oldY = body.comRoot[1];
+      const oldZ = body.comRoot[2];
+      refreshMassProperties(body);
+      if (hasPrev) {
+        const { comDelta, comShift, comVel } = sim.scratch.tmp;
+        comDelta[0] = body.comRoot[0] - oldX;
+        comDelta[1] = body.comRoot[1] - oldY;
+        comDelta[2] = body.comRoot[2] - oldZ;
+        if (comDelta[0] !== 0 || comDelta[1] !== 0 || comDelta[2] !== 0) {
+          // Keep structural root r - R(q) comRoot and its velocity continuous as propellant drains.
+          quat.rotate(comShift, body.q, comDelta);
+          comVel[0] = body.w[1] * comDelta[2] - body.w[2] * comDelta[1];
+          comVel[1] = body.w[2] * comDelta[0] - body.w[0] * comDelta[2];
+          comVel[2] = body.w[0] * comDelta[1] - body.w[1] * comDelta[0];
+          quat.rotate(comVel, body.q, comVel);
+          for (let i = 0; i < 3; i += 1) {
+            body.r[i] += comShift[i];
+            body.v[i] += comVel[i];
+          }
+        }
+      }
+    }
     if (body.constraint) {
       applyPadHold(sim, body, newTick);
     } else {

@@ -35,6 +35,7 @@ import { getEngine, resolveEngine, engineDryMass } from '../parts/engines.js';
 import { getPropellant } from '../parts/propellants.js';
 import { buildRcsLayout } from '../parts/rcs.js';
 import { RCS_LAYOUT_DEFINITIONS } from '../parts/rcs-data.js';
+import { GRID_FIN_SPEC } from '../config/hardware-specs.js';
 import {
   cylinderSurface,
   noseSurface,
@@ -42,6 +43,7 @@ import {
   fairingHalfSurface,
   legSurface,
   gridFinSurface,
+  baseDiscSurface,
 } from '../parts/aero-surfaces.js';
 import { createFeedSystem } from './feed.js';
 
@@ -198,7 +200,14 @@ function structureAeroSurface(built) {
   const p = built.params;
   const type = built.geometry?.type;
   if (type === 'cylinder') {
-    return cylinderSurface({ id: 'wall', radius: p.radius, length: p.length });
+    const wall = cylinderSurface({ id: 'wall', radius: p.radius, length: p.length });
+    if (built.kind === 'skirt') {
+      return [
+        wall,
+        baseDiscSurface({ id: 'aft-base', radius: p.radius, facing: 'aft' }),
+      ];
+    }
+    return wall;
   }
   if (type === 'frustum') {
     return flareSurface({ id: 'wall', aftRadius: p.aftRadius, forwardRadius: p.forwardRadius, length: p.length });
@@ -260,9 +269,64 @@ function structurePart(item, spec, ctx) {
     if (item.aero === false) capabilities.shroudedAeroSurface = aeroSurface;
     else capabilities.aeroSurface = aeroSurface;
   }
+  // ZADS-5D (Batch 4): a structure part may carry a dedicated GN2 cold-gas RCS system. Its dry
+  // mass and live tank contents are modelled as a dynamic mass provider so hardware GN2 burn
+  // updates assembly mass properties through part.invalidateMass().
+  const rcsSystem = spec.rcsSystem ?? item.rcsSystem;
+  let rcsTankState = null;
+  if (rcsSystem !== undefined) {
+    if (!isObject(rcsSystem)) fail('bad_rcs', `item "${item.id}": rcsSystem must be an object`);
+    if (typeof rcsSystem.layoutId !== 'string' || !RCS_LAYOUT_DEFINITIONS.some((d) => d.id === rcsSystem.layoutId)) {
+      fail('unknown_rcs', `item "${item.id}": no RCS layout "${String(rcsSystem.layoutId)}"`);
+    }
+    if (!(typeof rcsSystem.stationZ === 'number' && Number.isFinite(rcsSystem.stationZ))) {
+      fail('bad_value', `item "${item.id}".rcsSystem.stationZ: must be a finite number`);
+    }
+    if (!(typeof rcsSystem.dryMassKg === 'number' && Number.isFinite(rcsSystem.dryMassKg) && rcsSystem.dryMassKg >= 0)) {
+      fail('bad_value', `item "${item.id}".rcsSystem.dryMassKg: must be a finite number >= 0`);
+    }
+    if (!(typeof rcsSystem.gasMassKg === 'number' && Number.isFinite(rcsSystem.gasMassKg) && rcsSystem.gasMassKg >= 0)) {
+      fail('bad_value', `item "${item.id}".rcsSystem.gasMassKg: must be a finite number >= 0`);
+    }
+    if (rcsSystem.thrustScale !== undefined && !(typeof rcsSystem.thrustScale === 'number' && Number.isFinite(rcsSystem.thrustScale) && rcsSystem.thrustScale > 0)) {
+      fail('bad_value', `item "${item.id}".rcsSystem.thrustScale: must be a finite number > 0`);
+    }
+    rcsTankState = { dryMassKg: rcsSystem.dryMassKg, capacityKg: rcsSystem.gasMassKg, massKg: rcsSystem.gasMassKg };
+    capabilities.rcsSystem = {
+      layoutId: rcsSystem.layoutId,
+      stationZ: rcsSystem.stationZ,
+      dryMassKg: rcsSystem.dryMassKg,
+      capacityKg: rcsSystem.gasMassKg,
+      gasMassKg: rcsSystem.gasMassKg,
+      ...(rcsSystem.thrustScale !== undefined ? { thrustScale: rcsSystem.thrustScale } : {}),
+      ...(typeof rcsSystem.basis === 'string' ? { basis: rcsSystem.basis } : {}),
+      tank: rcsTankState,
+    };
+  }
+  const separationPusher = spec.separationPusher ?? item.separationPusher;
+  if (separationPusher !== undefined) capabilities.separationPusher = separationPusher;
+  const baseProps = structureMassProperties(built);
+  let massProperties = baseProps;
+  if (rcsTankState) {
+    const rcsRadius = Number.isFinite(p.radius) ? p.radius : (Number.isFinite(p.outerRadius) ? p.outerRadius : 1);
+    massProperties = () => {
+      const rcsMass = rcsTankState.dryMassKg + rcsTankState.massKg;
+      if (!(rcsMass > 0)) return baseProps;
+      const baseIxx = baseProps.inertia.Ixx;
+      const baseIyy = baseProps.inertia.Iyy ?? baseIxx;
+      const baseIzz = baseProps.inertia.Izz;
+      const rcsIxx = 0.5 * rcsMass * rcsRadius * rcsRadius;
+      const rcsIzz = rcsMass * rcsRadius * rcsRadius;
+      return {
+        mass: baseProps.mass + rcsMass,
+        centroidZ: baseProps.centroidZ,
+        inertia: { Ixx: baseIxx + rcsIxx, Iyy: baseIyy + rcsIxx, Izz: baseIzz + rcsIzz },
+      };
+    };
+  }
   return {
     kind: built.kind,
-    massProperties: structureMassProperties(built),
+    massProperties,
     capabilities,
     extent,
     shapesHeight: extent !== null,
@@ -291,12 +355,29 @@ function tankPart(item, spec, ctx) {
     ullage: spec.ullage,
     defaultFillFraction: fill,
   });
-  // Available volume is affine in the barrel length: two probes fix the length for the requested load.
+  // Available volume depends weakly on barrel length when hydrostatic head enters wall
+  // sizing, so solve the load-volume balance with a short secant iteration.
   const l0 = positive(spec.barrelGuessM, `item "${item.id}".barrelGuessM`);
-  const l1 = 2 * l0;
-  const v0 = make(l0).capacity.availableVolume;
-  const v1 = make(l1).capacity.availableVolume;
-  const length = l0 + ((neededVolume - v0) * (l1 - l0)) / (v1 - v0);
+  let x0 = l0;
+  let x1 = 2 * l0;
+  const residual = (barrelLength) => make(barrelLength).capacity.availableVolume - neededVolume;
+  let f0 = residual(x0);
+  let f1 = residual(x1);
+  let length = x1;
+  for (let iter = 0; iter < 6; iter += 1) {
+    if (Math.abs(f0) <= SIZE_TOL * neededVolume) { length = x0; break; }
+    if (Math.abs(f1) <= SIZE_TOL * neededVolume) { length = x1; break; }
+    if (!(f1 !== f0)) break;
+    const x2 = x1 - (f1 * (x1 - x0)) / (f1 - f0);
+    if (!(x2 >= 0)) { length = x2; break; }
+    const f2 = residual(x2);
+    x0 = x1;
+    f0 = f1;
+    x1 = x2;
+    f1 = f2;
+    length = x2;
+    if (Math.abs(f2) <= SIZE_TOL * neededVolume) break;
+  }
   if (!(length >= 0)) fail('tank_too_small', `item "${item.id}": the domes alone exceed the volume needed for ${massKg} kg`);
   const tank = make(length);
   if (Math.abs(tank.capacity.availableVolume - neededVolume) > SIZE_TOL * neededVolume) {
@@ -332,7 +413,10 @@ function bodyPart(item, spec) {
   }
   if (spec.gridFin !== undefined) {
     const defaultFrame = { position: [0, 0, 0], orientation: GRIDFIN_RADIAL_HINGE_QUAT };
-    const finSurface = gridFinSurface({ id: 'surface', frame: defaultFrame, ...spec.gridFin });
+    const gridSpec = spec.gridFin.mode === 'lattice' && spec.gridFin.frontalArea === undefined
+      ? { ...spec.gridFin, frontalArea: GRID_FIN_SPEC.spanM * GRID_FIN_SPEC.widthM }
+      : spec.gridFin;
+    const finSurface = gridFinSurface({ id: 'surface', frame: defaultFrame, ...gridSpec });
     if (item.aero === false) capabilities.shroudedAeroSurface = finSurface;
     else capabilities.aeroSurface = finSurface;
   } else if (spec.shape === 'cylinder') {
@@ -364,8 +448,15 @@ function buildPart(item, ctx) {
 function engineChildren(item, e, stage, ctx) {
   const layout = getEngineLayout(e.layout);
   if (!layout) fail('unknown_layout', `item "${item.id}": no engine layout "${e.layout}"`);
+  const overrides = {};
+  if (e.ignitionLimit !== undefined) {
+    if (!Number.isInteger(e.ignitionLimit) || e.ignitionLimit < 0) {
+      fail('bad_value', `item "${item.id}".engines.ignitionLimit: must be an integer >= 0`);
+    }
+    overrides['ignition.limit'] = e.ignitionLimit;
+  }
   return layout.slots.map((slot) => {
-    const resolved = resolveEngine(slot.engineId, { acceptLegacy: e.acceptLegacy === true });
+    const resolved = resolveEngine(slot.engineId, { acceptLegacy: e.acceptLegacy === true, overrides });
     const envelope = ctx.envelopes[slot.engineId];
     if (!isObject(envelope)) fail('no_envelope', `item "${item.id}": engineEnvelopes has no entry for "${slot.engineId}"`);
     const massKg = engineDryMass(resolved).massKg;

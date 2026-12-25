@@ -199,14 +199,44 @@ export const commandDeckPanel = {
     }, 'ui-button ui-small'));
 
     const rcs = section(landing, 'RCS');
-    rcs.append(buttonStrip(rcs, [
-      { label: 'ROLL −', onClick: () => controller.fireRcs(duties.rollNegative) },
-      { label: 'ROLL +', onClick: () => controller.fireRcs(duties.rollPositive) },
-      { label: 'PITCH −', onClick: () => controller.fireRcs(duties.pitchNegative) },
-      { label: 'PITCH +', onClick: () => controller.fireRcs(duties.pitchPositive) },
-      { label: 'YAW −', onClick: () => controller.fireRcs(duties.yawNegative) },
-      { label: 'YAW +', onClick: () => controller.fireRcs(duties.yawPositive) },
-    ]));
+    const rcsStrip = row(rcs, 'ui-strip');
+    const rcsButton = (label, duties) => {
+      const node = button(rcs, label, null);
+      let held = false;
+      let pulse = null;
+      let suppressClick = false;
+      const release = () => {
+        if (!held) return;
+        held = false;
+        controller.fireRcs({});
+      };
+      node.addEventListener('pointerdown', (event) => {
+        event?.preventDefault?.();
+        held = true;
+        suppressClick = true;
+        if (pulse !== null) { clearTimeout(pulse); pulse = null; }
+        controller.fireRcs(duties);
+      });
+      node.addEventListener('pointerup', release);
+      node.addEventListener('pointerleave', release);
+      node.addEventListener('pointercancel', release);
+      node.addEventListener('click', () => {
+        if (suppressClick) { suppressClick = false; return; }
+        // Headless .click() (no pointer events): fire a short pulse instead of latching.
+        controller.fireRcs(duties);
+        if (pulse !== null) clearTimeout(pulse);
+        pulse = setTimeout(() => { pulse = null; controller.fireRcs({}); }, 150);
+      });
+      rcsStrip.append(node);
+      return node;
+    };
+    rcsButton('ROLL −', duties.rollNegative);
+    rcsButton('ROLL +', duties.rollPositive);
+    rcsButton('PITCH −', duties.pitchNegative);
+    rcsButton('PITCH +', duties.pitchPositive);
+    rcsButton('YAW −', duties.yawNegative);
+    rcsButton('YAW +', duties.yawPositive);
+    rcs.append(rcsStrip);
     rcs.append(button(rcs, 'STOP RCS', () => controller.fireRcs({}), 'ui-button ui-small'));
     landing.append(rcs);
     container.append(landing);

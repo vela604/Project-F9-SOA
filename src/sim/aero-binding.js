@@ -7,16 +7,27 @@
 //   context.density, pressure, temperature, speedOfSound, viscosity, altitude
 // and expects { forceBody, momentBody }: force [N] and moment ABOUT THE COM [N m], both in body axes.
 //
-// computeVehicleAero already takes exactly the air-relative velocity in the body frame. Asking for
-// momentReference = comRoot makes its summed moment about the COM, so this adapter adds no physics of
-// its own: it only forwards the flow and renames the result. Options are forwarded too
-// (referenceArea, deflections, gapPolicy, domainPolicy). `deflections` may be a plain object keyed by
-// surface ("partId/surfaceId") or a function(context) returning one, so S14 actuators can drive
-// surfaces without changing this adapter.
+// ZADS-5E (B6): optional `options.tierB` evaluator (from vehicle/aero-tier-b.js). When supplied
+// and the body is booster-only (no upper stage / fairing in the assembly) the whole-vehicle Tier B
+// table drives the wrench instead of the component panels; deflected grid-fin surfaces contribute
+// their real physical delta force and moment computed from each fin's assembly pose and surface
+// coefficients, and the Tier B validity record is propagated with the result.
 
 import { computeVehicleAero } from '../vehicle/aero.js';
 
 const zeros = () => ({ forceBody: new Float64Array(3), momentBody: new Float64Array(3) });
+
+function isBoosterOnlyAssembly(assembly) {
+  if (!assembly || !assembly.nodes) return false;
+  for (const part of assembly.nodes.values()) {
+    const stage = part.capabilities?.stage;
+    if (stage && stage !== 's1') return false;
+    if (part.kind === 'fairing') return false;
+    const id = part.id ?? '';
+    if (id === 's2-skirt' || id.startsWith('s2-') || id.includes('fairing')) return false;
+  }
+  return true;
+}
 
 /**
  * @param {object} [options]
@@ -27,17 +38,112 @@ const zeros = () => ({ forceBody: new Float64Array(3), momentBody: new Float64Ar
  *        function(context) returning the object (grid-fin deploy fraction; M1-FIX-13)
  * @param {'bridge'|'refuse'} [options.gapPolicy='bridge']
  * @param {'clamp'|'refuse'} [options.domainPolicy='clamp']
+ * @param {Function} [options.tierB]  optional createF9BoosterTierBAero() evaluator
+ * @param {Function|number} [options.finsDeployed]  deployment fraction or context provider
+ * @param {Function|number} [options.legsDeployed]  deployment fraction or context provider
+ * @param {Function|number} [options.srpThrustN]     SRP thrust magnitude or context provider
  * @returns {(context:object) => {forceBody:Float64Array, momentBody:Float64Array}}
  */
 export function createAeroBinding(options = {}) {
   if (options === null || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('createAeroBinding: options must be an object');
   }
+  const resolve = (value, context) => (typeof value === 'function' ? value(context) : value);
+
   return function aero(context) {
     if (!context || !context.assembly) return zeros();
-    const { referenceArea, deflections, gapPolicy, domainPolicy, surfaceScales } = options;
+    const { referenceArea, deflections, gapPolicy, domainPolicy, surfaceScales, tierB } = options;
     const defs = typeof deflections === 'function' ? deflections(context) : deflections;
     const scales = typeof surfaceScales === 'function' ? surfaceScales(context) : surfaceScales;
+
+    if (typeof tierB === 'function' && isBoosterOnlyAssembly(context.assembly)) {
+      const v = context.velocityBody;
+      const speed = Math.hypot(v[0], v[1], v[2]);
+      const sound = context.speedOfSound;
+      const density = context.density;
+      const mach = Number.isFinite(sound) && sound > 0 ? speed / sound : 0;
+      const qPa = 0.5 * density * speed * speed;
+      let alphaRad = 0;
+      if (speed > 1e-9) {
+        const vz = Math.max(-1, Math.min(1, v[2] / speed));
+        // Velocity direction relative to body +Z: alpha = 0 when moving toward +Z, pi when -Z.
+        alphaRad = Math.acos(vz);
+      }
+      const finsDeployed = resolve(options.finsDeployed, context) ?? 0;
+      const legsDeployed = resolve(options.legsDeployed, context) ?? 0;
+      const srpThrustN = resolve(options.srpThrustN, context) ?? 0;
+      const tb = tierB({ mach, alphaRad, qPa, finsDeployed, legsDeployed, srpThrustN, velocityBody: v });
+      const forceBody = new Float64Array(3);
+      const momentBody = new Float64Array(3);
+      if (Number.isFinite(tb?.forceBody?.[0] + tb?.forceBody?.[1] + tb?.forceBody?.[2])) forceBody.set(tb.forceBody);
+      if (Number.isFinite(tb?.momentBody?.[0] + tb?.momentBody?.[1] + tb?.momentBody?.[2])) momentBody.set(tb.momentBody);
+
+      // Grid-fin steering: evaluate the real grid-fin surfaces at their assembly poses and add
+      // the physical delta between deflected and zero-deflection fin aerodynamics.
+      const finNodes = new Map();
+      const finKeys = [];
+      for (const part of context.assembly.nodes.values()) {
+        const cap = part.capabilities?.aeroSurface;
+        if (!cap) continue;
+        const list = Array.isArray(cap) ? cap : [cap];
+        const finSurfaces = list.filter((surface) => surface?.kind === 'grid-fin');
+        if (finSurfaces.length === 0) continue;
+        finNodes.set(part.id, part);
+        for (const surface of finSurfaces) finKeys.push(`${part.id}/${surface.id}`);
+      }
+      if (finNodes.size > 0 && defs && typeof defs === 'object') {
+        const finDeflections = {};
+        const zeroFinDeflections = {};
+        let anyFinDeflection = false;
+        for (const key of finKeys) {
+          const angle = defs[key];
+          const value = Number.isFinite(angle) ? angle : 0;
+          finDeflections[key] = value;
+          zeroFinDeflections[key] = 0;
+          if (value !== 0) anyFinDeflection = true;
+        }
+        if (anyFinDeflection && speed > 1e-9 && Number.isFinite(density) && density >= 0
+            && Number.isFinite(sound) && sound > 0) {
+          const finAssembly = {
+            nodes: finNodes,
+            transformOf: (partId) => context.assembly.transformOf(partId),
+          };
+          const finScales = {};
+          if (scales && typeof scales === 'object') {
+            for (const key of finKeys) {
+              if (Number.isFinite(scales[key])) finScales[key] = Math.max(0, scales[key]);
+            }
+          }
+          const flow = {
+            velocity: v,
+            density,
+            speedOfSound: sound,
+            ...(context.viscosity !== undefined ? { viscosity: context.viscosity } : {}),
+          };
+          const common = {
+            momentReference: context.comRoot ?? [0, 0, 0],
+            ...(referenceArea !== undefined ? { referenceArea } : {}),
+            ...(Object.keys(finScales).length > 0 ? { surfaceScales: finScales } : {}),
+            ...(gapPolicy !== undefined ? { gapPolicy } : {}),
+            ...(domainPolicy !== undefined ? { domainPolicy } : {}),
+          };
+          const deflected = computeVehicleAero(finAssembly, flow, { ...common, deflections: finDeflections });
+          const neutral = computeVehicleAero(finAssembly, flow, { ...common, deflections: zeroFinDeflections });
+          for (let i = 0; i < 3; i += 1) {
+            forceBody[i] += deflected.force[i] - neutral.force[i];
+            momentBody[i] += deflected.moment[i] - neutral.moment[i];
+          }
+        }
+      }
+      return {
+        forceBody,
+        momentBody,
+        validity: tb?.validity,
+        status: 'tier-b',
+        model: 'tier-b',
+      };
+    }
+
     const result = computeVehicleAero(
       context.assembly,
       {
@@ -55,6 +161,12 @@ export function createAeroBinding(options = {}) {
         ...(domainPolicy !== undefined ? { domainPolicy } : {}),
       },
     );
-    return { forceBody: result.force, momentBody: result.moment };
+    return {
+      forceBody: result.force,
+      momentBody: result.moment,
+      validity: result.validity,
+      status: result.status,
+      flow: result.flow,
+    };
   };
 }

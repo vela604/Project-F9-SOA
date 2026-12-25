@@ -12,7 +12,7 @@
  * The controller never writes simulation state on a read path (`getUiState`, `getTanksSummary`).
  */
 
-import { SECONDS, SIM_HZ, TICKS } from '../config/constants.js';
+import { DT, SECONDS, SIM_HZ, TICKS } from '../config/constants.js';
 import { stepSimulation } from '../sim/core.js';
 import { measureBody } from '../sim/events.js';
 import { SCENARIO_IDS, createScenario } from '../sim/scenarios.js';
@@ -32,7 +32,10 @@ import {
 } from './telemetry-store.js';
 
 export const TIME_SCALES = Object.freeze([0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100]);
-export const MAX_FRAME_TICKS = 16;
+export const MAX_FRAME_TICKS = 160;
+export const DEFAULT_FRAME_BUDGET_MS = 8;
+export const DEFAULT_STAGE_SEPARATION_IMPULSE_NS = 15000;
+export const DEFAULT_FAIRING_SPLIT_IMPULSE_NS = 1500;
 const WIND_MODES = Object.freeze(['none', 'steady', 'profile', 'stochastic']);
 
 const fail = (code, message) => {
@@ -42,6 +45,7 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const norm = (v) => Math.hypot(v[0], v[1], v[2]);
 const clamp = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
 const DEG = Math.PI / 180;
+const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
 /**
  * @param {object} [options]
@@ -67,7 +71,15 @@ export function createMissionController({
     fail('missing_data', 'createMissionController: pass a prebuilt scenario or both data and sites');
   }
 
-  let activeScenario = scenario ?? createScenario(scenarioId, { data, sites, vehicleId });
+  let engine = renderEngine;
+  let activeEphemeris = scenario?.ephemeris ?? renderEngine?.ephemeris ?? null;
+  let activeScenario = scenario ?? createScenario(scenarioId, {
+    data,
+    sites,
+    vehicleId,
+    ephemeris: activeEphemeris ?? renderEngine?.ephemeris ?? undefined,
+  });
+  activeEphemeris = activeScenario.ephemeris ?? activeEphemeris;
   let sim = activeScenario.sim;
   let session = activeScenario.session;
   let feed = activeScenario.feed;
@@ -75,7 +87,6 @@ export function createMissionController({
   let scenarioLabel = activeScenario.id;
   let scenarioData = activeScenario.data ?? data;
   let siteRegistry = activeScenario.sites ?? sites;
-  let engine = renderEngine;
   let focusBodyId = activeScenario.body?.id ?? null;
   let controlledBodyId = activeScenario.body?.id ?? null;
 
@@ -83,6 +94,8 @@ export function createMissionController({
 
   let paused = true;
   let timeScale = 1;
+  let frameAccumulatorS = 0;
+  let effectiveSimRate = 0;
   let cheated = false;
   let fastForwarding = false;
   let ffCancelRequested = false;
@@ -238,16 +251,15 @@ export function createMissionController({
     return enqueue({ type: 'clamp.release', bodyId: body.id });
   }
 
-  function separateStage(stageId, { impulseNs = 0 } = {}) {
+  function separateStage(stageId, { impulseNs = DEFAULT_STAGE_SEPARATION_IMPULSE_NS } = {}) {
     if (typeof stageId !== 'string' || stageId.length === 0) fail('bad_stage', 'separateStage: stageId must be a non-empty string');
     if (!Number.isFinite(impulseNs) || impulseNs < 0) fail('bad_impulse', 'separateStage: impulseNs must be >= 0');
-    // The bus command schema carries no impulse field; zero-impulse separations are the S13 default.
-    return enqueue({ type: 'stage.separate', bodyId: activeBody().id, stageId });
+    return enqueue({ type: 'stage.separate', bodyId: activeBody().id, stageId, impulseNs });
   }
 
-  function splitFairing({ impulseNs = 0 } = {}) {
+  function splitFairing({ impulseNs = DEFAULT_FAIRING_SPLIT_IMPULSE_NS } = {}) {
     if (!Number.isFinite(impulseNs) || impulseNs < 0) fail('bad_impulse', 'splitFairing: impulseNs must be >= 0');
-    return enqueue({ type: 'fairing.split', bodyId: activeBody().id });
+    return enqueue({ type: 'fairing.split', bodyId: activeBody().id, impulseNs });
   }
 
   function setLegsDeploy(deploy, bodyId = null) {
@@ -256,15 +268,21 @@ export function createMissionController({
   }
 
   function setFinsDeploy(deploy) {
-    session.finsDeployed = Boolean(deploy);
+    const value = Boolean(deploy);
     const body = activeBody();
-    if (body && session.hardware?.getOrCreate) {
-      session.hardware.getOrCreate(body).applyFinDeploy(Boolean(deploy));
+    // ZADS-5D (A6): grid-fin deployment is a typed bus command, never a direct running-sim bypass.
+    enqueue({ type: 'fin.deploy', bodyId: body.id, deploy: value });
+    if (paused) {
+      // Paused UI feedback only; a running simulation advances the actuator through the bus.
+      session.finsDeployed = value;
+      if (session.hardware?.getOrCreate) {
+        session.hardware.getOrCreate(body).applyFinDeploy(value);
+      }
     }
-    if (!deploy) {
+    if (!value) {
       setFinCollective({ rollRad: 0, pitchRad: 0, yawRad: 0 });
     }
-    return { finsDeployed: session.finsDeployed };
+    return { finsDeployed: value };
   }
 
   function setFinDeflection({ finId = null, angle = null, deflections = null, bodyId = null } = {}) {
@@ -399,8 +417,22 @@ export function createMissionController({
   /* ───────────────────────────────────────────────────────────────── time & snapshots */
 
   function play() { paused = false; notify('play'); return paused; }
-  function pause() { paused = true; notify('pause'); return paused; }
-  function togglePause() { paused = !paused; notify('pause'); return paused; }
+  function pause() {
+    paused = true;
+    frameAccumulatorS = 0;
+    effectiveSimRate = 0;
+    notify('pause');
+    return paused;
+  }
+  function togglePause() {
+    paused = !paused;
+    if (paused) {
+      frameAccumulatorS = 0;
+      effectiveSimRate = 0;
+    }
+    notify('pause');
+    return paused;
+  }
 
   function setTimeScale(scale) {
     if (!Number.isFinite(scale) || scale <= 0 || scale > 100) fail('bad_scale', 'setTimeScale: scale must be in (0, 100]');
@@ -411,27 +443,52 @@ export function createMissionController({
   }
 
   function stepOnce() {
+    frameAccumulatorS = 0;
+    effectiveSimRate = 0;
     stepSimulation(sim);
     syncRender();
     notify('step');
     return sim.state.tick;
   }
 
-  function advanceFrame(wallDtSeconds, { sync = true } = {}) {
-    if (paused) return 0;
-    const dt = Number.isFinite(wallDtSeconds) && wallDtSeconds > 0 ? wallDtSeconds : 0;
-    const ticks = Math.min(MAX_FRAME_TICKS, Math.floor(dt * SIM_HZ * timeScale));
+  function advanceFrame(wallDtSeconds, { sync = true, maxBudgetMs = DEFAULT_FRAME_BUDGET_MS } = {}) {
+    if (paused) {
+      effectiveSimRate = 0;
+      return 0;
+    }
+    const rawDt = Number.isFinite(wallDtSeconds) && wallDtSeconds > 0 ? wallDtSeconds : 0;
+    const dt = Math.min(rawDt, 0.25);
+    if (dt <= 0) return 0;
+
+    frameAccumulatorS += dt * timeScale;
+    let ticks = 0;
+    const startMs = nowMs();
     try {
-      for (let i = 0; i < ticks; i += 1) stepSimulation(sim);
+      while (frameAccumulatorS + 1e-12 >= DT && ticks < MAX_FRAME_TICKS) {
+        stepSimulation(sim);
+        ticks += 1;
+        frameAccumulatorS = Math.max(0, frameAccumulatorS - DT);
+        if (maxBudgetMs > 0 && ticks >= 1 && (nowMs() - startMs) >= maxBudgetMs) {
+          break;
+        }
+      }
     } catch (error) {
       // M1-FIX-1: an unexpected tick error must never freeze the browser silently. Pause the
       // controller, expose the error for the page overlay, then rethrow so the caller's rAF loop
       // can flash a readable banner instead of spinning on a dead simulation.
       paused = true;
+      frameAccumulatorS = 0;
+      effectiveSimRate = 0;
       lastFrameError = { message: String(error?.message ?? error), name: error?.name ?? 'Error', tick: sim.state.tick };
       notify('error');
       throw error;
     }
+    // Spiral-of-death guard: if CPU budget or cap stopped us early, drop backlog while keeping
+    // sub-tick fractional phase smooth.
+    if (frameAccumulatorS >= DT) {
+      frameAccumulatorS = frameAccumulatorS % DT;
+    }
+    effectiveSimRate = (ticks * DT) / dt;
     if (ticks > 0 && sync) syncRender();
     notify('frame');
     return ticks;
@@ -454,6 +511,8 @@ export function createMissionController({
     if (onProgress !== null && typeof onProgress !== 'function') fail('bad_progress', 'runFastForward: onProgress must be a function');
     fastForwarding = true;
     ffCancelRequested = false;
+    frameAccumulatorS = 0;
+    effectiveSimRate = 0;
     const targetTicks = TICKS(seconds);
     const targetS = seconds;
     ffProgress = { elapsedS: 0, targetS, fraction: 0, ticksRun: 0 };
@@ -497,6 +556,8 @@ export function createMissionController({
     } finally {
       fastForwarding = false;
       ffCancelRequested = false;
+      frameAccumulatorS = 0;
+      effectiveSimRate = 0;
       if (switchedToPlanet && !keepPlanetView && prevViewMode) {
         engine.setViewMode(prevViewMode);
       }
@@ -516,6 +577,8 @@ export function createMissionController({
 
   function quickload(jsonStr) {
     const snapshot = deserializeSnapshot(jsonStr);
+    frameAccumulatorS = 0;
+    effectiveSimRate = 0;
     const restored = restoreSnapshot(session, snapshot, { sites: siteRegistry });
     engine?.planetView?.clearTrails?.();
     syncRender();
@@ -618,7 +681,13 @@ export function createMissionController({
   function loadScenario(id, { vehicleId: nextVehicle = vehicle } = {}) {
     if (!SCENARIO_IDS.includes(id)) fail('unknown_scenario', `loadScenario: unknown scenario "${String(id)}"; expected ${SCENARIO_IDS.join(', ')}`);
     if (!scenarioData || !siteRegistry) fail('missing_data', 'loadScenario: controller was created without data/sites');
-    activeScenario = createScenario(id, { data: scenarioData, sites: siteRegistry, vehicleId: nextVehicle });
+    activeScenario = createScenario(id, {
+      data: scenarioData,
+      sites: siteRegistry,
+      vehicleId: nextVehicle,
+      ephemeris: activeEphemeris ?? engine?.ephemeris ?? undefined,
+    });
+    activeEphemeris = activeScenario.ephemeris ?? activeEphemeris;
     sim = activeScenario.sim;
     session = activeScenario.session;
     feed = activeScenario.feed;
@@ -639,6 +708,8 @@ export function createMissionController({
   function resetRuntimeState() {
     paused = true;
     timeScale = 1;
+    frameAccumulatorS = 0;
+    effectiveSimRate = 0;
     cheated = false;
     windConfig = { mode: 'none', speedMps: 0, azimuthDeg: 0 };
     atmoTempOffsetK = 0;
@@ -674,6 +745,7 @@ export function createMissionController({
       timeS: SECONDS(sim.state.tick),
       paused,
       timeScale,
+      effectiveSimRate,
       cheated,
       vehicleId: vehicle,
       scenarioId: scenarioLabel,
@@ -769,7 +841,12 @@ export function createMissionController({
     get paused() { return paused; },
     get timeScale() { return timeScale; },
     get cheated() { return cheated; },
-    attachRenderEngine(next) { engine = next ?? null; syncRender(); return engine; },
+    attachRenderEngine(next) {
+      engine = next ?? null;
+      if (!activeEphemeris && next?.ephemeris) activeEphemeris = next.ephemeris;
+      syncRender();
+      return engine;
+    },
     subscribe,
     dispose,
     // command deck

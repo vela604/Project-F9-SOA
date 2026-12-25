@@ -47,9 +47,11 @@ import { createEventSystem, measureBody } from './events.js';
 import { createAeroBinding } from './aero-binding.js';
 import { addBodyChannels, createRecorder } from './recorder.js';
 import { separateParts, separateStage, stageOf } from './separation.js';
-import { createHardwareRegistry } from './hardware.js';
+import { DEFAULT_BOOSTER_RCS_OVERRIDES, createHardwareRegistry } from './hardware.js';
 import { GRID_FIN_SPEC } from '../config/hardware-specs.js';
-import { createContactTracker, contactWrench } from './contact.js';
+import { createContactTracker, contactWrench, solveContactPgs, createContactSolverState } from './contact.js';
+import { hashFullState, refreshMassProperties } from './state.js';
+import { buildEffectorDescriptor, buildObservation } from './observation.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fail = (code, message) => {
@@ -134,10 +136,24 @@ export function createFlightSession(sim, options = {}) {
   const hardware = hardwareEnabled ? createHardwareRegistry() : null;
   const contactTracker = hardwareEnabled ? createContactTracker(options.contact) : null;
   const sitesRegistry = options.sites ?? null;
-  if (hardware && body.assembly) hardware.getOrCreate(body);
+  if (body.assembly) body.role = classifyBodyRole(body, { initial: true });
+  if (hardware && body.assembly) provisionBodyHardware(body);
+
+  // ZADS-5D: non-throwing acks for the most recent bus drain (direct applyCommand still returns one).
+  let lastCommandAcks = Object.freeze([]);
 
   // Per-body last-tick contact summaries (for telemetry and the settle check).
   const lastContact = new Map();
+
+  // ZADS-5E (B3): detachment records allow snapshots to reattach a post-staging body back onto its
+  // parent assembly (rewind) and to recreate detached children (forward load into a fresh session).
+  const detachedAttachments = new Map();
+
+  // ZADS-5E (B7): multi-body GNC registry. GNC never touches simulation state; it receives frozen
+  // observations and emits validated commands onto the same command bus as manual/script input.
+  const gncRegistry = new Map();
+  let gncFactory = null;
+  let pendingGuidanceAcks = [];
 
   /** engineId -> { engine, part, state, command, gimbal, pitch, yaw, pitchTarget, yawTarget }. */
   const controls = new Map();
@@ -164,6 +180,8 @@ export function createFlightSession(sim, options = {}) {
         stage: part.capabilities?.stage ?? null,
         state: createEngineState(),
         command: { run: false, throttle: 0 },
+        failed: false,
+        failMode: null,
         gimbal: pitch !== null && yaw !== null,
         pitch,
         yaw,
@@ -198,22 +216,66 @@ export function createFlightSession(sim, options = {}) {
       tick: sim.state.tick,
       severity,
       message: `${message} (${c.part.id})`,
-      data: { engineId: c.part.id, ...(data ?? {}) },
+      data: { bodyId: findOwnerBody(c.part.id)?.id ?? null, engineId: c.part.id, ...(data ?? {}) },
     });
   };
 
-  function controlFor(command) {
-    const c = controls.get(command.engineId ?? command.partId);
-    if (!c) fail('unknown_engine', `command "${command.type}" names engine "${command.engineId}", which is not in this session`);
-    return c;
+  /** The body whose assembly currently owns `partId`, or null when no body holds it. */
+  function findOwnerBody(partId) {
+    for (const candidate of sim.state.bodies.values()) {
+      if (candidate.assembly?.nodes.has(partId)) return candidate;
+    }
+    return null;
   }
 
-  /** Body named by a command, or the active body when the command omits bodyId. */
-  function targetBodyFor(command) {
-    if (command.bodyId === undefined) return activeBody;
-    const target = sim.state.bodies.get(command.bodyId);
-    if (!target) fail('unknown_body', `command "${command.type}" names body "${command.bodyId}", which is not in the simulation`);
-    return target;
+  /** Deterministic body role for GNC/topology consumers (stack, booster, upper, side-booster, fairing). */
+  function classifyBodyRole(targetBody, { initial = false } = {}) {
+    const assembly = targetBody?.assembly;
+    if (!assembly) return 'booster';
+    const root = assembly.root;
+    const rootId = root?.id ?? '';
+    if (root?.kind === 'fairing' || rootId.includes('fairing')) return 'fairing';
+    if (rootId === 's2-skirt' || rootId.endsWith('-s2-skirt')) return 'upper';
+    if (rootId.startsWith('sl-') || rootId.startsWith('sr-')) return 'side-booster';
+    const hasUpper = assembly.nodes.has('s2-skirt')
+      || [...assembly.nodes.values()].some((part) => part.capabilities?.stage === 's2');
+    if (initial) return hasUpper ? 'stack' : 'booster';
+    return hasUpper ? 'upper' : 'booster';
+  }
+
+  function scaledRcsOverrides(scale) {
+    if (!(typeof scale === 'number' && Number.isFinite(scale) && scale > 0) || scale === 1) {
+      return { ...DEFAULT_BOOSTER_RCS_OVERRIDES };
+    }
+    return {
+      ...DEFAULT_BOOSTER_RCS_OVERRIDES,
+      'performance.maxMassFlow': DEFAULT_BOOSTER_RCS_OVERRIDES['performance.maxMassFlow'] * scale,
+      'performance.exitArea': DEFAULT_BOOSTER_RCS_OVERRIDES['performance.exitArea'] * scale,
+    };
+  }
+
+  /**
+   * ZADS-5D (A12): attach hardware from data. A structure part's `capabilities.rcsSystem` supplies
+   * the layout, station, thrust scale and dedicated GN2 tank binding; the live tank object is
+   * owned by the part so GN2 consumption invalidates and refreshes body mass immediately.
+   */
+  function provisionBodyHardware(targetBody) {
+    if (!hardware || !targetBody) return null;
+    const ctrl = hardware.getOrCreate(targetBody);
+    if (!targetBody.assembly || ctrl.rcsLayout()) return ctrl;
+    for (const part of targetBody.assembly.nodes.values()) {
+      const rcs = part.capabilities?.rcsSystem;
+      if (!rcs) continue;
+      const capacityKg = Number.isFinite(rcs.capacityKg) ? rcs.capacityKg : rcs.gasMassKg;
+      const gasMassKg = Number.isFinite(rcs.tank?.massKg) ? rcs.tank.massKg : rcs.gasMassKg;
+      ctrl.attachRcs(rcs.layoutId, rcs.stationZ, scaledRcsOverrides(rcs.thrustScale), {
+        capacityKg,
+        gasMassKg,
+        massPart: part,
+      });
+      break;
+    }
+    return ctrl;
   }
 
   /**
@@ -241,6 +303,48 @@ export function createFlightSession(sim, options = {}) {
     for (const item of result.detached) {
       const partId = item.child.assembly.root.id;
       const check = item.check;
+      // ZADS-5D: flight-phase latches move to the detached body, hardware is provisioned from
+      // its data and its role is assigned before any script/UI command can target it.
+      events.inheritBody(item.parent.id, item.child.id);
+      item.child.role = classifyBodyRole(item.child, { initial: false });
+      detachedAttachments.set(item.child.id, {
+        childBodyId: item.child.id,
+        parentBodyId: item.parent.id,
+        rootPartId: partId,
+        attachment: item.attachment ?? null,
+      });
+      if (hardware) provisionBodyHardware(item.child);
+      const parentGnc = gncRegistry.get(item.parent.id);
+      if (parentGnc && !parentGnc.failed) {
+        try {
+          parentGnc.instance.onTopologyChange?.(buildEffectorDescriptor(session, item.parent.id));
+        } catch (error) {
+          parentGnc.failed = true;
+          parentGnc.lastError = error instanceof Error ? error.message : String(error);
+          events.log.record('anomaly', {
+            tick: sim.state.tick,
+            severity: 'warning',
+            message: `GNC topology change failed for ${item.parent.id}`,
+            data: { kind: 'gnc_error', bodyId: item.parent.id, error: parentGnc.lastError },
+          });
+        }
+      }
+      if (typeof gncFactory === 'function') {
+        try {
+          const created = gncFactory(item.child.id, item.child.role, buildEffectorDescriptor(session, item.child.id));
+          const inst = created && typeof created.step === 'function' ? created : created?.instance;
+          if (inst && typeof inst.step === 'function') {
+            registerGnc(item.child.id, inst, created?.options ?? created?.opts ?? {});
+          }
+        } catch (error) {
+          events.log.record('anomaly', {
+            tick: sim.state.tick,
+            severity: 'warning',
+            message: `GNC factory failed for ${item.child.id}`,
+            data: { kind: 'gnc_error', bodyId: item.child.id, error: error instanceof Error ? error.message : String(error) },
+          });
+        }
+      }
       separationChecks.push({
         ...check,
         tick: sim.state.tick,
@@ -304,36 +408,115 @@ export function createFlightSession(sim, options = {}) {
     return result;
   }
 
-  /** Interpret one validated bus command against the session. */
-  function applyCommand(command) {
-    if (!IMPLEMENTED_TYPES.includes(command.type)) {
-      events.log.record('anomaly', {
-        tick: sim.state.tick,
-        severity: 'warning',
-        message: `command "${command.type}" is reserved for a later milestone and was ignored`,
-        data: { type: command.type, source: command.source },
-      });
-      return;
+  /** Interpret one validated bus command against the session. Always returns an ack. */
+  function applyCommand(command, { throwOnReject = false } = {}) {
+    const source = command.source ?? 'script';
+    const bodyId = command.bodyId ?? null;
+    const base = { seq: command.seq ?? null, tick: sim.state.tick, type: command.type, source, bodyId };
+    const finish = (accepted, reason = null, extra = {}) => {
+      const ack = Object.freeze({ ...base, accepted, reason, ...extra });
+      if (!accepted) {
+        events.log.record('anomaly', {
+          tick: sim.state.tick,
+          severity: 'warning',
+          message: `command "${String(command.type)}" rejected: ${reason}`,
+          data: { kind: 'command_rejected', seq: ack.seq, type: command.type, source, bodyId, reason },
+        });
+        if (throwOnReject) {
+          const error = new Error(`command "${String(command.type)}" rejected: ${reason}`);
+          error.code = reason;
+          throw error;
+        }
+      }
+      return ack;
+    };
+
+    if (!IMPLEMENTED_TYPES.includes(command.type)) return finish(false, 'unknown_command');
+
+    // Source gating (A4/A5): manual/script/cheat/guidance boundaries by command namespace.
+    if (source === 'guidance') {
+      if (command.type === 'attitude.set' || command.type === 'attitude.pitch'
+        || command.type === 'fuel.load' || command.type === 'time.scale') {
+        return finish(false, 'source_forbidden');
+      }
     }
+    if (command.type === 'engine.fail' && source !== 'script' && source !== 'cheat') {
+      return finish(false, 'source_forbidden');
+    }
+
+    /** Resolve an engine control and strictly enforce body ownership when bodyId is present. */
+    const engineFor = () => {
+      const c = controls.get(command.engineId ?? command.partId);
+      if (!c) return { reason: 'unknown_engine' };
+      if (command.bodyId !== undefined) {
+        const owner = sim.state.bodies.get(command.bodyId);
+        if (!owner) return { reason: 'unknown_body' };
+        if (!owner.assembly?.nodes.has(c.part.id)) return { reason: 'ownership_mismatch' };
+      }
+      return { c };
+    };
+    const targetFor = () => {
+      if (command.bodyId === undefined) return { target: activeBody };
+      const target = sim.state.bodies.get(command.bodyId);
+      if (!target) return { reason: 'unknown_body' };
+      return { target };
+    };
+
     switch (command.type) {
       case 'engine.throttle': {
-        const c = controlFor(command);
-        c.command.throttle = command.fraction;
-        if (c.command.throttle > 0 && c.state.phase === 'off') c.command.run = true;
-        break;
+        const found = engineFor();
+        if (found.reason) return finish(false, found.reason);
+        const c = found.c;
+        const fraction = command.fraction ?? command.throttle;
+        c.command.throttle = fraction;
+        // A8: throttle is a level command only; it never auto-ignites an off engine.
+        const extra = {};
+        if ((c.state.phase === 'running' || c.state.phase === 'starting')
+          && c.engine.throttleMin !== null && c.engine.throttleMin !== undefined
+          && fraction < c.engine.throttleMin) {
+          extra.clampedTo = c.engine.throttleMin;
+        }
+        return finish(true, null, extra);
       }
       case 'engine.ignite': {
-        const c = controlFor(command);
+        const found = engineFor();
+        if (found.reason) return finish(false, found.reason);
+        const c = found.c;
+        if (c.failed === true) return finish(false, 'engine_failed');
         c.command.run = true;
         c.command.throttle = command.throttle ?? 1;
-        break;
+        return finish(true);
       }
       case 'engine.shutdown': {
-        controlFor(command).command.run = false;
-        break;
+        const found = engineFor();
+        if (found.reason) return finish(false, found.reason);
+        found.c.command.run = false;
+        return finish(true);
+      }
+      case 'engine.fail': {
+        const found = engineFor();
+        if (found.reason) return finish(false, found.reason);
+        const c = found.c;
+        c.failed = true;
+        c.failMode = command.mode ?? 'cutoff';
+        c.command.run = false;
+        events.log.record('anomaly', {
+          tick: sim.state.tick,
+          severity: 'warning',
+          message: `engine failure (${c.part.id}): ${c.failMode}`,
+          data: {
+            kind: 'engine_failure',
+            engineId: c.part.id,
+            mode: c.failMode,
+            bodyId: findOwnerBody(c.part.id)?.id ?? null,
+          },
+        });
+        return finish(true, null, { mode: c.failMode });
       }
       case 'engine.gimbal': {
-        const c = controlFor(command);
+        const found = engineFor();
+        if (found.reason) return finish(false, found.reason);
+        const c = found.c;
         if (!c.gimbal) {
           events.log.record('anomaly', {
             tick: sim.state.tick,
@@ -341,23 +524,30 @@ export function createFlightSession(sim, options = {}) {
             message: `engine "${c.part.id}" is fixed; gimbal command ignored`,
             data: { engineId: c.part.id },
           });
-          break;
+          return finish(true, null, { ignored: true });
         }
         c.pitchTarget = command.pitch;
         c.yawTarget = command.yaw;
-        break;
+        return finish(true);
       }
       case 'clamp.release': {
-        const target = targetBodyFor(command);
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
         if (target.constraint) {
           target.constraint = null;
           events.log.record('clamp-release', { tick: sim.state.tick, message: 'hold-down clamps released', data: { bodyId: target.id } });
         }
-        break;
+        return finish(true);
       }
       case 'fuel.load': {
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
+        // A5: guidance can never refuel; manual/script only while pad-clamped; cheat anytime.
+        if (source !== 'cheat' && !target.constraint) return finish(false, 'inflight_refuel_forbidden');
         if (feed && typeof feed.loadTank === 'function') feed.loadTank(command.tankId, command.fraction);
-        else if (typeof options.onFuelLoad === 'function') options.onFuelLoad(command, body);
+        else if (typeof options.onFuelLoad === 'function') options.onFuelLoad(command, target);
         else {
           events.log.record('anomaly', {
             tick: sim.state.tick,
@@ -366,13 +556,18 @@ export function createFlightSession(sim, options = {}) {
             data: { tankId: command.tankId },
           });
         }
-        break;
+        return finish(true);
       }
-      case 'attitude.pitch':
-        pitchBody(targetBodyFor(command), command.pitch);
-        break;
+      case 'attitude.pitch': {
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        pitchBody(resolved.target, command.pitch);
+        return finish(true);
+      }
       case 'attitude.set': {
-        const target = targetBodyFor(command);
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
         // G11: keep the pad-hold relative attitude consistent with the commanded ECI attitude.
         // applyPadHold writes q = qEnu * qRel, so qRel_new = qRel_old * q_old^-1 * q_new.
         if (target.constraint?.kind === 'padHold') {
@@ -387,20 +582,23 @@ export function createFlightSession(sim, options = {}) {
         // Open-loop attitude commands hold the commanded profile: without this the integrator
         // would keep the pre-command body rate and immediately rotate away from the target.
         target.w.fill(0);
-        break;
+        return finish(true);
       }
       case 'stage.separate': {
-        const target = targetBodyFor(command);
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
         const stageId = command.stageId ?? stageOf(target.assembly?.root);
         if (typeof stageId !== 'string' || stageId.length === 0) {
-          fail('bad_stage', `stage.separate: body "${target.id}" has no root stage tag; give command.stageId`);
+          return finish(false, 'bad_stage');
         }
         // M1-FIX-1: a UI click can enqueue separation while the pad clamps are still active (or
         // after the stage already left). A typed SeparationError is a recoverable operational
         // condition, not a reason to kill the fixed-tick loop: log a warning anomaly and continue.
         // The direct `session.separateStage()` API keeps throwing for S13 unit tests.
         try {
-          runStageSeparation(target, stageId);
+          runStageSeparation(target, stageId, command.impulseNs !== undefined ? { impulseNs: command.impulseNs } : {});
+          return finish(true);
         } catch (err) {
           if (err?.name !== 'SeparationError') throw err;
           events.log.record('anomaly', {
@@ -409,13 +607,16 @@ export function createFlightSession(sim, options = {}) {
             message: `${command.type} blocked: ${err.message}`,
             data: { kind: 'separation_blocked', command: command.type, code: err.code ?? 'separation_error' },
           });
+          return finish(true, null, { blocked: true, blockedReason: err.code ?? 'separation_error' });
         }
-        break;
       }
       case 'fairing.split': {
-        const target = targetBodyFor(command);
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
         try {
-          runFairingSplit(target);
+          runFairingSplit(target, command.impulseNs !== undefined ? { impulseNs: command.impulseNs } : {});
+          return finish(true);
         } catch (err) {
           if (err?.name !== 'SeparationError') throw err;
           events.log.record('anomaly', {
@@ -424,12 +625,14 @@ export function createFlightSession(sim, options = {}) {
             message: `${command.type} blocked: ${err.message}`,
             data: { kind: 'separation_blocked', command: command.type, code: err.code ?? 'separation_error' },
           });
+          return finish(true, null, { blocked: true, blockedReason: err.code ?? 'separation_error' });
         }
-        break;
       }
       case 'legs.deploy': {
-        const target = targetBodyFor(command);
-        if (!hardware) break;
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
+        if (!hardware) return finish(true);
         const ctrl = hardware.getOrCreate(target);
         ctrl.applyLegDeploy(command.deploy);
         events.log.record('legs-deploy', {
@@ -437,48 +640,293 @@ export function createFlightSession(sim, options = {}) {
           message: command.deploy ? 'landing legs deploy commanded' : 'landing legs retract commanded',
           data: { bodyId: target.id, deploy: command.deploy },
         });
-        break;
+        return finish(true);
+      }
+      case 'fin.deploy': {
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
+        if (!hardware) return finish(true);
+        const ctrl = hardware.getOrCreate(target);
+        ctrl.applyFinDeploy(command.deploy);
+        session.finsDeployed = command.deploy;
+        events.log.record('fin-deploy', {
+          tick: sim.state.tick,
+          message: command.deploy ? 'grid fins deploy commanded' : 'grid fins stow commanded',
+          data: { bodyId: target.id, deploy: command.deploy },
+        });
+        return finish(true, null, { deploy: command.deploy });
       }
       case 'fin.deflect': {
-        const target = targetBodyFor(command);
-        if (!hardware) break;
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
+        if (!hardware) return finish(true);
         const ctrl = hardware.getOrCreate(target);
-        if (command.deflections !== undefined) ctrl.applyFinDeflectBatch(command.deflections);
-        else if (command.finId !== undefined && command.angle !== undefined) ctrl.applyFinDeflect(command.finId, command.angle);
+        let result;
+        if (command.deflections !== undefined) result = ctrl.applyFinDeflectBatch(command.deflections);
+        else if (command.finId !== undefined && command.angle !== undefined) result = ctrl.applyFinDeflect(command.finId, command.angle);
+        else return finish(false, 'unknown_fin', { unknownIds: [] });
+        if (!result.ok) return finish(false, 'unknown_fin', { unknownIds: result.unknownIds ?? [] });
         events.log.record('fin-deflect', {
           tick: sim.state.tick,
           severity: 'debug',
           message: 'grid-fin deflection commanded',
           data: { bodyId: target.id, finId: command.finId ?? null, angle: command.angle ?? null, deflections: command.deflections ?? null },
         });
-        break;
+        return finish(true);
       }
       case 'rcs.fire': {
-        const target = targetBodyFor(command);
-        if (!hardware) break;
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
+        if (!hardware) return finish(true);
         const ctrl = hardware.getOrCreate(target);
-        ctrl.applyRcsFire(command.duties);
+        const durationTicks = command.durationTicks ?? null;
+        const result = ctrl.applyRcsFire(command.duties, durationTicks);
+        if (!result.ok) return finish(false, result.reason ?? 'bad_duties', { unknownIds: result.unknownIds ?? [] });
         events.log.record('rcs-fire', {
           tick: sim.state.tick,
           severity: 'debug',
           message: 'RCS duties commanded',
-          data: { bodyId: target.id, duties: command.duties },
+          data: { bodyId: target.id, duties: command.duties, durationTicks },
         });
-        break;
+        return finish(true, null, { durationTicks });
+      }
+      case 'rcs.pulse': {
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        const target = resolved.target;
+        if (!hardware) return finish(false, 'no_rcs_layout', { unknownIds: [] });
+        const ctrl = hardware.getOrCreate(target);
+        const result = ctrl.applyRcsPulse(command.duties, command.durationTicks);
+        if (!result.ok) return finish(false, result.reason ?? 'bad_duties', { unknownIds: result.unknownIds ?? [] });
+        events.log.record('rcs-pulse', {
+          tick: sim.state.tick,
+          severity: 'debug',
+          message: 'RCS pulse commanded',
+          data: { bodyId: target.id, duties: command.duties, durationTicks: command.durationTicks },
+        });
+        return finish(true, null, { durationTicks: command.durationTicks });
       }
       case 'time.scale':
         // The fixed-tick core has no wall clock; the scale is recorded for UI/playback consumers.
         session.timeScale = command.scale;
-        break;
+        return finish(true, null, { scale: command.scale });
       default:
-        fail('bad_command', `unhandled command "${command.type}"`);
+        return finish(false, 'unknown_command');
     }
   }
+
+  /* ───────────────────────────────────────────── GNC boundary (ZADS-5E B7) */
+
+  function registerGnc(targetBodyId, instance, opts = {}) {
+    if (typeof targetBodyId !== 'string' || !sim.state.bodies.has(targetBodyId)) {
+      fail('unknown_body', `registerGnc: body "${String(targetBodyId)}" is not in the simulation`);
+    }
+    if (!instance || typeof instance.step !== 'function') {
+      fail('bad_gnc', 'registerGnc: instance must implement step(observation)');
+    }
+    const periodTicks = Number.isSafeInteger(opts.periodTicks) && opts.periodTicks > 0 ? opts.periodTicks : 1;
+    const phaseTicks = Number.isSafeInteger(opts.phaseTicks) && opts.phaseTicks >= 0 ? opts.phaseTicks : 0;
+    const entry = {
+      instance,
+      periodTicks,
+      phaseTicks,
+      targetSiteId: typeof opts.targetSiteId === 'string' ? opts.targetSiteId : null,
+      config: isObject(opts.config) ? { ...opts.config } : {},
+      sensorModel: typeof opts.sensorModel === 'function' ? opts.sensorModel : null,
+      failed: false,
+      lastError: null,
+      accDv: new Float64Array(3),
+      accDtheta: new Float64Array(3),
+      accTicks: 0,
+      pendingObs: null,
+    };
+    gncRegistry.set(targetBodyId, entry);
+    try {
+      entry.instance.init?.(buildEffectorDescriptor(session, targetBodyId), entry.config);
+    } catch (error) {
+      entry.failed = true;
+      entry.lastError = error instanceof Error ? error.message : String(error);
+      events.log.record('anomaly', {
+        tick: sim.state.tick,
+        severity: 'warning',
+        message: `GNC init failed for ${targetBodyId}`,
+        data: { kind: 'gnc_error', bodyId: targetBodyId, error: entry.lastError },
+      });
+    }
+    return entry;
+  }
+
+  function unregisterGnc(targetBodyId) {
+    return gncRegistry.delete(targetBodyId);
+  }
+
+  function gncDue(entry) {
+    const tick = sim.state.tick;
+    if (tick < entry.phaseTicks) return false;
+    return (tick - entry.phaseTicks) % entry.periodTicks === 0;
+  }
+
+  function sortedGncIds() {
+    return [...gncRegistry.keys()].sort();
+  }
+
+  const hookSense = () => {
+    if (gncRegistry.size === 0) return;
+    const ids = sortedGncIds();
+    for (const bodyId of ids) {
+      const entry = gncRegistry.get(bodyId);
+      if (entry.failed) continue;
+      const imu = sim.lastImu?.get(bodyId);
+      if (imu) {
+        for (let i = 0; i < 3; i += 1) {
+          entry.accDv[i] += imu.dvBody[i];
+          entry.accDtheta[i] += imu.dthetaBody[i];
+        }
+        entry.accTicks += 1;
+      }
+    }
+    for (const bodyId of ids) {
+      const entry = gncRegistry.get(bodyId);
+      if (entry.failed || !gncDue(entry)) continue;
+      try {
+        entry.pendingObs = buildObservation(session, bodyId, {
+          accDv: entry.accDv,
+          accDtheta: entry.accDtheta,
+          accTicks: entry.accTicks,
+          targetSiteId: entry.targetSiteId,
+          groundState: sim.state.groundState ?? null,
+          sites: sitesRegistry,
+          sensorModel: entry.sensorModel,
+        });
+      } catch (error) {
+        entry.pendingObs = null;
+        events.log.record('anomaly', {
+          tick: sim.state.tick,
+          severity: 'warning',
+          message: `GNC observation failed for ${bodyId}`,
+          data: { kind: 'gnc_error', bodyId, error: error instanceof Error ? error.message : String(error) },
+        });
+      }
+    }
+  };
+
+  const hookGuidance = () => {
+    if (gncRegistry.size === 0 && pendingGuidanceAcks.length === 0) return;
+    const ids = sortedGncIds();
+    for (const bodyId of ids) {
+      const entry = gncRegistry.get(bodyId);
+      if (entry.failed) continue;
+      const obs = entry.pendingObs;
+      entry.pendingObs = null;
+      if (!obs) continue;
+      let commands = [];
+      try {
+        const result = entry.instance.step(obs);
+        if (Array.isArray(result)) commands = result;
+      } catch (error) {
+        entry.failed = true;
+        entry.lastError = error instanceof Error ? error.message : String(error);
+        events.log.record('anomaly', {
+          tick: sim.state.tick,
+          severity: 'error',
+          message: `GNC guidance error for ${bodyId}`,
+          data: { kind: 'gnc_error', bodyId, error: entry.lastError },
+        });
+        hardware?.get(bodyId)?.clearRcsPendingDuties();
+        entry.accDv.fill(0);
+        entry.accDtheta.fill(0);
+        entry.accTicks = 0;
+        continue;
+      }
+      for (const raw of commands) {
+        if (!isObject(raw)) {
+          events.log.record('anomaly', {
+            tick: sim.state.tick,
+            severity: 'warning',
+            message: `GNC command from ${bodyId} is malformed`,
+            data: { kind: 'gnc_error', bodyId, reason: 'bad_guidance_command' },
+          });
+          continue;
+        }
+        if (raw.bodyId !== undefined && raw.bodyId !== bodyId) {
+          const targetId = raw.bodyId;
+          const ack = Object.freeze({
+            seq: null,
+            tick: sim.state.tick,
+            type: raw.type ?? null,
+            source: 'guidance',
+            bodyId,
+            targetBodyId: targetId,
+            accepted: false,
+            reason: 'cross_body_guidance_forbidden',
+          });
+          pendingGuidanceAcks.push(ack);
+          events.log.record('anomaly', {
+            tick: sim.state.tick,
+            severity: 'warning',
+            message: `GNC on ${bodyId} attempted a cross-body command targeting ${String(targetId)}`,
+            data: { kind: 'cross_body_guidance_forbidden', bodyId: targetId, sourceBodyId: bodyId, type: raw.type ?? null, reason: 'cross_body_guidance_forbidden' },
+          });
+          continue;
+        }
+        try {
+          bus.enqueue({ ...raw, bodyId, source: 'guidance', tick: sim.state.tick });
+        } catch (error) {
+          events.log.record('anomaly', {
+            tick: sim.state.tick,
+            severity: 'warning',
+            message: `GNC command from ${bodyId} rejected on enqueue`,
+            data: { kind: 'gnc_error', bodyId, reason: error?.code ?? 'bad_command', error: error instanceof Error ? error.message : String(error) },
+          });
+        }
+      }
+      entry.accDv.fill(0);
+      entry.accDtheta.fill(0);
+      entry.accTicks = 0;
+    }
+  };
 
   /* ───────────────────────────────────────────── hooks */
 
   const hookCommands = () => {
-    for (const command of bus.drain(sim.state.tick)) applyCommand(command);
+    const due = bus.drain(sim.state.tick);
+    const acks = pendingGuidanceAcks;
+    pendingGuidanceAcks = [];
+    for (const command of due) {
+      let ack;
+      try {
+        ack = applyCommand(command);
+      } catch (error) {
+        const reason = typeof error?.code === 'string' ? error.code : 'command_error';
+        events.log.record('anomaly', {
+          tick: sim.state.tick,
+          severity: 'warning',
+          message: `command "${String(command.type)}" rejected: ${reason}`,
+          data: {
+            kind: 'command_rejected',
+            seq: command.seq ?? null,
+            type: command.type,
+            source: command.source ?? 'script',
+            bodyId: command.bodyId ?? null,
+            reason,
+          },
+        });
+        ack = Object.freeze({
+          seq: command.seq ?? null,
+          tick: sim.state.tick,
+          type: command.type,
+          source: command.source ?? 'script',
+          bodyId: command.bodyId ?? null,
+          accepted: false,
+          reason,
+        });
+      }
+      acks.push(ack);
+    }
+    lastCommandAcks = Object.freeze(acks);
   };
 
   const hookActuators = () => {
@@ -492,8 +940,10 @@ export function createFlightSession(sim, options = {}) {
         c.state = result.state;
         for (const ev of result.events) {
           if (ev.type === 'ignition') recordEngine('ignition', c, 'engine ignition', { ignitionsUsed: ev.ignitionsUsed });
-          else if (ev.type === 'ignition_refused') recordEngine('anomaly', c, `ignition refused: ${ev.reason}`, ev, 'warning');
-          else if (ev.type === 'startup_complete') recordEngine('startup_complete', c, 'engine startup complete', { phase: 'running' }, 'debug');
+          else if (ev.type === 'ignition_refused') {
+            c.command.run = false; // A10: a refused ignition must not retry every tick
+            recordEngine('anomaly', c, `ignition refused: ${ev.reason}`, ev, 'warning');
+          } else if (ev.type === 'startup_complete') recordEngine('startup_complete', c, 'engine startup complete', { phase: 'running' }, 'debug');
           else if (ev.type === 'start_aborted') recordEngine('start_aborted', c, 'engine startup aborted', ev, 'warning');
         }
         continue;
@@ -504,7 +954,10 @@ export function createFlightSession(sim, options = {}) {
       for (const ev of result.events) {
         if (ev.type === 'shutdown_commanded') recordEngine('shutdown', c, 'engine shutdown', { ignitionsUsed: ev.ignitionsUsed ?? c.state.ignitionsUsed });
         else if (ev.type === 'shutdown_complete') recordEngine('shutdown', c, 'engine shutdown complete', { phase: 'off' }, 'debug');
-        else if (ev.type === 'startup_complete') recordEngine('startup_complete', c, 'engine startup complete', { phase: 'running' }, 'debug');
+        else if (ev.type === 'ignition_refused') {
+          c.command.run = false;
+          recordEngine('anomaly', c, `ignition refused: ${ev.reason}`, ev, 'warning');
+        } else if (ev.type === 'startup_complete') recordEngine('startup_complete', c, 'engine startup complete', { phase: 'running' }, 'debug');
         else if (ev.type === 'start_aborted') recordEngine('start_aborted', c, 'engine startup aborted', ev, 'warning');
       }
     }
@@ -526,10 +979,11 @@ export function createFlightSession(sim, options = {}) {
         mecoLogged.add(stage);
         const cutoffs = (mecoCounts.get(stage) ?? 0) + 1;
         mecoCounts.set(stage, cutoffs);
+        const stageOwner = list.length > 0 ? findOwnerBody(list[0].part.id)?.id ?? null : null;
         events.log.record('meco', {
           tick: sim.state.tick,
           message: cutoffs > 1 ? `main engine cutoff #${cutoffs} (${stage})` : `main engine cutoff (${stage})`,
-          data: { stage, cutoffs, engines: list.map((c) => c.part.id) },
+          data: { bodyId: stageOwner, stage, cutoffs, engines: list.map((c) => c.part.id) },
         });
       }
     }
@@ -587,11 +1041,21 @@ export function createFlightSession(sim, options = {}) {
           message: event.type === 'crash' ? `crash: ${event.reason}` : event.type,
           data: { bodyId: body.id, ...(event.data ?? {}) },
         });
+        if (event.type === 'crash') {
+          if (body.assembly) {
+            for (const c of controls.values()) {
+              if (body.assembly.nodes.has(c.part.id)) c.command.run = false;
+            }
+          }
+          hardware.get(body.id)?.clearRcsPendingDuties();
+        }
       }
     }
   };
   const hookRecorder = () => recorder.sample(sim);
 
+  appendHook(sim, 'sense', hookSense);
+  appendHook(sim, 'guidance', hookGuidance);
   appendHook(sim, 'commands', hookCommands);
   appendHook(sim, 'actuators', hookActuators);
   appendHook(sim, 'feed', hookFeed);
@@ -616,15 +1080,49 @@ export function createFlightSession(sim, options = {}) {
       const body = context.body;
       const ctrl = hardware.get(body.id);
       const legDeployFraction = ctrl ? ctrl.legDeployFraction(body) : 0;
-      const summary = contactWrench(sim, body, sitesRegistry, {
+      const legParams = ctrl?.legActuators?.values().next().value?.params;
+      const crashed = contactTracker?.status(body.id)?.crashLogged === true;
+      const contactOptions = {
         ...(isObject(options.contact) ? options.contact : {}),
         legDeployFraction,
-      });
+        ...(legParams ? { legParams } : {}),
+        crashed,
+      };
+      const summary = contactOptions.solver === 'pgs'
+        ? solveContactPgs(sim, body, sitesRegistry, contactOptions)
+        : contactWrench(sim, body, sitesRegistry, contactOptions);
       lastContact.set(body.id, summary);
       return { forceBody: summary.forceBody, torqueBody: summary.torqueBody };
     };
   }
   if (autoChannels && typeof addBodyChannels === 'function') addBodyChannels(recorder, bodyId);
+
+  function exportGncState() {
+    const out = {};
+    for (const bodyId of sortedGncIds()) {
+      const entry = gncRegistry.get(bodyId);
+      let state = null;
+      try {
+        const exported = entry.instance.exportState?.();
+        state = exported === undefined ? null : exported;
+      } catch {
+        state = null;
+      }
+      out[bodyId] = {
+        id: typeof entry.instance.id === 'string' ? entry.instance.id : null,
+        state: state === null ? null : JSON.parse(JSON.stringify(state)),
+        periodTicks: entry.periodTicks,
+        phaseTicks: entry.phaseTicks,
+        targetSiteId: entry.targetSiteId,
+        failed: entry.failed,
+        lastError: entry.lastError,
+        accDv: Array.from(entry.accDv),
+        accDtheta: Array.from(entry.accDtheta),
+        accTicks: entry.accTicks,
+      };
+    }
+    return out;
+  }
 
   /**
    * S15: export every piece of session state that is not in `sim.state` but affects the next tick.
@@ -638,6 +1136,8 @@ export function createFlightSession(sim, options = {}) {
       controlState[partId] = {
         state: { ...c.state },
         command: { ...c.command },
+        failed: c.failed === true,
+        failMode: c.failMode ?? null,
         pitchTarget: c.pitchTarget,
         yawTarget: c.yawTarget,
         pitch: c.pitch ? c.pitch.snapshot() : null,
@@ -647,15 +1147,19 @@ export function createFlightSession(sim, options = {}) {
     return {
       activeBodyId: activeBody.id,
       timeScale: session.timeScale,
+      finsDeployed: session.finsDeployed === true,
       engineDelivery: [...sim.engineDelivery.entries()],
       controls: controlState,
       mecoLogged: [...mecoLogged],
       mecoCounts: [...mecoCounts.entries()],
       hardware: hardware ? hardware.exportState() : null,
       contactTracker: contactTracker ? contactTracker.exportState() : null,
+      contactSolver: sim.contactSolverState ? sim.contactSolverState.exportState() : null,
+      gnc: exportGncState(),
       events: events.exportState(),
       recorder: recorder.exportState(),
       bus: bus.exportState(),
+      lastCommandAcks: lastCommandAcks.map((ack) => ({ ...ack })),
     };
   }
 
@@ -668,6 +1172,7 @@ export function createFlightSession(sim, options = {}) {
       activeBody = restored;
     }
     if (Number.isFinite(snap.timeScale)) session.timeScale = snap.timeScale;
+    if (typeof snap.finsDeployed === 'boolean') session.finsDeployed = snap.finsDeployed;
 
     sim.engineDelivery.clear();
     for (const [id, value] of snap.engineDelivery ?? []) sim.engineDelivery.set(id, value);
@@ -677,6 +1182,8 @@ export function createFlightSession(sim, options = {}) {
       if (!c) continue;
       if (isObject(entry.state)) c.state = { ...entry.state };
       if (isObject(entry.command)) c.command = { ...entry.command };
+      c.failed = entry.failed === true;
+      c.failMode = typeof entry.failMode === 'string' ? entry.failMode : null;
       if (Number.isFinite(entry.pitchTarget)) c.pitchTarget = entry.pitchTarget;
       if (Number.isFinite(entry.yawTarget)) c.yawTarget = entry.yawTarget;
       if (c.pitch && entry.pitch) c.pitch.restore(entry.pitch);
@@ -690,9 +1197,50 @@ export function createFlightSession(sim, options = {}) {
 
     if (hardware && snap.hardware) hardware.importState(snap.hardware, sim);
     if (contactTracker && snap.contactTracker) contactTracker.importState(snap.contactTracker);
+    if (Object.prototype.hasOwnProperty.call(snap, 'contactSolver')) {
+      if (snap.contactSolver) {
+        if (!sim.contactSolverState) sim.contactSolverState = createContactSolverState();
+        sim.contactSolverState.importState(snap.contactSolver);
+      } else {
+        sim.contactSolverState = null;
+      }
+    }
     if (snap.events) events.importState(snap.events);
     if (snap.recorder) recorder.importState(snap.recorder);
     if (snap.bus) bus.importState(snap.bus);
+    if (isObject(snap.gnc)) {
+      for (const [targetId, gncSnap] of Object.entries(snap.gnc)) {
+        if (!isObject(gncSnap)) continue;
+        let entry = gncRegistry.get(targetId);
+        if (!entry && typeof gncFactory === 'function' && sim.state.bodies.has(targetId)) {
+          try {
+            const target = sim.state.bodies.get(targetId);
+            const created = gncFactory(targetId, target.role ?? 'booster', buildEffectorDescriptor(session, targetId));
+            const inst = created && typeof created.step === 'function' ? created : created?.instance;
+            if (inst) entry = registerGnc(targetId, inst, created?.options ?? created?.opts ?? {});
+          } catch {
+            entry = undefined;
+          }
+        }
+        if (!entry) continue;
+        if (Number.isSafeInteger(gncSnap.periodTicks) && gncSnap.periodTicks > 0) entry.periodTicks = gncSnap.periodTicks;
+        if (Number.isSafeInteger(gncSnap.phaseTicks) && gncSnap.phaseTicks >= 0) entry.phaseTicks = gncSnap.phaseTicks;
+        if (typeof gncSnap.targetSiteId === 'string') entry.targetSiteId = gncSnap.targetSiteId;
+        entry.failed = gncSnap.failed === true;
+        entry.lastError = typeof gncSnap.lastError === 'string' ? gncSnap.lastError : null;
+        if (Array.isArray(gncSnap.accDv) && gncSnap.accDv.length === 3) entry.accDv.set(gncSnap.accDv);
+        if (Array.isArray(gncSnap.accDtheta) && gncSnap.accDtheta.length === 3) entry.accDtheta.set(gncSnap.accDtheta);
+        if (Number.isSafeInteger(gncSnap.accTicks) && gncSnap.accTicks >= 0) entry.accTicks = gncSnap.accTicks;
+        if (gncSnap.state !== null && gncSnap.state !== undefined) {
+          try { entry.instance.importState?.(gncSnap.state); } catch {
+            // A GNC instance that cannot accept the saved state remains isolated.
+          }
+        }
+      }
+    }
+    lastCommandAcks = Array.isArray(snap.lastCommandAcks)
+      ? Object.freeze(snap.lastCommandAcks.map((ack) => Object.freeze({ ...ack })))
+      : Object.freeze([]);
     lastContact.clear();
     return session;
   }
@@ -701,6 +1249,7 @@ export function createFlightSession(sim, options = {}) {
     sim,
     body,
     bodyId,
+    sites: sitesRegistry,
     bus,
     feed,
     events,
@@ -708,7 +1257,65 @@ export function createFlightSession(sim, options = {}) {
     controls,
     separationChecks,
     timeScale: 1,
+    finsDeployed: false,
     applyCommand,
+    /** ZADS-5D (D1): full-state digest including controls, hardware, feed, bus and manifest. */
+    fullStateHash(manifest = null) { return hashFullState(session, manifest); },
+    /** ZADS-5D: the most recent bus-drain acks (frozen array; reset on every drain). */
+    get lastCommandAcks() { return lastCommandAcks; },
+    /** ZADS-5D: acks from the most recent drain, optionally filtered by bodyId. */
+    commandAcks(bodyId = null) {
+      if (bodyId === null || bodyId === undefined) return lastCommandAcks;
+      return Object.freeze(lastCommandAcks.filter((ack) => ack.bodyId === bodyId));
+    },
+    /** ZADS-5D: owning body for a part id, or null when no body holds it. */
+    ownerBodyOfPart(partId) { return findOwnerBody(partId); },
+    /** ZADS-5E (B3): body detachment records used by cross-staging snapshot restore. */
+    detachedAttachments,
+    /** ZADS-5E (B3): classify and provision a restored child body (role, hardware, RCS). */
+    classifyBody(targetBody, opts = {}) { return classifyBodyRole(targetBody, opts); },
+    provisionBody(targetBody) {
+      if (targetBody && targetBody.assembly) targetBody.role = classifyBodyRole(targetBody, { initial: false });
+      if (hardware) provisionBodyHardware(targetBody);
+      return targetBody;
+    },
+    /** ZADS-5E (B3): remove per-body session artifacts after a body is reattached. */
+    removeBodyArtifacts(targetId) {
+      hardware?.remove(targetId);
+      gncRegistry.delete(targetId);
+      lastContact.delete(targetId);
+      sim.lastImu?.delete(targetId);
+    },
+    /** ZADS-5E (B7): multi-body GNC registry API. */
+    registerGnc,
+    unregisterGnc,
+    setGncFactory(fn) {
+      if (fn !== null && typeof fn !== 'function') fail('bad_gnc_factory', 'setGncFactory: factory must be a function or null');
+      gncFactory = fn;
+    },
+    observe(targetBodyId, opts = {}) {
+      return buildObservation(session, targetBodyId, {
+        groundState: sim.state.groundState ?? null,
+        sites: sitesRegistry,
+        ...opts,
+      });
+    },
+    effectorDescriptor(entityId) { return buildEffectorDescriptor(session, entityId); },
+    gncStatus(targetBodyId) {
+      const entry = gncRegistry.get(targetBodyId);
+      if (!entry) return { registered: false, failed: false, lastError: null, periodTicks: null, phaseTicks: null };
+      return {
+        registered: true,
+        failed: entry.failed,
+        lastError: entry.lastError,
+        periodTicks: entry.periodTicks,
+        phaseTicks: entry.phaseTicks,
+      };
+    },
+    get gncRegistry() { return gncRegistry; },
+    get mecoLogged() { return mecoLogged; },
+    get mecoCounts() { return mecoCounts; },
+    get contactTracker() { return contactTracker; },
     /** The body the script/UI currently commands (changes after a lower-stage separation). */
     get activeBody() { return activeBody; },
     get activeBodyId() { return activeBody.id; },
@@ -755,16 +1362,23 @@ export function createFlightSession(sim, options = {}) {
     /** S14 contact tracker status for one body. */
     contactStatus(bodyId) { return contactTracker ? contactTracker.status(bodyId) : null; },
     /** Attach an RCS layout to a body (S14). */
-    attachRcs(bodyId, layoutId, stationZ, overrides = {}) {
+    attachRcs(bodyId, layoutId, stationZ, overrides = {}, tankOptions = null) {
       const target = hardware?.get(bodyId);
       if (!target) fail('unknown_body', `attachRcs: no hardware controller for body "${String(bodyId)}"`);
-      target.attachRcs(layoutId, stationZ, overrides);
+      target.attachRcs(layoutId, stationZ, overrides, tankOptions);
     },
     /** S14: expose per-body grid-fin deflections keyed by "partId/surfaceId" for aero binding. */
     finDeflections(context) {
       const body = context?.body ?? this.body;
       const ctrl = hardware?.get(body.id);
-      return ctrl ? ctrl.finDeflections(body.assembly) : {};
+      if (!ctrl) return {};
+      const all = ctrl.finDeflections(body.assembly);
+      const out = {};
+      for (const key of Object.keys(all)) {
+        const partId = key.split('/')[0];
+        if (body.assembly?.nodes.has(partId)) out[key] = all[key];
+      }
+      return out;
     },
     /** S14: build an aero binding whose "deflections" callback reads live fin actuator state. */
     createAeroBinding(options = {}) {
@@ -774,12 +1388,36 @@ export function createFlightSession(sim, options = {}) {
         surfaceScales: (context) => {
           const body = context?.body;
           const ctrl = body && hardware ? hardware.get(body.id) : null;
-          if (!ctrl || !ctrl.finActuators?.size) return undefined;
-          const deploy = ctrl.finDeployFraction();
-          const scale = GRID_FIN_SPEC.stowedDragFactor + (1 - GRID_FIN_SPEC.stowedDragFactor) * deploy;
+          if (!ctrl || !body.assembly) return undefined;
           const scales = {};
-          for (const key of ctrl.finActuators.keys()) scales[key] = scale;
-          return scales;
+          let any = false;
+          if (ctrl.finActuators?.size) {
+            const deploy = ctrl.finDeployFraction();
+            const scale = GRID_FIN_SPEC.stowedDragFactor + (1 - GRID_FIN_SPEC.stowedDragFactor) * deploy;
+            for (const key of ctrl.finActuators.keys()) {
+              const partId = key.split('/')[0];
+              if (!body.assembly.nodes.has(partId)) continue;
+              scales[key] = scale;
+              any = true;
+            }
+          }
+          let legScale = null;
+          for (const part of body.assembly.nodes.values()) {
+            const cap = part.capabilities?.aeroSurface;
+            if (!cap) continue;
+            const list = Array.isArray(cap) ? cap : [cap];
+            for (const surface of list) {
+              if (part.kind === 'legs' || surface.kind === 'leg') {
+                if (legScale === null) {
+                  const f = ctrl.legDeployFraction(body);
+                  legScale = 0.35 + (1 - 0.35) * f;
+                }
+                scales[`${part.id}/${surface.id}`] = legScale;
+                any = true;
+              }
+            }
+          }
+          return any ? scales : undefined;
         },
       });
     },
@@ -790,6 +1428,10 @@ export function createFlightSession(sim, options = {}) {
     /** S15: restore session state for snapshots (see importSessionState). */
     importState: importSessionState,
   };
+  // ZADS-5D (A7): auto-wire live fin-deflection aero when hardware is on and the sim has none.
+  if (hardwareEnabled && !sim.config.aero && options.autoAero !== false) {
+    sim.config.aero = session.createAeroBinding();
+  }
   return session;
 }
 

@@ -5,7 +5,7 @@
  * This module manages per-body hardware state:
  *  - Landing leg actuators (one per leg part with deployable capability)
  *  - Grid-fin actuators (one per grid-fin aero surface)
- *  - RCS layout attachment and wrench computation
+ *  - RCS layout attachment, dedicated GN2 propellant tank and wrench computation
  *
  * Frame conventions:
  *  - Vehicle body frame = assembly root frame (+Z = nose, +X = east in local ENU at zero yaw)
@@ -26,6 +26,25 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const LEG_ACTUATOR_SPEC = Object.freeze(defineActuatorSpec(ACTUATOR_SPECS.legDeploy));
 const GRIDFIN_DEPLOY_SPEC = Object.freeze(defineActuatorSpec(ACTUATOR_SPECS.gridFinDeploy));
 const GRIDFIN_ACTUATOR_SPEC = Object.freeze(defineActuatorSpec(ACTUATOR_SPECS.gridFinDeflect));
+
+/**
+ * DESIGN ASSUMPTION: SpaceX does not publish Falcon 9 GN2 ACS thrust. These overrides size each
+ * cold-gas thruster at ~2.0 kN vacuum / ~1.59 kN sea level (Isp_vac ~70 s), valid for Pa >= 0.
+ */
+export const DEFAULT_BOOSTER_RCS_OVERRIDES = Object.freeze({
+  'performance.veVac': 686.5,
+  'performance.maxMassFlow': 2.9133,
+  'performance.exitArea': 0.004,
+});
+
+export const DEFAULT_BOOSTER_RCS_PROVENANCE = Object.freeze({
+  kind: 'estimate',
+  label: 'design_assumption',
+  thrustVacN: 2000,
+  ispVacS: 70,
+  uncertaintyRel: 0.5,
+  note: 'SpaceX does not publish F9 GN2 ACS thrust; sized from booster flip inertia.',
+});
 
 function extractLegParams(part) {
   const s = part.capabilities?.legParams;
@@ -66,17 +85,130 @@ export function createHardwareController(body, options = {}) {
   const finDeployActuator = finActuators.size > 0 ? createActuator(GRIDFIN_DEPLOY_SPEC) : null;
 
   let rcsLayout = null, rcsLayoutId = null, rcsStationZ = 0, rcsOverrides = {};
+  let rcsPendingDuties = {};
+  let rcsRemainingTicks = null;
+  let rcsGasCapacityKg = 0;
+  let rcsGasMassKg = 0;
+  let rcsGasBurnedKg = 0;
+  let rcsMassPart = null;
+  let rcsDeliveryFraction = 1;
+  let thrusterCache = null;
 
-  function attachRcs(layoutId, stationZ, overrides = {}) {
+  function syncTankMass() {
+    const tank = rcsMassPart?.capabilities?.rcsSystem?.tank;
+    if (tank && typeof tank === 'object' && 'massKg' in tank) tank.massKg = rcsGasMassKg;
+  }
+
+  function attachRcsTank({ capacityKg, initialMassKg, part, massPart = null } = {}) {
+    if (!(typeof capacityKg === 'number' && Number.isFinite(capacityKg) && capacityKg >= 0)) {
+      throw new RangeError(`attachRcsTank: capacityKg must be finite >= 0, got ${String(capacityKg)}`);
+    }
+    const initial = initialMassKg === undefined ? capacityKg : initialMassKg;
+    if (!(typeof initial === 'number' && Number.isFinite(initial) && initial >= 0)) {
+      throw new RangeError(`attachRcsTank: initialMassKg must be finite >= 0, got ${String(initialMassKg)}`);
+    }
+    if (initial > capacityKg + 1e-12) {
+      throw new RangeError(`attachRcsTank: initialMassKg ${initial} exceeds capacityKg ${capacityKg}`);
+    }
+    rcsGasCapacityKg = capacityKg;
+    rcsGasMassKg = initial;
+    rcsGasBurnedKg = 0;
+    rcsMassPart = part ?? massPart ?? null;
+    syncTankMass();
+    if (typeof rcsMassPart?.invalidateMass === 'function') rcsMassPart.invalidateMass();
+  }
+
+  function attachRcs(layoutId, stationZ, overrides = {}, tankOptions = null) {
     const layout = getRcsLayout(layoutId);
     if (!layout) throw new Error(`RCS layout "${layoutId}" not found`);
     rcsLayout = layout; rcsLayoutId = layoutId; rcsStationZ = stationZ; rcsOverrides = Object.freeze({ ...overrides });
+    thrusterCache = null;
+    if (isObject(tankOptions)) {
+      if (tankOptions.massPart && typeof tankOptions.massPart.invalidateMass !== 'function') {
+        throw new TypeError('attachRcs: massPart must be a Part with invalidateMass()');
+      }
+      if (tankOptions.capacityKg !== undefined) {
+        attachRcsTank({
+          capacityKg: tankOptions.capacityKg,
+          initialMassKg: tankOptions.gasMassKg ?? tankOptions.initialMassKg,
+          part: tankOptions.massPart ?? tankOptions.part ?? null,
+        });
+      } else if (tankOptions.gasMassKg !== undefined || tankOptions.capacityKg !== undefined) {
+        throw new RangeError('attachRcs: gasMassKg needs capacityKg');
+      }
+      if (tankOptions.massPart && tankOptions.capacityKg === undefined) {
+        rcsMassPart = tankOptions.massPart;
+        syncTankMass();
+      }
+    }
+  }
+
+  function hasActiveDuties(duties) {
+    if (!isObject(duties)) return false;
+    for (const duty of Object.values(duties)) if (duty > 0) return true;
+    return false;
+  }
+
+  function getResolvedThrusters() {
+    if (!rcsLayout) return new Map();
+    if (!thrusterCache) {
+      const map = new Map();
+      for (const t of rcsLayout.thrusters) {
+        if (map.has(t.id)) continue;
+        map.set(t.id, resolveEngine(t.engineId, { overrides: rcsOverrides }));
+      }
+      thrusterCache = map;
+    }
+    return thrusterCache;
+  }
+
+  function validateRcsDuties(duties) {
+    if (!rcsLayout) return { ok: false, reason: 'no_rcs_layout', unknownIds: [] };
+    if (!isObject(duties)) return { ok: false, reason: 'bad_duties', unknownIds: [] };
+    const known = new Set(rcsLayout.thrusters.map((t) => t.id));
+    const unknownIds = Object.keys(duties).filter((id) => !known.has(id)).sort();
+    if (unknownIds.length > 0) return { ok: false, reason: 'unknown_thruster', unknownIds };
+    return { ok: true, reason: null, unknownIds: [] };
   }
 
   function step(body) {
     for (const [, { actuator }] of legActuators) actuator.step(DT);
     for (const [, { actuator }] of finActuators) actuator.step(DT);
     if (finDeployActuator) finDeployActuator.step(DT);
+
+    // A timed pulse remains active for its final force tick (remainingTicks reaches 0 during
+    // that tick) and is cleared at the start of the following tick. This keeps force effective
+    // for exactly `durationTicks` ticks and clears pending duties on the next tick.
+    if (rcsRemainingTicks !== null && rcsRemainingTicks <= 0) {
+      rcsPendingDuties = {};
+      rcsRemainingTicks = null;
+    }
+    // Dedicated GN2 cold-gas consumption (also on the pulse's final active tick).
+    if (rcsLayout && hasActiveDuties(rcsPendingDuties)) {
+      if (rcsGasCapacityKg > 0) {
+        const resolved = getResolvedThrusters();
+        let mdotKgS = 0;
+        for (const [id, duty] of Object.entries(rcsPendingDuties)) {
+          if (!(duty > 0)) continue;
+          const eng = resolved.get(id);
+          const flow = eng?.maxMassFlowKgS;
+          if (typeof flow === 'number' && Number.isFinite(flow)) mdotKgS += duty * flow;
+        }
+        const needKg = mdotKgS * DT;
+        const takeKg = Math.min(rcsGasMassKg, needKg);
+        rcsDeliveryFraction = needKg > 0 ? takeKg / needKg : 0;
+        rcsGasMassKg = Math.max(0, rcsGasMassKg - takeKg);
+        rcsGasBurnedKg += takeKg;
+        if (takeKg > 0) {
+          syncTankMass();
+          if (typeof rcsMassPart?.invalidateMass === 'function') rcsMassPart.invalidateMass();
+        }
+      } else {
+        // Legacy unit test without a configured gas tank: full delivery, no depletion.
+        rcsDeliveryFraction = 1;
+      }
+    }
+    if (rcsRemainingTicks !== null) rcsRemainingTicks -= 1;
   }
 
   function legDeployFraction(body) {
@@ -116,14 +248,21 @@ export function createHardwareController(body, options = {}) {
     // no established exit area (Ae = null). rcsWrench() needs Ae whenever ambientPressurePa > 0,
     // so it throws EngineDataError(not_established). Evaluate cold-gas thrusters at Pa = 0
     // (vacuum thrust approximation) — the pressure-loss term is then exactly zero regardless of Ae.
-    let pressurePa = ambientPressurePa;
+    const pressurePa = ambientPressurePa;
+    const scale = Number.isFinite(rcsDeliveryFraction) ? rcsDeliveryFraction : 1;
     try {
       const { force, torque } = rcsWrench(rcsLayout, duties, { ambientPressurePa: pressurePa, comM: comRcs, overrides: rcsOverrides });
-      return { forceBody: new Float64Array([force.y, force.z, force.x]), torqueBody: new Float64Array([torque.y, torque.z, torque.x]) };
+      return {
+        forceBody: new Float64Array([force.y * scale, force.z * scale, force.x * scale]),
+        torqueBody: new Float64Array([torque.y * scale, torque.z * scale, torque.x * scale]),
+      };
     } catch (err) {
       if (err instanceof EngineDataError && err.code === 'not_established' && pressurePa > 0) {
         const { force, torque } = rcsWrench(rcsLayout, duties, { ambientPressurePa: 0, comM: comRcs, overrides: rcsOverrides });
-        return { forceBody: new Float64Array([force.y, force.z, force.x]), torqueBody: new Float64Array([torque.y, torque.z, torque.x]) };
+        return {
+          forceBody: new Float64Array([force.y * scale, force.z * scale, force.x * scale]),
+          torqueBody: new Float64Array([torque.y * scale, torque.z * scale, torque.x * scale]),
+        };
       }
       throw err;
     }
@@ -133,13 +272,50 @@ export function createHardwareController(body, options = {}) {
 
   function applyFinDeflect(finId, angle) {
     if (Math.abs(angle) > 1e-6) { if (finDeployActuator) finDeployActuator.command(1); }
-    for (const [key, { actuator, partId, surfaceId }] of finActuators) if (partId === finId || surfaceId === finId || key === finId) { actuator.command(angle); return; }
+    for (const [key, { actuator, partId, surfaceId }] of finActuators) if (partId === finId || surfaceId === finId || key === finId) { actuator.command(angle); return { ok: true }; }
+    return { ok: false, unknownIds: [finId] };
   }
 
-  function applyFinDeflectBatch(deflections) { for (const [key, angle] of Object.entries(deflections)) { const parts = key.split('/'); if (parts.length === 2) applyFinDeflect(`${parts[0]}/${parts[1]}`, angle); else applyFinDeflect(parts[0], angle); } }
+  function applyFinDeflectBatch(deflections) {
+    const unknownIds = [];
+    for (const [key, angle] of Object.entries(deflections)) {
+      if (key.split('/').length === 2) {
+        const res = applyFinDeflect(key, angle);
+        if (!res.ok) unknownIds.push(...res.unknownIds);
+      } else {
+        const res = applyFinDeflect(key, angle);
+        if (!res.ok) unknownIds.push(...res.unknownIds);
+      }
+    }
+    return unknownIds.length > 0 ? { ok: false, unknownIds } : { ok: true };
+  }
 
-  let rcsPendingDuties = {};
-  function applyRcsFire(duties) { rcsPendingDuties = Object.freeze({ ...duties }); }
+  function applyRcsFire(duties, durationTicks = null) {
+    const check = validateRcsDuties(duties);
+    if (!check.ok) return check;
+    if (durationTicks !== null && durationTicks !== undefined && (!Number.isSafeInteger(durationTicks) || durationTicks < 1)) {
+      return { ok: false, reason: 'bad_duration', unknownIds: [] };
+    }
+    rcsPendingDuties = Object.freeze({ ...duties });
+    rcsRemainingTicks = durationTicks ?? null;
+    return { ok: true, reason: null, unknownIds: [] };
+  }
+
+  function applyRcsPulse(duties, durationTicks) {
+    if (!Number.isSafeInteger(durationTicks) || durationTicks < 1) {
+      return { ok: false, reason: 'bad_duration', unknownIds: [] };
+    }
+    return applyRcsFire(duties, durationTicks);
+  }
+
+  function rcsPropellant() {
+    return {
+      capacityKg: rcsGasCapacityKg,
+      massKg: rcsGasMassKg,
+      burnedKg: rcsGasBurnedKg,
+      fraction: rcsGasCapacityKg > 0 ? rcsGasMassKg / rcsGasCapacityKg : 0,
+    };
+  }
 
   /** S15: actuator position/velocity/target plus the attached RCS layout and pending duties. */
   function exportState() {
@@ -156,6 +332,11 @@ export function createHardwareController(body, options = {}) {
         stationZ: rcsStationZ,
         overrides: { ...rcsOverrides },
         duties: { ...rcsPendingDuties },
+        remainingTicks: rcsRemainingTicks,
+        gasMassKg: rcsGasMassKg,
+        capacityKg: rcsGasCapacityKg,
+        burnedKg: rcsGasBurnedKg,
+        deliveryFraction: rcsDeliveryFraction,
       },
     };
   }
@@ -178,10 +359,44 @@ export function createHardwareController(body, options = {}) {
     if (rcs.layoutId) attachRcs(rcs.layoutId, rcs.stationZ ?? 0, rcs.overrides ?? {});
     else { rcsLayout = null; rcsLayoutId = null; rcsStationZ = 0; rcsOverrides = {}; }
     rcsPendingDuties = Object.freeze({ ...(rcs.duties ?? {}) });
+    rcsRemainingTicks = Number.isSafeInteger(rcs.remainingTicks) && rcs.remainingTicks >= 0 ? rcs.remainingTicks : null;
+    if (Number.isFinite(rcs.capacityKg)) rcsGasCapacityKg = rcs.capacityKg;
+    if (Number.isFinite(rcs.gasMassKg)) rcsGasMassKg = rcs.gasMassKg;
+    if (Number.isFinite(rcs.burnedKg)) rcsGasBurnedKg = rcs.burnedKg;
+    if (Number.isFinite(rcs.deliveryFraction)) rcsDeliveryFraction = rcs.deliveryFraction;
+    syncTankMass();
     return this;
   }
 
-  return { legActuators, finActuators, finDeployActuator, rcsLayout: () => rcsLayout, rcsStationZ: () => rcsStationZ, rcsOverrides: () => rcsOverrides, step, legDeployFraction, finDeployFraction, finsLocked, applyFinDeploy, legsLocked, finDeflections, computeRcsWrench, applyLegDeploy, applyFinDeflect, applyFinDeflectBatch, applyRcsFire, getRcsPendingDuties: () => rcsPendingDuties, clearRcsPendingDuties: () => { rcsPendingDuties = {}; }, attachRcs, exportState, importState };
+  return {
+    legActuators,
+    finActuators,
+    finDeployActuator,
+    rcsLayout: () => rcsLayout,
+    rcsStationZ: () => rcsStationZ,
+    rcsOverrides: () => rcsOverrides,
+    step,
+    legDeployFraction,
+    finDeployFraction,
+    finsLocked,
+    applyFinDeploy,
+    legsLocked,
+    finDeflections,
+    computeRcsWrench,
+    applyLegDeploy,
+    applyFinDeflect,
+    applyFinDeflectBatch,
+    applyRcsFire,
+    applyRcsPulse,
+    validateRcsDuties,
+    getRcsPendingDuties: () => rcsPendingDuties,
+    clearRcsPendingDuties: () => { rcsPendingDuties = {}; rcsRemainingTicks = null; },
+    attachRcs,
+    attachRcsTank,
+    rcsPropellant,
+    exportState,
+    importState,
+  };
 }
 
 export class HardwareRegistry {

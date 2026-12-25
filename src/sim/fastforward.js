@@ -12,6 +12,15 @@ import { stepSimulation } from './core.js';
 import { hashState } from './state.js';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** Yield a full macrotask so browser paint, timers and Cancel clicks can run between chunks. */
+function yieldMacrotask() {
+  if (typeof setTimeout === 'function') {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  return Promise.resolve();
+}
+
 const fail = (code, message) => {
   const error = new Error(message);
   error.code = code;
@@ -132,8 +141,8 @@ export async function fastForwardYielding(session, options = {}) {
       break;
     }
     if (o.onProgress) o.onProgress(session.sim.state.tick, ticksRun);
-    // Yield once per chunk without introducing timing or randomness.
-    await Promise.resolve();
+    // Yield a full macrotask per chunk without introducing timing or randomness.
+    await yieldMacrotask();
     if (ticksRun >= o.maxTicks) break;
   }
 

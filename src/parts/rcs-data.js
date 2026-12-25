@@ -60,7 +60,30 @@ const GENERIC_GN2_ACS = {
   ],
 };
 
-export const RCS_LAYOUT_DEFINITIONS = Object.freeze([GENERIC_GN2_ACS]);
+const boosterClusters = () => clusterAzimuths.map((az, i) => ({
+  id: `c${i + 1}`,
+  engineId: 'cold-gas-n2-reference',
+  radius: radius(1.85),
+  axialOffset: axial(0),
+  azimuth: azimuth(az),
+  thrusters: CLUSTER_THRUSTERS,
+}));
+
+const F9_BOOSTER_COLD_GAS = {
+  id: 'f9-booster-cold-gas',
+  name: 'Falcon 9 dedicated GN2 cold-gas ACS (dedicated tank, assumed geometry)',
+  description: 'Four clusters at 90 deg spacing; each has a CCW and a CW tangential thruster (roll) and one radial-outward thruster (pitch/yaw force). Used with the dedicated GN2 tank declared by vehicle rcsSystem data; thruster sizing comes from DEFAULT_BOOSTER_RCS_OVERRIDES (or thrustScale).',
+  datum: 'ACS thruster plane (all thrusters coplanar)',
+  hullRadius: HULL_RADIUS,
+  clusters: boosterClusters(),
+  expect: { totalThrusters: 12 },
+  notes: [
+    'Analyst estimate: Falcon 9 cold-gas thruster count, positions and thrust are not published (Falcon User\'s Guide section 2.3 mentions only a GN2 attitude-control system).',
+    'Vehicle-scale thrust is supplied through hardware overrides (design assumption: ~2 kN/thruster, Isp ~70 s, separate from main He pressurant COPVs).',
+  ],
+};
+
+export const RCS_LAYOUT_DEFINITIONS = Object.freeze([GENERIC_GN2_ACS, F9_BOOSTER_COLD_GAS]);
 
 /**
  * Pneumatic stage-separation pusher (actuator record, kind 'pusher'). Limits are NOT

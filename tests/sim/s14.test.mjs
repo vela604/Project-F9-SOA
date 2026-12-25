@@ -280,10 +280,13 @@ test('G18: droneship landing -> surface.kind === droneship', () => {
   clearConstraint(body);
   body.w.fill(0);
   const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
-  const r = siteToEci(new Float64Array(3), ds.frame, [0, 0, ds.frame.alt + 12], theta);
-  body.r.set(r);
+  // ZADS-5A: the deck top is frame.alt + contactAltM (6 m SSOT), and the structural root starts
+  // 4 m above the deck upright at the droneship, matching createScenario()'s root altitude basis.
+  setPadHold(sim, body, { site: ds.frame, enu: [0, 0, ds.frame.alt + ds.contactAltM + 4], anchor: 'root' });
+  clearConstraint(body);
+  body.w.fill(0);
   const up = upVector(ds.frame.lat, ds.frame.lon + theta);
-  for (let i = 0; i < 3; i += 1) body.v[i] = -1.5 * up[i];
+  for (let i = 0; i < 3; i += 1) body.v[i] -= 1.5 * up[i];
   body.tick = sim.state.tick;
 
   let landed = false, droneship = false, bad = false;

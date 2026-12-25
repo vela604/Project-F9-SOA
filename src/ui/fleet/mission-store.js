@@ -418,7 +418,7 @@ export function loadLaunchHandoff(storage, key = LAUNCH_HANDOFF_KEY) {
  * `createScenario(handoff.scenarioId, { data, sites, vehicleId, siteId })` then
  * `createMissionController({ scenario, data, sites, renderEngine })`.
  */
-export function createControllerFromHandoff(handoff, { sites, renderEngine = null } = {}) {
+export function createControllerFromHandoff(handoff, { sites, renderEngine = null, ephemeris = null } = {}) {
   const fail = (code, message) => {
     throw new FleetError(code, message);
   };
@@ -426,12 +426,14 @@ export function createControllerFromHandoff(handoff, { sites, renderEngine = nul
     fail('bad_json', 'createControllerFromHandoff: handoff must include .data { structures, vehicles }');
   }
   if (!sites || typeof sites.get !== 'function') fail('bad_storage', 'createControllerFromHandoff: sites registry required');
+  const resolvedEph = ephemeris ?? renderEngine?.ephemeris ?? null;
   const scenario = createScenario(handoff.scenarioId, {
     data: handoff.data,
     sites,
     vehicleId: handoff.vehicleId,
     siteId: handoff.siteId,
     structureDefinitions: handoff.data.structureDefinitions,
+    ...(resolvedEph ? { ephemeris: resolvedEph } : {}),
   });
   return createMissionController({
     scenario,

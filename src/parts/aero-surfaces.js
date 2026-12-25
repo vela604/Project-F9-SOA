@@ -52,6 +52,8 @@ import { DEFAULTS } from '../config/constants.js';
 import { createTable2D, interp2D, findInterval } from '../math/interp.js';
 import {
   plateSets,
+  baseDiscSets,
+  latticeGridFinSets,
   newtonianAxisymmetricSet,
   cylinderProfile,
   frustumProfile,
@@ -67,7 +69,7 @@ const ALPHA_MAX_DEG = Math.PI / DEG;
 export const AERO_SURFACE_BRAND = 'aero-surface/v1';
 const TABLE_BRAND = 'aero-coefficient-table/v1';
 
-export const SURFACE_KINDS = Object.freeze(['cylinder', 'nose', 'flare', 'grid-fin', 'flap', 'leg', 'fairing-half', 'generic-plate']);
+export const SURFACE_KINDS = Object.freeze(['cylinder', 'nose', 'flare', 'grid-fin', 'flap', 'leg', 'fairing-half', 'generic-plate', 'base-disc']);
 export const SURFACE_MODELS = Object.freeze(['axisymmetric', 'planar']);
 export const EVIDENCE_CLASSES = Object.freeze(['direct', 'correlation', 'theory', 'estimate', 'generic-analogue']);
 export const CONFIDENCE_LEVELS = Object.freeze(['low', 'medium', 'high']);
@@ -652,9 +654,41 @@ export function legSurface({ id, length, width, frame }) {
  * interference, choking, and transonic behaviour are not modelled and no public grid-fin coefficient set is
  * established. `solidity` in (0, 1] is the caller's assumption (opaque-area fraction of the fin frame).
  */
-export function gridFinSurface({ id, frontalArea, solidity, chord, frame, hingeChordFraction }) {
+export function gridFinSurface({ id, frontalArea, solidity, chord, frame, hingeChordFraction, mode = 'flat-plate' }) {
   if (!isNum(frontalArea) || !(frontalArea > 0)) fail('bad_surface', `grid fin "${id}": frontalArea must be a finite number > 0 [m^2]`);
+  if (mode !== 'flat-plate' && mode !== 'lattice') fail('bad_surface', `grid fin "${id}": mode must be 'flat-plate' or 'lattice'`);
+  if (mode === 'lattice') {
+    if (solidity !== undefined && (!isNum(solidity) || !(solidity > 0) || solidity > 1)) fail('bad_surface', `grid fin "${id}": solidity must be in (0, 1]`);
+    if (!isNum(chord) || !(chord > 0)) fail('bad_surface', `grid-fin "${id}": chord must be a finite number > 0 [m]`);
+    return createAeroSurface({
+      id,
+      kind: 'grid-fin',
+      model: 'planar',
+      frame,
+      referenceAreas: { axial: frontalArea, normal: frontalArea },
+      referenceLength: chord,
+      hingeChordFraction,
+      sets: latticeGridFinSets(),
+      notes: 'Lattice grid-fin cascade correlation referenced to gross frontal outline area; see aero-data.js latticeGridFinSets.',
+    });
+  }
   if (!isNum(solidity) || !(solidity > 0) || solidity > 1) fail('bad_surface', `grid fin "${id}": solidity must be in (0, 1]`);
   return planarSurface('grid-fin', { id, area: frontalArea * solidity, chord, frame, hingeChordFraction }, true,
     `Flat-plate analogue with effective area = frontalArea * solidity (${solidity}); not grid-fin data.`);
+}
+
+/** Blunt base / end-face disc of radius `radius` (axisymmetric, axial CA; see baseDiscSets). */
+export function baseDiscSurface({ id, radius, facing = 'aft', frame }) {
+  if (!isNum(radius) || !(radius > 0)) fail('bad_surface', `base disc "${id}": radius must be a finite number > 0 [m]`);
+  const area = Math.PI * radius * radius;
+  return createAeroSurface({
+    id,
+    kind: 'base-disc',
+    model: 'axisymmetric',
+    frame,
+    referenceAreas: { axial: area, normal: area },
+    referenceLength: Math.max(radius, 0.1),
+    sets: baseDiscSets({ facing }),
+    notes: 'Blunt base / end-face correlation: windward blunt-base drag tail-first, leeward base suction nose-first; CN = 0, XCP = 0.',
+  });
 }

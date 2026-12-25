@@ -19,8 +19,12 @@ import { buildVehicle, createVehicleFeed } from '../vehicle/stack-builder.js';
 import { createAeroBinding } from './aero-binding.js';
 import { cheatSetOrbit } from './cheat.js';
 import { createSimulation, setPadHold, stepSimulation } from './core.js';
+import { createRunManifest } from './manifest.js';
 import { createFlightSession } from './session.js';
+import { DEFAULT_BOOSTER_RCS_OVERRIDES } from './hardware.js';
 import { addBody, createBody, createSimState, refreshMassProperties } from './state.js';
+import { createEphemeris } from '../world/ephemeris.js';
+import { createWind } from '../world/wind.js';
 
 export const SCENARIO_IDS = Object.freeze([
   'pad-ready',
@@ -63,12 +67,43 @@ function scenarioOptions(options) {
   return options;
 }
 
-function buildRig({ options, site, vehicleId, altitudeM, velocityEnu, pitchRad, padHold, loadFraction }) {
+function buildRig({ options, scenarioId, site, vehicleId, altitudeM, velocityEnu, pitchRad, padHold, loadFraction, boosterOnly = false }) {
   const data = options.data;
   const vehicles = data.vehicles ?? data;
   const structures = data.structures ?? options.structureDefinitions ?? [];
   const built = buildVehicle(vehicles, vehicleId, { structureDefinitions: structures });
-  const theta0 = options.theta0 ?? 0;
+  if (boosterOnly) {
+    // Drop the upper stage (and everything attached above the interstage) before building the
+    // simulation body, feed and session: landing-approach is a booster-only flight.
+    let upperRoot = built.assembly.nodes.has('s2-skirt') ? 's2-skirt' : null;
+    if (upperRoot === null) {
+      const interstage = built.assembly.nodes.get('interstage');
+      if (interstage) {
+        for (const child of interstage.children.values()) {
+          if (child.capabilities?.stage !== 's1') { upperRoot = child.id; break; }
+        }
+      }
+    }
+    if (upperRoot) built.assembly.detach(upperRoot);
+    built.info.parts = built.info.parts.filter((part) => built.assembly.nodes.has(part.id));
+  }
+  const ephemeris = options.ephemeris
+    ?? (options.jd0 !== undefined ? createEphemeris({ jd0: options.jd0 }) : null);
+  const theta0 = options.theta0 ?? ephemeris?.theta0 ?? 0;
+  const manifest = createRunManifest({
+    scenarioId,
+    vehicleId,
+    epochJd: options.jd0,
+    theta0,
+    sites: options.sites,
+    wind: options.wind,
+    windSeed: options.windSeed,
+    deltaT: options.deltaT,
+    hardwareOverrides: options.hardwareOverrides,
+    j2: options.j2,
+    faults: options.faults,
+    assumptions: options.assumptions,
+  });
   const theta = earthRotationAngle(0, theta0);
   // `altitudeM` is the altitude of the structural root (aft skirt plane) above the site, so a
   // landing scenario starts with the feet clear of the ground regardless of the stack's COM height.
@@ -82,16 +117,43 @@ function buildRig({ options, site, vehicleId, altitudeM, velocityEnu, pitchRad, 
   addBody(state, body);
 
   const feed = createVehicleFeed(built.assembly, built.info);
-  const sim = createSimulation({ state, aero: createAeroBinding() });
+  const wind = simulationWind(manifest, options.wind);
+  const sim = createSimulation({ state, aero: createAeroBinding(), wind, deltaT: manifest.deltaT, j2: manifest.j2 });
+  sim.manifest = manifest;
   if (padHold) setPadHold(sim, body, { site, enu, anchor: 'root' });
   if (loadFraction !== null) {
     feed.loadMaster(loadFraction);
     refreshMassProperties(body);
   }
-  const session = createFlightSession(sim, { bodyId: body.id, feed, sites: options.sites, hardware: true });
+  const session = createFlightSession(sim, {
+    bodyId: body.id,
+    feed,
+    sites: options.sites,
+    hardware: true,
+    ...(options.recorder ? { recorder: options.recorder } : {}),
+    ...(options.contact ? { contact: options.contact } : {}),
+  });
   // S16 carryover: grid-fin deflections commanded inside a scenario must feed the aero model.
   sim.config.aero = session.createAeroBinding();
-  return { built, body, feed, sim, session, theta0 };
+  return { built, body, feed, sim, session, theta0, ephemeris, manifest };
+}
+
+/**
+ * Translate the normalized manifest wind record into a `createWind()` config. The manifest keeps
+ * only the run-defining summary; raw profile/gust/shear blocks are passed through when supplied.
+ */
+function simulationWind(manifest, rawWind) {
+  const wind = manifest.wind;
+  if (wind.mode === 'calm' || wind.mode === 'none') return createWind({ mode: 'none' });
+  if (wind.mode === 'steady') {
+    return createWind({ mode: 'steady', steady: { speed: wind.baseSpeedMps, from: wind.directionRad } });
+  }
+  const source = isObject(rawWind) ? rawWind : {};
+  return createWind({
+    ...source,
+    mode: wind.mode,
+    seed: wind.seed,
+  });
 }
 
 function stageEngineIds(built, stage) {
@@ -102,10 +164,15 @@ function stageEngineIds(built, stage) {
   return ids.sort();
 }
 
-function attachLandingRcs(session, body, options) {
-  const stationZ = options.rcsStationZ ?? 42;
-  const overrides = isObject(options.rcsOverrides) ? options.rcsOverrides : {};
-  session.attachRcs(body.id, options.rcsLayoutId ?? 'generic-gn2-acs-reference', stationZ, overrides);
+function attachLandingRcs(session, body, options, stationZ) {
+  // Keep explicit overrides working, but never clobber an RCS system already provisioned from
+  // vehicle data (`capabilities.rcsSystem`) with its live GN2 tank mass binding.
+  if (options.rcsLayoutId === undefined && options.rcsOverrides === undefined && options.rcsStationZ === undefined) return;
+  const ctrl = session.hardware?.get(body.id);
+  const z = options.rcsStationZ ?? stationZ;
+  const overrides = isObject(options.rcsOverrides) ? options.rcsOverrides : DEFAULT_BOOSTER_RCS_OVERRIDES;
+  const layoutId = options.rcsLayoutId ?? ctrl?.rcsLayout?.()?.id ?? 'generic-gn2-acs-reference';
+  session.attachRcs(body.id, layoutId, z, overrides);
 }
 
 /**
@@ -134,7 +201,7 @@ export function createScenario(id, options = {}) {
   let loadFraction = null;
   let preRollTicks = 0;
   let igniteStage = null;
-  let attachRcs = false;
+  let boosterOnly = false;
   let orbit = null;
   let meta = {};
 
@@ -165,7 +232,6 @@ export function createScenario(id, options = {}) {
       velocityEnu = [1400, 0, 0];
       pitchRad = Math.PI / 2;
       loadFraction = 0.10;
-      attachRcs = true;
       break;
     case 'entry-interface':
       siteId = opts.siteId ?? 'launch-f9-fl';
@@ -173,7 +239,6 @@ export function createScenario(id, options = {}) {
       velocityEnu = [1600, 0, -1200];
       pitchRad = Math.atan2(1600, -1200);
       loadFraction = 0.08;
-      attachRcs = true;
       break;
     case 'orbit':
       siteId = opts.siteId ?? 'launch-f9-fl';
@@ -191,17 +256,18 @@ export function createScenario(id, options = {}) {
       velocityEnu = [0, 0, opts.descentSpeedMps ?? -25];
       pitchRad = 0;
       loadFraction = 0.05;
-      attachRcs = true;
+      boosterOnly = true;
       break;
     default:
       fail('unknown_scenario', `createScenario: unhandled scenario "${id}"`);
   }
 
   const site = sites.get(siteId).frame;
-  const rig = buildRig({ options: opts, site, vehicleId, altitudeM, velocityEnu, pitchRad, padHold, loadFraction });
+  const rig = buildRig({ options: opts, scenarioId: id, site, vehicleId, altitudeM, velocityEnu, pitchRad, padHold, loadFraction, boosterOnly });
 
   if (orbit) cheatSetOrbit(rig.session, rig.body, orbit);
-  if (attachRcs) attachLandingRcs(rig.session, rig.body, opts);
+  const rcsStationZ = boosterOnly ? 38 : Math.max(10, Math.min(42, rig.built.info.heightM - 3));
+  attachLandingRcs(rig.session, rig.body, opts, rcsStationZ);
   if (igniteStage) {
     for (const engineId of stageEngineIds(rig.built, igniteStage)) {
       rig.session.send({ type: 'engine.ignite', source: 'script', bodyId: rig.body.id, engineId, throttle: 1 });
@@ -210,5 +276,19 @@ export function createScenario(id, options = {}) {
   for (let i = 0; i < preRollTicks; i += 1) stepSimulation(rig.sim);
 
   meta = { scenario: id, siteId, altitudeM, vehicleId };
-  return { id, vehicleId, body: rig.body, sim: rig.sim, session: rig.session, feed: rig.feed, sites, data: opts.data, built: rig.built, meta };
+  return {
+    id,
+    vehicleId,
+    body: rig.body,
+    sim: rig.sim,
+    session: rig.session,
+    feed: rig.feed,
+    sites,
+    data: opts.data,
+    built: rig.built,
+    meta,
+    theta0: rig.theta0,
+    ephemeris: rig.ephemeris,
+    manifest: rig.manifest,
+  };
 }
