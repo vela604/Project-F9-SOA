@@ -93,6 +93,25 @@
 .minimal-top::-webkit-scrollbar { display: none; }
 .minimal-top > * { flex: 0 0 auto; }
 
+.minimal-focus-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 18px;
+  background: rgba(5, 8, 12, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  pointer-events: auto;
+}
+
+.minimal-focus-label {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  color: #93a4b8;
+  white-space: nowrap;
+}
+
 .minimal-brand {
   display: inline-flex;
   align-items: center;

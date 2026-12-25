@@ -15,6 +15,7 @@ import { createPanelRegistry, UiError } from '../../src/ui/panel-registry.js';
 import { createLayoutManager, WORKSPACE_PRESETS, LAYOUT_VERSION } from '../../src/ui/layouts.js';
 import { registerDefaultPanels } from '../../src/ui/panels/index.js';
 import { createMissionController } from '../../src/ui/controller.js';
+import { earthRotationAngle, siteToEci } from '../../src/frames/frames.js';
 import { THREE } from '../render/three-stub.mjs';
 
 const DATA = loadVehicleData();
@@ -298,4 +299,59 @@ test('S18 S17 carryovers: droneships are ground sites and velocity arrows set th
   // Governance smoke test: the UI layer imports only allowed layers (full npm run check runs in the
   // final chained command, not inside the suite, to respect the mobile speed rule).
   assert.ok(Object.isFrozen(candidates));
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 6. Camera focus target ground sites and siteTargets UI state.
+
+test('S18 camera focus target selects ground sites, recenters origin and exposes ordered siteTargets', () => {
+  const sc = scenario('pad-ready');
+  const engine = makeEngine();
+  const controller = createMissionController({ scenario: sc, renderEngine: engine });
+  try {
+    const state = controller.getUiState();
+    assert.deepEqual(state.siteTargets.map((site) => site.id), [
+      'launch-f9-fl', 'launch-fh-fl', 'launch-starship-tx',
+      'lz-fl-1', 'lz-fl-2', 'lz-ca-4', 'droneship-atlantic',
+    ]);
+    assert.ok(state.siteTargets.every((site) => site.id && site.name && site.type), 'siteTargets carry id/name/type');
+    assert.equal(state.focusSiteId, null, 'scenario starts on a body focus');
+
+    let focusUpdates = 0;
+    const unsubscribe = controller.subscribe(({ reason }) => {
+      if (reason === 'focus') focusUpdates += 1;
+    });
+    const theta = earthRotationAngle(sc.sim.state.tick ?? 0, sc.sim.state.theta0 ?? 0);
+    for (const siteId of ['lz-fl-1', 'droneship-atlantic']) {
+      controller.setFocusSite(siteId);
+      engine.sync(sc.sim, sc.session);
+      const site = SITES.get(siteId);
+      const expected = siteToEci(
+        new Float64Array(3),
+        site.frame,
+        Float64Array.of(0, 0, site.supportAltM ?? 0),
+        theta,
+      );
+      const origin = engine.origin.origin;
+      const error = Math.hypot(origin[0] - expected[0], origin[1] - expected[1], origin[2] - expected[2]);
+      assert.equal(controller.getUiState().focusSiteId, siteId, `controller tracks focusSiteId ${siteId}`);
+      assert.equal(engine.getStats().focusSiteId, siteId, `engine receives focusSiteId ${siteId}`);
+      assert.ok(error < 1e-6, `origin recenters on ${siteId} ECI (error ${error} m)`);
+      assert.equal(engine.cameraRig.lastTargetSiteId, siteId);
+    }
+    assert.ok(focusUpdates >= 2, 'setFocusSite emits UI updates');
+
+    controller.setFocusBody(sc.body.id);
+    engine.sync(sc.sim, sc.session);
+    const back = controller.getUiState();
+    assert.equal(back.focusSiteId, null, 'focus body clears focusSiteId');
+    assert.equal(back.focusBodyId, sc.body.id);
+    assert.equal(engine.getFocusSite(), null);
+    assert.equal(engine.getStats().focusSiteId, null);
+    assert.equal(engine.cameraRig.lastTargetBodyId, sc.body.id);
+    assert.equal(engine.cameraRig.lastTargetSiteId, null);
+    unsubscribe();
+  } finally {
+    engine.dispose();
+  }
 });

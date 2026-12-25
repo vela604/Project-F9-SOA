@@ -137,6 +137,7 @@ export function createCameraRig({
   let mode = initialMode;
   let viewMode = initialViewMode;
   let lastTargetBodyId = null;
+  let lastTargetSiteId = null;
   let controlsDetached = false;
 
   const state = {
@@ -369,13 +370,65 @@ export function createCameraRig({
     return ONBOARD_OFFSET_BODY[2];
   }
 
+  function applyFreeView() {
+    applyFov(55);
+    if (!freeInitialized) {
+      freePos[0] = camera.position.x;
+      freePos[1] = camera.position.y;
+      freePos[2] = camera.position.z;
+      freeInitialized = true;
+    }
+    camera.position.set(freePos[0], freePos[1], freePos[2]);
+    const cosPitch = Math.cos(freePitch);
+    camera.lookAt(
+      freePos[0] + cosPitch * Math.sin(freeYaw),
+      freePos[1] + Math.sin(freePitch),
+      freePos[2] + cosPitch * Math.cos(freeYaw),
+    );
+  }
+
   function update(sim, focusBody, options = {}) {
     if (!sim?.state?.bodies) throw new TypeError('cameraRig.update: pass a simulation');
-    if (!focusBody) return { mode, viewMode, targetBodyId: null, distance: state.distance };
+    const focusSite = options.focusSite ?? null;
+    if (!focusBody && !focusSite) {
+      lastTargetBodyId = null;
+      lastTargetSiteId = null;
+      return { mode, viewMode, targetBodyId: null, targetSiteId: null, distance: state.distance };
+    }
 
     const theta = Number.isFinite(options.theta)
       ? options.theta
       : earthRotationAngle(sim.state.tick ?? 0, sim.state.theta0 ?? 0);
+
+    if (focusSite) {
+      lastTargetBodyId = null;
+      lastTargetSiteId = focusSite.id ?? null;
+      const enu = Float64Array.of(0, 0, focusSite.supportAltM ?? 0);
+      siteToEci(_root, focusSite.frame, enu, theta);
+      origin.eciToRenderPos(_target, _root);
+      origin.localUpRender(_up, _root, theta);
+
+      if (mode === 'free') {
+        applyFreeView();
+      } else if (mode === 'orbit') {
+        applyFov(50);
+        inertialOrbit(_target, state.distance, state.yaw, state.pitch);
+      } else {
+        applyFov(55);
+        localOrbit(_target, state.distance, state.yaw, state.pitch);
+      }
+
+      return {
+        mode,
+        viewMode,
+        targetBodyId: lastTargetBodyId,
+        targetSiteId: lastTargetSiteId,
+        distance: state.distance,
+        fov: camera.fov,
+      };
+    }
+
+    lastTargetSiteId = null;
     const targetBody = resolveTarget(sim, focusBody);
     lastTargetBodyId = targetBody?.id ?? null;
 
@@ -470,23 +523,9 @@ export function createCameraRig({
         inertialOrbit(_target, state.distance, state.yaw, state.pitch);
         break;
 
-      case 'free': {
-        applyFov(55);
-        if (!freeInitialized) {
-          freePos[0] = camera.position.x;
-          freePos[1] = camera.position.y;
-          freePos[2] = camera.position.z;
-          freeInitialized = true;
-        }
-        camera.position.set(freePos[0], freePos[1], freePos[2]);
-        const cosPitch = Math.cos(freePitch);
-        camera.lookAt(
-          freePos[0] + cosPitch * Math.sin(freeYaw),
-          freePos[1] + Math.sin(freePitch),
-          freePos[2] + cosPitch * Math.cos(freeYaw),
-        );
+      case 'free':
+        applyFreeView();
         break;
-      }
 
       case 'cinematic': {
         applyFov(46);
@@ -516,6 +555,7 @@ export function createCameraRig({
       mode,
       viewMode,
       targetBodyId: lastTargetBodyId,
+      targetSiteId: lastTargetSiteId,
       distance: state.distance,
       fov: camera.fov,
     };
@@ -620,6 +660,7 @@ export function createCameraRig({
     get viewMode() { return viewMode; },
     get distance() { return state.distance; },
     get lastTargetBodyId() { return lastTargetBodyId; },
+    get lastTargetSiteId() { return lastTargetSiteId; },
     setMode,
     setViewMode,
     setDistance,

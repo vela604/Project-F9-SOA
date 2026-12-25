@@ -10,6 +10,7 @@ import { PRESET_CONFIG, WORKSPACE_PRESETS } from './layouts.js';
 import { createBodyWatcher } from './telemetry-store.js';
 import { el } from './panels/dom.js';
 import { renderAttitudeSphere, renderEngineBasalView } from './mini-instruments.js';
+import { focusTargetOptions, focusTargetValue, parseFocusTargetValue } from './focus-targets.js';
 import { getRcsLayout } from '../parts/rcs.js';
 
 const REFRESH_MS = 120;
@@ -486,11 +487,21 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     onClick: () => { try { controller.zoomBy?.(0.8); } catch (error) { flash(`zoom failed: ${error.message}`); } },
   });
   const followLabel = make(leftRail, 'label', { class: 'cr-rail-field' });
-  followLabel.append(make(followLabel, 'span', { text: 'Camera Follow' }));
-  const followSelect = make(followLabel, 'select', { class: 'cr-rail-select', 'aria-label': 'Camera follow body' });
+  followLabel.append(make(followLabel, 'span', { text: 'Focus target' }));
+  const followSelect = make(followLabel, 'select', { class: 'cr-rail-select', 'aria-label': 'Focus target' });
   followSelect.addEventListener('change', () => {
-    if (!followSelect.value) return;
-    try { controller.followBody?.(followSelect.value); } catch (error) { flash(`follow failed: ${error.message}`); }
+    const target = parseFocusTargetValue(followSelect.value);
+    if (!target.id) return;
+    try {
+      if (target.kind === 'site') {
+        controller.setFocusSite?.(target.id);
+        flash(`focus: ${target.id}`);
+      } else {
+        controller.setFocusBody?.(target.id);
+      }
+    } catch (error) {
+      flash(`focus failed: ${error.message}`);
+    }
     dirty = true;
     flush();
   });
@@ -498,7 +509,11 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     class: 'cr-rail-btn cr-rail-primary cr-take-control', type: 'button', text: 'Take Control',
     title: 'Take control of the selected body (telemetry + flight deck + camera focus)',
     onClick: () => {
-      const selected = followSelect.value;
+      const target = parseFocusTargetValue(followSelect.value);
+      const state = controller.getUiState();
+      const selected = target.kind === 'body'
+        ? target.id
+        : (state.focusBodyId ?? state.activeBodyId);
       if (!selected) return;
       try {
         const result = controller.takeControl?.(selected);
@@ -1318,17 +1333,21 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     }
   }
 
-  let bodySig = '';
-  function syncBodyOptions(state) {
+  let focusSig = '';
+  function syncFocusOptions(state) {
     let summary = [];
     try { summary = controller.getBodiesSummary?.() ?? []; } catch { summary = []; }
     const ids = summary.length > 0 ? summary.map((card) => card.id) : (state.bodyIds ?? []);
-    const sig = ids.join('|');
-    if (sig === bodySig) return;
-    bodySig = sig;
+    const siteTargets = state.siteTargets ?? [];
+    const sig = `${ids.join('|')}::${siteTargets.map((site) => `${site.type}:${site.id}`).join('|')}`;
+    if (sig === focusSig) return;
+    focusSig = sig;
     followSelect.replaceChildren();
-    for (const id of ids) followSelect.append(make(followSelect, 'option', { value: id, text: id }));
-    if (ids.length > 0) followSelect.value = state.focusBodyId ?? state.activeBodyId ?? ids[0];
+    for (const option of focusTargetOptions(ids, siteTargets)) {
+      followSelect.append(make(followSelect, 'option', { value: option.value, text: option.label }));
+    }
+    const wanted = focusTargetValue(state);
+    if (wanted && followSelect.children.length > 0) followSelect.value = wanted;
   }
 
   function phaseLabel(state, events) {
@@ -1404,12 +1423,13 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
 
     localViewBtn.classList.toggle('active', state.viewMode !== 'planet');
     planetViewBtn.classList.toggle('active', state.viewMode === 'planet');
-    syncBodyOptions(state);
+    syncFocusOptions(state);
     if (followSelect.children.length > 0) {
-      const wanted = state.focusBodyId ?? state.activeBodyId ?? followSelect.value;
+      const wanted = focusTargetValue(state);
       if (wanted && wanted !== followSelect.value) followSelect.value = wanted;
     }
-    ctrlReadout.textContent = `CTRL: ${controlledId ?? '—'} | CAM: ${state.focusBodyId ?? '—'}`;
+    const focusLabel = state.focusSiteId ?? state.focusBodyId ?? '—';
+    ctrlReadout.textContent = `CTRL: ${controlledId ?? '—'} | CAM: ${focusLabel}`;
 
     const legsDeployed = (state.legsDeploy ?? 0) > 0.5;
     legsToggleBtn.textContent = legsDeployed ? 'Stow Legs' : 'Deploy Legs';
@@ -1421,7 +1441,7 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
 
     railCamSelect.value = CAMERA_MODES.includes(state.cameraMode) ? state.cameraMode : (railCamSelect.value || 'chase');
     railStatusValues.ctrlBody.textContent = controlledId ?? '–';
-    railStatusValues.camTarget.textContent = state.focusBodyId ?? '–';
+    railStatusValues.camTarget.textContent = state.focusSiteId ?? state.focusBodyId ?? '–';
     railStatusValues.clamps.textContent = state.clampsEngaged ? 'LOCKED' : 'FREE';
     railStatusValues.bodies.textContent = `${state.bodyIds?.length ?? 0} active`;
     if (layoutManager.activePreset && presetSelect.value !== layoutManager.activePreset) {

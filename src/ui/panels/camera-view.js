@@ -6,6 +6,7 @@ import { CAMERA_MODES, VIEW_MODES } from '../../render/cameras.js';
 import { QUALITY_NAMES } from '../../render/quality.js';
 import { OVERLAY_FLAGS } from '../../render/debug-overlays.js';
 import { badge, button, buttonStrip, checkbox, el, section, select } from './dom.js';
+import { focusTargetOptions, focusTargetValue, parseFocusTargetValue } from '../focus-targets.js';
 
 const OVERLAY_LABELS = Object.freeze({
   comMarker: 'COM',
@@ -51,9 +52,17 @@ export const cameraViewPanel = {
     container.append(view);
 
     const focus = select(container, {
-      label: 'Focus body',
+      label: 'Focus target',
       options: [],
-      onChange: (value) => controller.setFocusBody(value || null),
+      onChange: (value) => {
+        const target = parseFocusTargetValue(value);
+        if (!target.id) {
+          controller.setFocusBody(null);
+          return;
+        }
+        if (target.kind === 'site') controller.setFocusSite(target.id);
+        else controller.setFocusBody(target.id);
+      },
     });
     container.append(focus.wrap);
 
@@ -98,15 +107,19 @@ export const cameraViewPanel = {
     container.append(overlays);
     container.append(badge(container, '9 cameras · 2 views', 'accent'));
 
-    let bodySignature = '';
+    let targetSignature = '';
     return () => {
       const state = controller.getUiState();
-      const signature = state.bodyIds.join('|');
-      if (signature !== bodySignature) {
-        bodySignature = signature;
+      const siteIds = (state.siteTargets ?? []).map((site) => `${site.type}:${site.id}`).join('|');
+      const signature = `${state.bodyIds.join('|')}::${siteIds}`;
+      if (signature !== targetSignature) {
+        targetSignature = signature;
         const previous = focus.select.value;
-        focus.setOptions(state.bodyIds.map((id) => ({ value: id, label: id })), previous || state.activeBodyId);
+        const options = focusTargetOptions(state.bodyIds, state.siteTargets ?? []);
+        focus.setOptions(options, previous || focusTargetValue(state));
       }
+      const wanted = focusTargetValue(state);
+      if (wanted) focus.set(wanted);
       qualitySelect.set(qualityState().preset);
       const current = qualityState();
       for (const knob of knobs) knob.control.set(Boolean(current[knob.key]));

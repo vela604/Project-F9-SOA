@@ -88,6 +88,7 @@ export function createMissionController({
   let scenarioData = activeScenario.data ?? data;
   let siteRegistry = activeScenario.sites ?? sites;
   let focusBodyId = activeScenario.body?.id ?? null;
+  let focusSiteId = null;
   let controlledBodyId = activeScenario.body?.id ?? null;
 
   ensureTelemetryChannels(session, feed);
@@ -622,14 +623,35 @@ export function createMissionController({
   function getSceneryOptions() {
     return withEngine((e) => (typeof e.getSceneryOptions === 'function' ? e.getSceneryOptions() : {})) ?? {};
   }
+  function setFocusSite(siteId) {
+    if (siteId === null || siteId === undefined || siteId === '') {
+      focusSiteId = null;
+      const result = withEngine((e) => (typeof e.setFocusSite === 'function' ? e.setFocusSite(null) : null));
+      notify('focus');
+      return result ?? null;
+    }
+    if (!siteRegistry?.has?.(siteId)) fail('unknown_site', `setFocusSite: no site "${String(siteId)}"`);
+    const site = siteRegistry.get(siteId);
+    focusSiteId = site.id;
+    const result = withEngine((e) => (typeof e.setFocusSite === 'function' ? e.setFocusSite(site.id) : null));
+    notify('focus');
+    return result ?? focusSiteId;
+  }
   function setFocusBody(bodyId) {
+    focusSiteId = null;
     if (bodyId === null || bodyId === undefined) {
       focusBodyId = null;
-      return withEngine((e) => e.setFocusBody(null));
+      return withEngine((e) => {
+        e.setFocusSite?.(null);
+        return e.setFocusBody(null);
+      });
     }
     const body = resolveBody(bodyId);
     focusBodyId = body.id;
-    return withEngine((e) => e.setFocusBody(body.id));
+    return withEngine((e) => {
+      e.setFocusSite?.(null);
+      return e.setFocusBody(body.id);
+    });
   }
   function setQuality(preset) { return withEngine((e) => e.setQuality(preset)); }
   function setOverlays(flags) { return withEngine((e) => e.setOverlays(flags)); }
@@ -696,7 +718,9 @@ export function createMissionController({
     scenarioData = activeScenario.data ?? scenarioData;
     siteRegistry = activeScenario.sites ?? siteRegistry;
     focusBodyId = activeScenario.body?.id ?? null;
+    focusSiteId = null;
     controlledBodyId = activeScenario.body?.id ?? null;
+    withEngine((e) => e.setFocusSite?.(null));
     ensureTelemetryChannels(session, feed);
     resetRuntimeState();
     engine?.planetView?.clearTrails?.();
@@ -717,6 +741,19 @@ export function createMissionController({
   }
 
   /* ───────────────────────────────────────────────────────────────── read-only UI state */
+
+  const SITE_TARGET_ORDER = Object.freeze(['launchPad', 'landingZone', 'droneship', 'base', 'tower']);
+  function uiSiteTargets() {
+    const list = Array.isArray(siteRegistry?.sites) ? siteRegistry.sites : [];
+    const rank = (type) => {
+      const index = SITE_TARGET_ORDER.indexOf(type);
+      return index < 0 ? SITE_TARGET_ORDER.length : index;
+    };
+    return list
+      .map((site, order) => ({ site, order }))
+      .sort((a, b) => (rank(a.site.type) - rank(b.site.type)) || (a.order - b.order))
+      .map(({ site }) => Object.freeze({ id: site.id, name: site.name, type: site.type }));
+  }
 
   function getUiState() {
     const body = activeBody();
@@ -752,8 +789,10 @@ export function createMissionController({
       activeBodyId: body?.id ?? null,
       controlledBodyId: body?.id ?? null,
       focusBodyId,
+      focusSiteId,
       clampsEngaged: Boolean(body?.constraint),
       bodyIds: [...sim.state.bodies.keys()],
+      siteTargets: uiSiteTargets(),
       altitudeM: body ? measureBody(sim, body).altitudeM : 0,
       speedMps: body ? norm(body.v) : 0,
       throttleAvg: bodyEngines.length > 0 ? flowSum / bodyEngines.length : 0,
@@ -883,6 +922,7 @@ export function createMissionController({
     setCameraMode,
     setViewMode,
     setFocusBody,
+    setFocusSite,
     focusBody,
     followBody,
     zoomBy,

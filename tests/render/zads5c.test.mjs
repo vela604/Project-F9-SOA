@@ -4,7 +4,7 @@
 // orientation/disposal, real force debug overlays and WebGL context-loss lifecycle.
 import { test, assert } from '../harness.mjs';
 import { EARTH } from '../../src/config/constants.js';
-import { earthRotationAngle, eciToEcef, ecefToGeodetic, siteEciPosition } from '../../src/frames/frames.js';
+import { earthRotationAngle, eciToEcef, ecefToGeodetic, siteEciPosition, siteToEci } from '../../src/frames/frames.js';
 import { stepSimulation } from '../../src/sim/core.js';
 import { createScenario } from '../../src/sim/scenarios.js';
 import { loadSitesFile } from '../../src/sim/runner-node.js';
@@ -401,5 +401,48 @@ test('ZADS-5C force overlays use recorded ECI forces and the canvas handles cont
     assert.equal(ascentEngine.overlays.markers.aero.visible, true, 'active aero shows the real force arrow');
   } finally {
     ascentEngine.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 7. Camera focus target ground sites recenter the floating origin and return to the rocket body.
+
+test('ZADS-5C focus target ground sites recenter origin and switch cleanly back to the rocket', () => {
+  const sc = scenario('pad-ready');
+  const engine = makeEngine({ quality: 'low' });
+  try {
+    engine.sync(sc.sim, sc.session);
+    const theta = earthRotationAngle(sc.sim.state.tick ?? 0, sc.sim.state.theta0 ?? 0);
+    for (const siteId of ['lz-fl-1', 'droneship-atlantic']) {
+      engine.setFocusSite(siteId);
+      engine.sync(sc.sim, sc.session);
+      const site = SITES.get(siteId);
+      const expected = siteToEci(
+        new Float64Array(3),
+        site.frame,
+        Float64Array.of(0, 0, site.supportAltM ?? 0),
+        theta,
+      );
+      const origin = engine.origin.origin;
+      const error = Math.hypot(origin[0] - expected[0], origin[1] - expected[1], origin[2] - expected[2]);
+      assert.equal(engine.getFocusSite()?.id, siteId, `focus site resolves ${siteId}`);
+      assert.equal(engine.getStats().focusSiteId, siteId, `stats expose focusSiteId ${siteId}`);
+      assert.equal(engine.cameraRig.lastTargetSiteId, siteId, `camera targets ${siteId}`);
+      assert.ok(error < 1e-6, `floating origin must sit on ${siteId} ECI (error ${error} m)`);
+      assert.equal(engine.earthSky.groundGroup.visible, true, `local curved ground stays visible at ${siteId}`);
+    }
+
+    engine.setFocusBody(sc.body.id);
+    engine.sync(sc.sim, sc.session);
+    const back = engine.origin.origin;
+    const bodyError = Math.hypot(back[0] - sc.body.r[0], back[1] - sc.body.r[1], back[2] - sc.body.r[2]);
+    assert.equal(engine.getFocusSite(), null, 'focus body clears the focused site');
+    assert.equal(engine.getStats().focusSiteId, null);
+    assert.equal(engine.getStats().focusBodyId, sc.body.id);
+    assert.equal(engine.cameraRig.lastTargetBodyId, sc.body.id, 'camera returns to the rocket body');
+    assert.equal(engine.cameraRig.lastTargetSiteId, null);
+    assert.ok(bodyError < 1e-6, `floating origin returns to the rocket body (error ${bodyError} m)`);
+  } finally {
+    engine.dispose();
   }
 });

@@ -9,6 +9,7 @@
 
 import { el } from './panels/dom.js';
 import { renderEngineBasalView } from './mini-instruments.js';
+import { focusTargetOptions, focusTargetValue, parseFocusTargetValue } from './focus-targets.js';
 
 const REFRESH_MS = 120;
 
@@ -171,6 +172,27 @@ export function mountMinimalShell({
   appendEl(navRow, 'a', { class: 'minimal-btn minimal-link', href: 'sim-full.html', text: 'Control Room' });
   appendEl(navRow, 'a', { class: 'minimal-btn minimal-link', href: 'fleet.html', text: 'Vehicle Control' });
   appendEl(navRow, 'a', { class: 'minimal-btn minimal-link', href: 'bases.html', text: 'Ground' });
+
+  // Focus target lives beside the pill dock (outside .minimal-controls so the main dock keeps
+  // its compact camera + quality select pair).
+  const focusField = appendEl(top, 'label', { class: 'minimal-focus-field', title: 'Focus target' });
+  appendEl(focusField, 'span', { class: 'minimal-focus-label', text: 'Focus target' });
+  const focusSelect = appendEl(focusField, 'select', { class: 'minimal-select minimal-focus-select', 'aria-label': 'Focus target' });
+  focusSelect.addEventListener('change', () => {
+    const target = parseFocusTargetValue(focusSelect.value);
+    if (!target.id) return;
+    try {
+      if (target.kind === 'site') {
+        controller.setFocusSite(target.id);
+        status(`focus: ${target.id}`);
+      } else {
+        controller.setFocusBody(target.id);
+      }
+    } catch (error) {
+      status(`focus failed: ${error.message}`);
+    }
+    refresh();
+  });
 
   const statusEl = appendEl(top, 'div', { class: 'minimal-status', text: '' });
   const toastEl = appendEl(root, 'div', { class: 'minimal-toast', text: '' });
@@ -503,10 +525,27 @@ export function mountMinimalShell({
     return 'ON PAD';
   }
 
+  let focusSignature = '';
   function refresh() {
     const state = controller.getUiState();
     const latest = controller.getTelemetryLatest?.() ?? {};
     const events = controller.getEvents?.() ?? [];
+
+    const siteTargets = state.siteTargets ?? [];
+    const focusSig = `${(state.bodyIds ?? []).join('|')}::${siteTargets.map((site) => `${site.type}:${site.id}`).join('|')}`;
+    if (focusSig !== focusSignature) {
+      focusSignature = focusSig;
+      const previous = focusSelect.value;
+      focusSelect.replaceChildren();
+      for (const option of focusTargetOptions(state.bodyIds ?? [], siteTargets)) {
+        appendEl(focusSelect, 'option', { value: option.value, text: option.label });
+      }
+      const wanted = focusTargetValue(state);
+      if (wanted) focusSelect.value = wanted;
+      else if (previous) focusSelect.value = previous;
+    }
+    const focusWanted = focusTargetValue(state);
+    if (focusWanted) focusSelect.value = focusWanted;
 
     const speedMps = Number.isFinite(latest.speedMps) ? latest.speedMps : state.speedMps;
     const altitudeM = Number.isFinite(latest.altitudeM) ? latest.altitudeM : state.altitudeM;

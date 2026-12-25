@@ -13,6 +13,7 @@
  */
 
 import { EARTH } from '../config/constants.js';
+import { earthRotationAngle, siteToEci } from '../frames/frames.js';
 import { createEphemeris } from '../world/ephemeris.js';
 import { createFloatingOrigin } from './floating-origin.js';
 import { resolveQuality } from './quality.js';
@@ -135,8 +136,13 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   scenery.setQuality(qualityState);
   const cameraState = cameraRig.state;
   let focusBodyId = null;
+  let focusSiteId = null;
   let lastStats = { bodiesRendered: 0, meshCount: 0 };
   let contextLost = false;
+  const _focusSiteEci = new Float64Array(3);
+  const _focusSiteEnu = new Float64Array(3);
+  const _focusSiteVelocity = new Float64Array(3);
+  const _focusSiteAnchor = { r: _focusSiteEci, v: _focusSiteVelocity };
 
   function applyRendererQuality() {
     renderer.setPixelRatio(Math.min(pixelRatio(), qualityState.pixelRatioCap));
@@ -173,6 +179,16 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     renderer.render(scene, camera);
   }
 
+  function resolveFocusSite() {
+    if (!focusSiteId || !sites || typeof sites.get !== 'function') return null;
+    if (typeof sites.has === 'function' && !sites.has(focusSiteId)) return null;
+    try {
+      return sites.get(focusSiteId);
+    } catch (error) {
+      return null;
+    }
+  }
+
   function focusBody(sim) {
     if (focusBodyId) {
       const body = sim.state.bodies.get(focusBodyId);
@@ -207,31 +223,44 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   function sync(sim, session) {
     if (!sim?.state?.bodies) throw new TypeError('renderEngine.sync: pass a simulation');
     const body = focusBody(sim);
+    const site = resolveFocusSite();
     const planetMode = planetView.viewMode === 'planet';
-    if (!body) {
+    if (!body && !site) {
       applyLayerVisibility(planetMode);
       renderFrame();
       return getStats();
     }
-    origin.setOrigin(body.r);
+    const theta = earthRotationAngle(sim.state.tick ?? 0, sim.state.theta0 ?? 0);
+    let focusAnchor = body;
+    if (site) {
+      _focusSiteEnu[0] = 0;
+      _focusSiteEnu[1] = 0;
+      _focusSiteEnu[2] = Number.isFinite(site.supportAltM) ? site.supportAltM : 0;
+      siteToEci(_focusSiteEci, site.frame, _focusSiteEnu, theta);
+      origin.setOrigin(_focusSiteEci);
+      focusAnchor = _focusSiteAnchor;
+    } else {
+      origin.setOrigin(body.r);
+    }
+    const cameraOptions = site ? { focusSite: site, theta } : {};
     applyLayerVisibility(planetMode);
     if (planetMode) {
       // Lightweight planet fast-path: skip heavy vehicle/plume/scenery/overlay updates and shadow
       // maps while still refreshing the globe, cameras, orbital paths, markers and body blips.
       lastStats = { bodiesRendered: sim.state.bodies.size, meshCount: 0 };
-      cameraRig.update(sim, body);
+      cameraRig.update(sim, body, cameraOptions);
       const cameraAltitudeM = currentCameraAltitudeM();
-      earthSky.update(sim, body, origin, { planetMode: true, cameraAltitudeM });
+      earthSky.update(sim, focusAnchor, origin, { planetMode: true, cameraAltitudeM });
       planetView.update(sim, body, origin, cameraRig.distance);
       renderFrame();
       return getStats();
     }
     lastStats = vehicles.sync(sim, session, origin);
     plumes.sync(sim, session, vehicles);
-    cameraRig.update(sim, body);
+    cameraRig.update(sim, body, cameraOptions);
     const cameraAltitudeM = currentCameraAltitudeM();
-    const skyState = earthSky.update(sim, body, origin, { planetMode: false, cameraAltitudeM });
-    scenery.update(sim, body, origin, { dayFactor: skyState?.dayFactor });
+    const skyState = earthSky.update(sim, focusAnchor, origin, { planetMode: false, cameraAltitudeM });
+    scenery.update(sim, focusAnchor, origin, { dayFactor: skyState?.dayFactor });
     overlaysMgr.update({ sim, body, session, origin });
     planetView.update(sim, body, origin, cameraRig.distance);
     renderFrame();
@@ -240,7 +269,18 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
 
   function setFocusBody(bodyId) {
     focusBodyId = bodyId ?? null;
+    if (focusBodyId !== null) focusSiteId = null;
     return focusBodyId;
+  }
+
+  function setFocusSite(siteId) {
+    const normalized = siteId === null || siteId === undefined || siteId === '' ? null : String(siteId);
+    focusSiteId = normalized && sites?.has && !sites.has(normalized) ? null : normalized;
+    return focusSiteId;
+  }
+
+  function getFocusSite() {
+    return resolveFocusSite();
   }
 
   function setQuality(presetOrOverrides) {
@@ -333,6 +373,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
       meshCount: lastStats.meshCount,
       quality: qualityState.preset,
       focusBodyId,
+      focusSiteId,
       originAltitudeM: norm - EARTH.a,
       cameraMode: cameraRig.mode,
       viewMode: planetView.viewMode,
@@ -374,8 +415,11 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     get quality() { return qualityState; },
     get contextLost() { return contextLost; },
     cameraState,
+    get focusSiteId() { return focusSiteId; },
     sync,
     setFocusBody,
+    setFocusSite,
+    getFocusSite,
     setQuality,
     setOverlays,
     setCameraMode,
