@@ -41,6 +41,9 @@ function windOption(manifest, seed) {
     baseSpeedMps: w.baseSpeedMps,
     directionRad: w.directionRad,
     steady: { speed: w.baseSpeedMps, from: w.directionRad },
+    ...(w.profile ? { profile: w.profile } : {}),
+    ...(w.gust ? { gust: w.gust } : {}),
+    ...(w.shear ? { shear: w.shear } : {}),
   };
 }
 
@@ -78,6 +81,9 @@ export function runBatch(options = {}) {
     maxSamples = 0,
     data = null,
     sites = null,
+    wind = undefined,
+    dispersions = undefined,
+    hardwareOverrides = undefined,
   } = options;
   if (!Array.isArray(seeds)) throw new TypeError('runBatch: seeds must be an array');
   if (!Number.isSafeInteger(maxTicks) || maxTicks < 0) throw new RangeError('runBatch: maxTicks must be a non-negative integer');
@@ -99,6 +105,9 @@ export function runBatch(options = {}) {
     : createRunManifest({
       scenarioId,
       vehicleId,
+      ...(wind !== undefined ? { wind } : {}),
+      ...(dispersions !== undefined ? { dispersions } : {}),
+      ...(hardwareOverrides !== undefined ? { hardwareOverrides } : {}),
       ...(manifest && isObject(manifest) ? manifest : {}),
     });
 
@@ -115,6 +124,7 @@ export function runBatch(options = {}) {
       wind: windOption(baseManifest, seed),
       deltaT: baseManifest.deltaT,
       j2: baseManifest.j2,
+      dispersions: baseManifest.dispersions,
       hardwareOverrides: baseManifest.hardwareSpecs,
       faults: baseManifest.faults,
       assumptions: baseManifest.assumptions,
@@ -131,7 +141,9 @@ export function runBatch(options = {}) {
     }
 
     let stopped = false;
-    while (sc.sim.state.tick < maxTicks) {
+    const startTick = sc.sim.state.tick;
+    const targetTick = startTick + maxTicks;
+    while (sc.sim.state.tick < targetTick) {
       if (typeof stopWhen === 'function' && stopWhen(sc.session)) {
         stopped = true;
         break;

@@ -46,9 +46,10 @@ import { IMPLEMENTED_TYPES, createCommandBus } from './bus.js';
 import { createEventSystem, measureBody } from './events.js';
 import { createAeroBinding } from './aero-binding.js';
 import { addBodyChannels, createRecorder } from './recorder.js';
-import { separateParts, separateStage, stageOf } from './separation.js';
+import { SEPARATION_DEFAULTS, separateParts, separateStage, stageOf } from './separation.js';
 import { DEFAULT_BOOSTER_RCS_OVERRIDES, createHardwareRegistry } from './hardware.js';
 import { GRID_FIN_SPEC } from '../config/hardware-specs.js';
+import { createF9BoosterTierBAero } from '../vehicle/aero-tier-b.js';
 import { createContactTracker, contactWrench, solveContactPgs, createContactSolverState } from './contact.js';
 import { hashFullState, refreshMassProperties } from './state.js';
 import { buildEffectorDescriptor, buildObservation } from './observation.js';
@@ -261,7 +262,7 @@ export function createFlightSession(sim, options = {}) {
    */
   function provisionBodyHardware(targetBody) {
     if (!hardware || !targetBody) return null;
-    const ctrl = hardware.getOrCreate(targetBody);
+    const ctrl = hardware.getOrCreate(targetBody, { hardwareSpecs: sim.manifest?.hardwareSpecs ?? null });
     if (!targetBody.assembly || ctrl.rcsLayout()) return ctrl;
     for (const part of targetBody.assembly.nodes.values()) {
       const rcs = part.capabilities?.rcsSystem;
@@ -408,6 +409,8 @@ export function createFlightSession(sim, options = {}) {
     return result;
   }
 
+  const isCrashed = (id) => Boolean(id && contactTracker?.status(id)?.crashLogged === true);
+
   /** Interpret one validated bus command against the session. Always returns an ack. */
   function applyCommand(command, { throwOnReject = false } = {}) {
     const source = command.source ?? 'script';
@@ -461,12 +464,14 @@ export function createFlightSession(sim, options = {}) {
       if (!target) return { reason: 'unknown_body' };
       return { target };
     };
+    const engineCrashCheck = (c) => isCrashed(command.bodyId ?? findOwnerBody(c.part.id)?.id);
 
     switch (command.type) {
       case 'engine.throttle': {
         const found = engineFor();
         if (found.reason) return finish(false, found.reason);
         const c = found.c;
+        if (engineCrashCheck(c)) return finish(false, 'vehicle_crashed');
         const fraction = command.fraction ?? command.throttle;
         c.command.throttle = fraction;
         // A8: throttle is a level command only; it never auto-ignites an off engine.
@@ -482,6 +487,7 @@ export function createFlightSession(sim, options = {}) {
         const found = engineFor();
         if (found.reason) return finish(false, found.reason);
         const c = found.c;
+        if (engineCrashCheck(c)) return finish(false, 'vehicle_crashed');
         if (c.failed === true) return finish(false, 'engine_failed');
         c.command.run = true;
         c.command.throttle = command.throttle ?? 1;
@@ -517,6 +523,7 @@ export function createFlightSession(sim, options = {}) {
         const found = engineFor();
         if (found.reason) return finish(false, found.reason);
         const c = found.c;
+        if (engineCrashCheck(c)) return finish(false, 'vehicle_crashed');
         if (!c.gimbal) {
           events.log.record('anomaly', {
             tick: sim.state.tick,
@@ -588,16 +595,29 @@ export function createFlightSession(sim, options = {}) {
         const resolved = targetFor();
         if (resolved.reason) return finish(false, resolved.reason);
         const target = resolved.target;
+        if (isCrashed(target.id)) return finish(false, 'vehicle_crashed');
+        if (source === 'guidance' && command.impulseNs !== undefined) {
+          return finish(false, 'impulse_override_forbidden');
+        }
         const stageId = command.stageId ?? stageOf(target.assembly?.root);
         if (typeof stageId !== 'string' || stageId.length === 0) {
           return finish(false, 'bad_stage');
+        }
+        let impulseNs = command.impulseNs;
+        if (impulseNs === undefined) {
+          for (const part of target.assembly?.nodes?.values?.() ?? []) {
+            if (part.capabilities?.stage !== stageId && part.kind !== 'interstage' && part.kind !== 'fairing') continue;
+            const pusher = part.capabilities?.separationPusher?.impulseNs;
+            if (typeof pusher === 'number' && Number.isFinite(pusher)) { impulseNs = pusher; break; }
+          }
+          if (impulseNs === undefined) impulseNs = separationOptions.impulseNs ?? SEPARATION_DEFAULTS.impulseNs;
         }
         // M1-FIX-1: a UI click can enqueue separation while the pad clamps are still active (or
         // after the stage already left). A typed SeparationError is a recoverable operational
         // condition, not a reason to kill the fixed-tick loop: log a warning anomaly and continue.
         // The direct `session.separateStage()` API keeps throwing for S13 unit tests.
         try {
-          runStageSeparation(target, stageId, command.impulseNs !== undefined ? { impulseNs: command.impulseNs } : {});
+          runStageSeparation(target, stageId, { impulseNs });
           return finish(true);
         } catch (err) {
           if (err?.name !== 'SeparationError') throw err;
@@ -614,8 +634,21 @@ export function createFlightSession(sim, options = {}) {
         const resolved = targetFor();
         if (resolved.reason) return finish(false, resolved.reason);
         const target = resolved.target;
+        if (isCrashed(target.id)) return finish(false, 'vehicle_crashed');
+        if (source === 'guidance' && command.impulseNs !== undefined) {
+          return finish(false, 'impulse_override_forbidden');
+        }
+        let impulseNs = command.impulseNs;
+        if (impulseNs === undefined) {
+          for (const part of target.assembly?.nodes?.values?.() ?? []) {
+            if (part.kind !== 'fairing') continue;
+            const pusher = part.capabilities?.separationPusher?.impulseNs;
+            if (typeof pusher === 'number' && Number.isFinite(pusher)) { impulseNs = pusher; break; }
+          }
+          if (impulseNs === undefined) impulseNs = separationOptions.impulseNs ?? SEPARATION_DEFAULTS.impulseNs;
+        }
         try {
-          runFairingSplit(target, command.impulseNs !== undefined ? { impulseNs: command.impulseNs } : {});
+          runFairingSplit(target, { impulseNs });
           return finish(true);
         } catch (err) {
           if (err?.name !== 'SeparationError') throw err;
@@ -632,8 +665,9 @@ export function createFlightSession(sim, options = {}) {
         const resolved = targetFor();
         if (resolved.reason) return finish(false, resolved.reason);
         const target = resolved.target;
+        if (isCrashed(target.id)) return finish(false, 'vehicle_crashed');
         if (!hardware) return finish(true);
-        const ctrl = hardware.getOrCreate(target);
+        const ctrl = hardware.getOrCreate(target, { hardwareSpecs: sim.manifest?.hardwareSpecs ?? null });
         ctrl.applyLegDeploy(command.deploy);
         events.log.record('legs-deploy', {
           tick: sim.state.tick,
@@ -646,8 +680,9 @@ export function createFlightSession(sim, options = {}) {
         const resolved = targetFor();
         if (resolved.reason) return finish(false, resolved.reason);
         const target = resolved.target;
+        if (isCrashed(target.id)) return finish(false, 'vehicle_crashed');
         if (!hardware) return finish(true);
-        const ctrl = hardware.getOrCreate(target);
+        const ctrl = hardware.getOrCreate(target, { hardwareSpecs: sim.manifest?.hardwareSpecs ?? null });
         ctrl.applyFinDeploy(command.deploy);
         session.finsDeployed = command.deploy;
         events.log.record('fin-deploy', {
@@ -661,8 +696,9 @@ export function createFlightSession(sim, options = {}) {
         const resolved = targetFor();
         if (resolved.reason) return finish(false, resolved.reason);
         const target = resolved.target;
+        if (isCrashed(target.id)) return finish(false, 'vehicle_crashed');
         if (!hardware) return finish(true);
-        const ctrl = hardware.getOrCreate(target);
+        const ctrl = hardware.getOrCreate(target, { hardwareSpecs: sim.manifest?.hardwareSpecs ?? null });
         let result;
         if (command.deflections !== undefined) result = ctrl.applyFinDeflectBatch(command.deflections);
         else if (command.finId !== undefined && command.angle !== undefined) result = ctrl.applyFinDeflect(command.finId, command.angle);
@@ -680,8 +716,9 @@ export function createFlightSession(sim, options = {}) {
         const resolved = targetFor();
         if (resolved.reason) return finish(false, resolved.reason);
         const target = resolved.target;
+        if (isCrashed(target.id)) return finish(false, 'vehicle_crashed');
         if (!hardware) return finish(true);
-        const ctrl = hardware.getOrCreate(target);
+        const ctrl = hardware.getOrCreate(target, { hardwareSpecs: sim.manifest?.hardwareSpecs ?? null });
         const durationTicks = command.durationTicks ?? null;
         const result = ctrl.applyRcsFire(command.duties, durationTicks);
         if (!result.ok) return finish(false, result.reason ?? 'bad_duties', { unknownIds: result.unknownIds ?? [] });
@@ -697,8 +734,9 @@ export function createFlightSession(sim, options = {}) {
         const resolved = targetFor();
         if (resolved.reason) return finish(false, resolved.reason);
         const target = resolved.target;
+        if (isCrashed(target.id)) return finish(false, 'vehicle_crashed');
         if (!hardware) return finish(false, 'no_rcs_layout', { unknownIds: [] });
-        const ctrl = hardware.getOrCreate(target);
+        const ctrl = hardware.getOrCreate(target, { hardwareSpecs: sim.manifest?.hardwareSpecs ?? null });
         const result = ctrl.applyRcsPulse(command.duties, command.durationTicks);
         if (!result.ok) return finish(false, result.reason ?? 'bad_duties', { unknownIds: result.unknownIds ?? [] });
         events.log.record('rcs-pulse', {
@@ -742,6 +780,7 @@ export function createFlightSession(sim, options = {}) {
       accDtheta: new Float64Array(3),
       accTicks: 0,
       pendingObs: null,
+      ackBuffer: [],
     };
     gncRegistry.set(targetBodyId, entry);
     try {
@@ -800,6 +839,7 @@ export function createFlightSession(sim, options = {}) {
           groundState: sim.state.groundState ?? null,
           sites: sitesRegistry,
           sensorModel: entry.sensorModel,
+          commandAcks: Object.freeze(entry.ackBuffer.slice()),
         });
       } catch (error) {
         entry.pendingObs = null;
@@ -827,6 +867,7 @@ export function createFlightSession(sim, options = {}) {
         const result = entry.instance.step(obs);
         if (Array.isArray(result)) commands = result;
       } catch (error) {
+        entry.ackBuffer.length = 0;
         entry.failed = true;
         entry.lastError = error instanceof Error ? error.message : String(error);
         events.log.record('anomaly', {
@@ -841,6 +882,7 @@ export function createFlightSession(sim, options = {}) {
         entry.accTicks = 0;
         continue;
       }
+      entry.ackBuffer.length = 0;
       for (const raw of commands) {
         if (!isObject(raw)) {
           events.log.record('anomaly', {
@@ -875,11 +917,21 @@ export function createFlightSession(sim, options = {}) {
         try {
           bus.enqueue({ ...raw, bodyId, source: 'guidance', tick: sim.state.tick });
         } catch (error) {
+          const reason = error?.code ?? 'bad_command';
+          pendingGuidanceAcks.push(Object.freeze({
+            seq: null,
+            tick: sim.state.tick,
+            type: raw.type ?? null,
+            source: 'guidance',
+            bodyId,
+            accepted: false,
+            reason,
+          }));
           events.log.record('anomaly', {
             tick: sim.state.tick,
             severity: 'warning',
             message: `GNC command from ${bodyId} rejected on enqueue`,
-            data: { kind: 'gnc_error', bodyId, reason: error?.code ?? 'bad_command', error: error instanceof Error ? error.message : String(error) },
+            data: { kind: 'gnc_error', bodyId, reason, error: error instanceof Error ? error.message : String(error) },
           });
         }
       }
@@ -925,6 +977,9 @@ export function createFlightSession(sim, options = {}) {
         });
       }
       acks.push(ack);
+    }
+    for (const ack of acks) {
+      if (ack.bodyId && gncRegistry.has(ack.bodyId)) gncRegistry.get(ack.bodyId).ackBuffer.push(ack);
     }
     lastCommandAcks = Object.freeze(acks);
   };
@@ -1044,7 +1099,11 @@ export function createFlightSession(sim, options = {}) {
         if (event.type === 'crash') {
           if (body.assembly) {
             for (const c of controls.values()) {
-              if (body.assembly.nodes.has(c.part.id)) c.command.run = false;
+              if (body.assembly.nodes.has(c.part.id)) {
+                c.failed = true;
+                c.failMode = 'crash';
+                c.command.run = false;
+              }
             }
           }
           hardware.get(body.id)?.clearRcsPendingDuties();
@@ -1119,6 +1178,7 @@ export function createFlightSession(sim, options = {}) {
         accDv: Array.from(entry.accDv),
         accDtheta: Array.from(entry.accDtheta),
         accTicks: entry.accTicks,
+        ackBuffer: entry.ackBuffer.map((ack) => ({ ...ack })),
       };
     }
     return out;
@@ -1195,7 +1255,7 @@ export function createFlightSession(sim, options = {}) {
     mecoCounts.clear();
     for (const [stage, count] of snap.mecoCounts ?? []) mecoCounts.set(stage, count);
 
-    if (hardware && snap.hardware) hardware.importState(snap.hardware, sim);
+    if (hardware && snap.hardware) hardware.importState(snap.hardware, sim, { hardwareSpecs: sim.manifest?.hardwareSpecs ?? null });
     if (contactTracker && snap.contactTracker) contactTracker.importState(snap.contactTracker);
     if (Object.prototype.hasOwnProperty.call(snap, 'contactSolver')) {
       if (snap.contactSolver) {
@@ -1231,6 +1291,9 @@ export function createFlightSession(sim, options = {}) {
         if (Array.isArray(gncSnap.accDv) && gncSnap.accDv.length === 3) entry.accDv.set(gncSnap.accDv);
         if (Array.isArray(gncSnap.accDtheta) && gncSnap.accDtheta.length === 3) entry.accDtheta.set(gncSnap.accDtheta);
         if (Number.isSafeInteger(gncSnap.accTicks) && gncSnap.accTicks >= 0) entry.accTicks = gncSnap.accTicks;
+        entry.ackBuffer = Array.isArray(gncSnap.ackBuffer)
+          ? gncSnap.ackBuffer.filter(isObject).map((ack) => Object.freeze({ ...ack }))
+          : [];
         if (gncSnap.state !== null && gncSnap.state !== undefined) {
           try { entry.instance.importState?.(gncSnap.state); } catch {
             // A GNC instance that cannot accept the saved state remains isolated.
@@ -1382,8 +1445,18 @@ export function createFlightSession(sim, options = {}) {
     },
     /** S14: build an aero binding whose "deflections" callback reads live fin actuator state. */
     createAeroBinding(options = {}) {
+      const defaultTierB = options.tierB === false ? undefined : (options.tierB ?? createF9BoosterTierBAero());
+      const stowedDragFactor = sim.manifest?.hardwareSpecs?.GRID_FIN_SPEC?.stowedDragFactor ?? GRID_FIN_SPEC.stowedDragFactor;
       return createAeroBinding({
         ...options,
+        tierB: defaultTierB,
+        finsDeployed: options.finsDeployed ?? ((ctx) => hardware?.get(ctx?.body?.id)?.finDeployFraction() ?? 0),
+        legsDeployed: options.legsDeployed ?? ((ctx) => hardware?.get(ctx?.body?.id)?.legDeployFraction(ctx.body) ?? 0),
+        srpThrustN: options.srpThrustN ?? ((ctx) => {
+          const f = sim.lastThrustEci?.get(ctx?.body?.id);
+          return f ? Math.hypot(f[0], f[1], f[2]) : 0;
+        }),
+        aeroScale: options.aeroScale ?? sim.manifest?.dispersions?.aeroScale ?? 1,
         deflections: (ctx) => this.finDeflections(ctx),
         surfaceScales: (context) => {
           const body = context?.body;
@@ -1393,7 +1466,7 @@ export function createFlightSession(sim, options = {}) {
           let any = false;
           if (ctrl.finActuators?.size) {
             const deploy = ctrl.finDeployFraction();
-            const scale = GRID_FIN_SPEC.stowedDragFactor + (1 - GRID_FIN_SPEC.stowedDragFactor) * deploy;
+            const scale = stowedDragFactor + (1 - stowedDragFactor) * deploy;
             for (const key of ctrl.finActuators.keys()) {
               const partId = key.split('/')[0];
               if (!body.assembly.nodes.has(partId)) continue;

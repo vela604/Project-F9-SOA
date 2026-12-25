@@ -342,7 +342,8 @@ export function aggregateNode(node, stats) {
   const items = [];
   const own = localOf(node, stats);
   if (own.mass > 0) items.push(own);
-  for (const child of node.children.values()) {
+  const children = [...node.children.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  for (const child of children) {
     const sub = aggregateNode(child, stats);
     if (sub.mass > 0) items.push(transformProperties(sub, child.placement.matrix, child.placement.position));
   }

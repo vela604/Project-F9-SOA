@@ -356,7 +356,15 @@ export function separateSubtree(sim, parentBody, partId, options = {}) {
   const wChild = quat.rotateInverse(new Float64Array(3), placement.orientation, wParent);
 
   const id = options.childId ?? childBodyId(body.id, partId);
-  const child = createBody({ id, assembly: childAssembly, r: rChild, v: vChild, q: qChild, w: wChild });
+  const child = createBody({
+    id,
+    assembly: childAssembly,
+    r: rChild,
+    v: vChild,
+    q: qChild,
+    w: wChild,
+    massScale: body.massScale ?? 1,
+  });
 
   // G12: the detached piece flies in the freestream, so a latent surface on its root (the stage-2
   // engine skirt once it leaves the interstage, a payload adapter once the fairing is gone) becomes

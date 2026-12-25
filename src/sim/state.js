@@ -84,6 +84,12 @@ export function refreshMassProperties(body) {
   const props = body.assembly.massProperties();
   if (props.status !== 'ok') fail('bad_mass', `body "${body.id}": assembly mass status is ${props.status}`);
   setMassProperties(body, props, `body "${body.id}"`);
+  const scale = Number.isFinite(body.massScale) && body.massScale > 0 ? body.massScale : 1;
+  if (scale !== 1) {
+    body.mass *= scale;
+    for (let i = 0; i < 9; i += 1) body.inertia[i] *= scale;
+    body.inertiaInv = mat3.invert(mat3.create(), body.inertia);
+  }
   body.massRevision = body.assembly.revision;
   return body;
 }
@@ -108,6 +114,7 @@ export function createBody(spec) {
     comRoot: new Float64Array(3),
     inertia: mat3.create(),
     inertiaInv: mat3.create(),
+    massScale: 1,
     massRevision: -1,
     r: new Float64Array(3),
     v: new Float64Array(3),
@@ -117,6 +124,12 @@ export function createBody(spec) {
     cache: null,
   };
   const label = `body "${body.id}"`;
+  if (spec.massScale !== undefined) {
+    if (!(typeof spec.massScale === 'number' && Number.isFinite(spec.massScale) && spec.massScale > 0)) {
+      fail('bad_mass', `${label}: massScale must be a finite number > 0, got ${String(spec.massScale)}`);
+    }
+    body.massScale = spec.massScale;
+  }
   if (!finiteVec(spec.r, 3)) fail('bad_state', `${label}: r must be 3 finite numbers`);
   if (!finiteVec(spec.v, 3)) fail('bad_state', `${label}: v must be 3 finite numbers`);
   body.r.set(spec.r);
@@ -325,13 +338,17 @@ export function hashFullState(session, manifest = null) {
     for (const [bodyId, entry] of [...session.gncRegistry.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))) {
       let state = null;
       try { state = entry?.instance?.exportState?.(); } catch { state = undefined; }
-      if (state !== null && state !== undefined) {
+      const ackBuffer = Array.isArray(entry?.ackBuffer) && entry.ackBuffer.length > 0
+        ? canonicalObject(entry.ackBuffer)
+        : null;
+      if ((state !== null && state !== undefined) || ackBuffer !== null) {
         gncEntries.push({
           bodyId,
           id: entry?.instance?.id ?? null,
-          state: canonicalObject(state),
+          state: state === null || state === undefined ? null : canonicalObject(state),
           periodTicks: entry?.periodTicks ?? 1,
           phaseTicks: entry?.phaseTicks ?? 0,
+          ...(ackBuffer !== null ? { ackBuffer } : {}),
         });
       }
     }

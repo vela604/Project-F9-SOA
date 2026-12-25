@@ -421,7 +421,9 @@ export function buildObservation(session, bodyId, options = {}) {
   }) : null;
 
   // ---- Command acks filtered strictly to this body
-  const acks = typeof session.commandAcks === 'function' ? session.commandAcks(bodyId) : [];
+  const acks = Array.isArray(options.commandAcks)
+    ? options.commandAcks
+    : (typeof session.commandAcks === 'function' ? session.commandAcks(bodyId) : []);
   const commandAcks = acks.map((ack) => plain(ack));
 
   let obs = {

@@ -19,7 +19,7 @@ import { buildVehicle, createVehicleFeed } from '../vehicle/stack-builder.js';
 import { createAeroBinding } from './aero-binding.js';
 import { cheatSetOrbit } from './cheat.js';
 import { createSimulation, setPadHold, stepSimulation } from './core.js';
-import { createRunManifest } from './manifest.js';
+import { createRunManifest, hashVehicleSummary } from './manifest.js';
 import { createFlightSession } from './session.js';
 import { DEFAULT_BOOSTER_RCS_OVERRIDES } from './hardware.js';
 import { addBody, createBody, createSimState, refreshMassProperties } from './state.js';
@@ -99,10 +99,12 @@ function buildRig({ options, scenarioId, site, vehicleId, altitudeM, velocityEnu
     wind: options.wind,
     windSeed: options.windSeed,
     deltaT: options.deltaT,
+    dispersions: options.dispersions,
     hardwareOverrides: options.hardwareOverrides,
     j2: options.j2,
     faults: options.faults,
     assumptions: options.assumptions,
+    vehicleHash: hashVehicleSummary(built),
   });
   const theta = earthRotationAngle(0, theta0);
   // `altitudeM` is the altitude of the structural root (aft skirt plane) above the site, so a
@@ -110,17 +112,55 @@ function buildRig({ options, scenarioId, site, vehicleId, altitudeM, velocityEnu
   const comZ = built.assembly.massProperties().centerOfMass[2];
   const enu = Float64Array.of(0, 0, padHold ? 0 : altitudeM + comZ);
   const r = siteToEci(new Float64Array(3), site, enu, theta);
-  const v = siteToEciVelocity(new Float64Array(3), site, velocityEnu, enu, theta);
+  const dv = manifest.dispersions.initialVelocityMps;
+  const velocityEnuEffective = dv
+    ? [velocityEnu[0] + dv[0], velocityEnu[1] + dv[1], velocityEnu[2] + dv[2]]
+    : velocityEnu;
+  const v = siteToEciVelocity(new Float64Array(3), site, velocityEnuEffective, enu, theta);
   const state = createSimState({ theta0 });
   const body = createBody({ id: built.info.id ?? vehicleId, assembly: built.assembly, r, v });
+  const initialAttitude = manifest.dispersions.initialAttitudeRad;
+  let qDisp = null;
+  if (initialAttitude) {
+    const qx = quat.fromAxisAngle(new Float64Array(4), Float64Array.of(1, 0, 0), initialAttitude[0]);
+    const qy = quat.fromAxisAngle(new Float64Array(4), Float64Array.of(0, 1, 0), initialAttitude[1]);
+    const qz = quat.fromAxisAngle(new Float64Array(4), Float64Array.of(0, 0, 1), initialAttitude[2]);
+    qDisp = new Float64Array(4);
+    quat.multiply(qDisp, qx, qy);
+    quat.multiply(qDisp, qDisp, qz);
+    quat.renormalize(qDisp, qDisp);
+  }
   body.q.set(quaternionFromEnu(site, theta, pitchRad));
+  if (qDisp) {
+    quat.multiply(body.q, body.q, qDisp);
+    quat.renormalize(body.q, body.q);
+  }
+  body.massScale = manifest.dispersions.massScale ?? 1;
+  refreshMassProperties(body);
   addBody(state, body);
 
   const feed = createVehicleFeed(built.assembly, built.info);
   const wind = simulationWind(manifest, options.wind);
-  const sim = createSimulation({ state, aero: createAeroBinding(), wind, deltaT: manifest.deltaT, j2: manifest.j2 });
+  const sim = createSimulation({
+    state,
+    aero: createAeroBinding(),
+    wind,
+    deltaT: manifest.deltaT,
+    j2: manifest.j2,
+    thrustScale: manifest.dispersions.thrustScale ?? 1,
+    windScale: manifest.dispersions.windScale ?? 1,
+  });
   sim.manifest = manifest;
-  if (padHold) setPadHold(sim, body, { site, enu, anchor: 'root' });
+  if (padHold) {
+    let qRel;
+    if (qDisp) {
+      const qPitch = quat.fromAxisAngle(new Float64Array(4), Float64Array.of(0, 1, 0), pitchRad);
+      qRel = new Float64Array(4);
+      quat.multiply(qRel, qPitch, qDisp);
+      quat.renormalize(qRel, qRel);
+    }
+    setPadHold(sim, body, { site, enu, anchor: 'root', ...(qRel ? { qRel } : {}) });
+  }
   if (loadFraction !== null) {
     feed.loadMaster(loadFraction);
     refreshMassProperties(body);
@@ -146,13 +186,22 @@ function simulationWind(manifest, rawWind) {
   const wind = manifest.wind;
   if (wind.mode === 'calm' || wind.mode === 'none') return createWind({ mode: 'none' });
   if (wind.mode === 'steady') {
-    return createWind({ mode: 'steady', steady: { speed: wind.baseSpeedMps, from: wind.directionRad } });
+    const source = isObject(rawWind) ? rawWind : {};
+    return createWind({
+      ...source,
+      mode: 'steady',
+      seed: wind.seed,
+      steady: { speed: wind.baseSpeedMps, from: wind.directionRad },
+    });
   }
   const source = isObject(rawWind) ? rawWind : {};
   return createWind({
     ...source,
     mode: wind.mode,
     seed: wind.seed,
+    ...(wind.profile ? { profile: wind.profile } : {}),
+    ...(wind.gust ? { gust: wind.gust } : {}),
+    ...(wind.shear ? { shear: wind.shear } : {}),
   });
 }
 

@@ -49,6 +49,7 @@ export function createAeroBinding(options = {}) {
     throw new TypeError('createAeroBinding: options must be an object');
   }
   const resolve = (value, context) => (typeof value === 'function' ? value(context) : value);
+  const aeroScale = Number.isFinite(options.aeroScale) ? options.aeroScale : 1;
 
   return function aero(context) {
     if (!context || !context.assembly) return zeros();
@@ -135,6 +136,12 @@ export function createAeroBinding(options = {}) {
           }
         }
       }
+      if (aeroScale !== 1) {
+        for (let i = 0; i < 3; i += 1) {
+          forceBody[i] *= aeroScale;
+          momentBody[i] *= aeroScale;
+        }
+      }
       return {
         forceBody,
         momentBody,
@@ -161,9 +168,15 @@ export function createAeroBinding(options = {}) {
         ...(domainPolicy !== undefined ? { domainPolicy } : {}),
       },
     );
+    const forceBody = new Float64Array(3);
+    const momentBody = new Float64Array(3);
+    for (let i = 0; i < 3; i += 1) {
+      forceBody[i] = result.force[i] * aeroScale;
+      momentBody[i] = result.moment[i] * aeroScale;
+    }
     return {
-      forceBody: result.force,
-      momentBody: result.moment,
+      forceBody,
+      momentBody,
       validity: result.validity,
       status: result.status,
       flow: result.flow,

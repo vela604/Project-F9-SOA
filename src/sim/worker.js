@@ -39,6 +39,9 @@ function windOptionFromManifest(manifest) {
     baseSpeedMps: w.baseSpeedMps,
     directionRad: w.directionRad,
     steady: { speed: w.baseSpeedMps, from: w.directionRad },
+    ...(w.profile ? { profile: w.profile } : {}),
+    ...(w.gust ? { gust: w.gust } : {}),
+    ...(w.shear ? { shear: w.shear } : {}),
   };
 }
 
@@ -249,6 +252,7 @@ export function createSimWorkerHost(port, { gncFactory = null, data = null, site
       wind: windOptionFromManifest(manifest),
       deltaT: manifest.deltaT,
       j2: manifest.j2,
+      dispersions: manifest.dispersions,
       hardwareOverrides: manifest.hardwareSpecs,
       faults: manifest.faults,
       assumptions: manifest.assumptions,

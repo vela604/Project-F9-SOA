@@ -99,6 +99,8 @@ export function createSimulation(config = {}) {
     state: config.state ?? createSimState(),
     config: {
       wind: config.wind ?? createWind(),
+      windScale: config.windScale ?? 1,
+      thrustScale: config.thrustScale ?? 1,
       j2: config.j2 !== false,
       deltaT: config.deltaT ?? 0,
       engineInput: config.engineInput ?? (() => 0),
@@ -162,6 +164,10 @@ function evaluateEnvironment(sim, body) {
   env.alt = env.lla[2];
   atmosphere(env.atm, env.alt, config.deltaT);
   windAt(env.windEnu, config.wind, env.alt, env.t);
+  const windScale = Number.isFinite(config.windScale) ? config.windScale : 1;
+  if (windScale !== 1) {
+    for (let i = 0; i < 3; i += 1) env.windEnu[i] *= windScale;
+  }
   windEnuToEcef(env.windEcef, env.windEnu, env.lla[0], env.lla[1]);
   airVelocityEci(env.vAir, env.rEcef, env.windEcef, env.theta);
   for (let i = 0; i < 3; i += 1) env.vRelEci[i] = body.v[i] - env.vAir[i]; // v_rel = v_vehicle - v_air
@@ -243,7 +249,8 @@ export function assembleForces(sim, body) {
       }
     }
 
-    const thrustN = engineThrust(e.engine, { massFlowFraction: effective, ambientPressurePa: env.atm.p }).thrustN;
+    const thrustScale = Number.isFinite(sim.config.thrustScale) ? sim.config.thrustScale : 1;
+    const thrustN = engineThrust(e.engine, { massFlowFraction: effective, ambientPressurePa: env.atm.p }).thrustN * thrustScale;
     for (let i = 0; i < 3; i += 1) {
       a[i] = (i === 0 ? ux : i === 1 ? uy : uz) * thrustN; // F
       b[i] = e.position[i] - body.comRoot[i]; // lever arm from the COM

@@ -23,6 +23,10 @@
 
 export const COMMAND_SOURCES = Object.freeze(['manual', 'script', 'cheat', 'guidance']);
 
+/** Physical upper bounds on separation / fairing impulse magnitudes [N s]. */
+export const MAX_SEPARATION_IMPULSE_NS = 200000;
+export const MAX_FAIRING_IMPULSE_NS = 25000;
+
 /** Command names from Plan 4.8 plus the scripted-attitude/clamp helpers S12 needs. */
 export const COMMAND_TYPES = Object.freeze([
   'engine.throttle',
@@ -243,7 +247,9 @@ export function validateCommand(input, { tick = 0, seq = 0 } = {}) {
       if (input.stageId !== undefined) out.stageId = requireId(input.stageId, 'stageId');
       if (input.impulseNs !== undefined) {
         const v = requireFinite(input.impulseNs, 'impulseNs');
-        if (v < 0) fail('bad_impulse', 'impulseNs', `must be >= 0, got ${v}`);
+        if (v < 0 || v > MAX_SEPARATION_IMPULSE_NS) {
+          fail('bad_impulse', 'impulseNs', `must be in [0, ${MAX_SEPARATION_IMPULSE_NS}], got ${v}`);
+        }
         out.impulseNs = v;
       }
       break;
@@ -252,7 +258,9 @@ export function validateCommand(input, { tick = 0, seq = 0 } = {}) {
       out.bodyId = requireId(input.bodyId, 'bodyId');
       if (input.impulseNs !== undefined) {
         const v = requireFinite(input.impulseNs, 'impulseNs');
-        if (v < 0) fail('bad_impulse', 'impulseNs', `must be >= 0, got ${v}`);
+        if (v < 0 || v > MAX_FAIRING_IMPULSE_NS) {
+          fail('bad_impulse', 'impulseNs', `must be in [0, ${MAX_FAIRING_IMPULSE_NS}], got ${v}`);
+        }
         out.impulseNs = v;
       }
       break;

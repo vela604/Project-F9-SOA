@@ -76,13 +76,17 @@ function findGridFinSurfaces(assembly) {
 }
 
 export function createHardwareController(body, options = {}) {
+  const specsSource = options.hardwareSpecs?.ACTUATOR_SPECS ?? ACTUATOR_SPECS;
+  const legSpec = options.hardwareSpecs ? Object.freeze(defineActuatorSpec(specsSource.legDeploy)) : LEG_ACTUATOR_SPEC;
+  const finDeploySpec = options.hardwareSpecs ? Object.freeze(defineActuatorSpec(specsSource.gridFinDeploy)) : GRIDFIN_DEPLOY_SPEC;
+  const finSpec = options.hardwareSpecs ? Object.freeze(defineActuatorSpec(specsSource.gridFinDeflect)) : GRIDFIN_ACTUATOR_SPEC;
   const legActuators = new Map();
-  if (body.assembly) for (const { part, params } of findLegParts(body.assembly)) legActuators.set(part.id, { spec: LEG_ACTUATOR_SPEC, actuator: createActuator(LEG_ACTUATOR_SPEC), params });
+  if (body.assembly) for (const { part, params } of findLegParts(body.assembly)) legActuators.set(part.id, { spec: legSpec, actuator: createActuator(legSpec), params });
 
   const finActuators = new Map();
-  if (body.assembly) for (const { part, surface } of findGridFinSurfaces(body.assembly)) { const actuator = createActuator(GRIDFIN_ACTUATOR_SPEC); finActuators.set(`${part.id}/${surface.id}`, { spec: GRIDFIN_ACTUATOR_SPEC, actuator, partId: part.id, surfaceId: surface.id }); }
+  if (body.assembly) for (const { part, surface } of findGridFinSurfaces(body.assembly)) { const actuator = createActuator(finSpec); finActuators.set(`${part.id}/${surface.id}`, { spec: finSpec, actuator, partId: part.id, surfaceId: surface.id }); }
 
-  const finDeployActuator = finActuators.size > 0 ? createActuator(GRIDFIN_DEPLOY_SPEC) : null;
+  const finDeployActuator = finActuators.size > 0 ? createActuator(finDeploySpec) : null;
 
   let rcsLayout = null, rcsLayoutId = null, rcsStationZ = 0, rcsOverrides = {};
   let rcsPendingDuties = {};
@@ -250,6 +254,7 @@ export function createHardwareController(body, options = {}) {
     // (vacuum thrust approximation) — the pressure-loss term is then exactly zero regardless of Ae.
     const pressurePa = ambientPressurePa;
     const scale = Number.isFinite(rcsDeliveryFraction) ? rcsDeliveryFraction : 1;
+    if (scale === 0) return { forceBody: new Float64Array(3), torqueBody: new Float64Array(3) };
     try {
       const { force, torque } = rcsWrench(rcsLayout, duties, { ambientPressurePa: pressurePa, comM: comRcs, overrides: rcsOverrides });
       return {
@@ -365,6 +370,7 @@ export function createHardwareController(body, options = {}) {
     if (Number.isFinite(rcs.burnedKg)) rcsGasBurnedKg = rcs.burnedKg;
     if (Number.isFinite(rcs.deliveryFraction)) rcsDeliveryFraction = rcs.deliveryFraction;
     syncTankMass();
+    if (typeof rcsMassPart?.invalidateMass === 'function') rcsMassPart.invalidateMass();
     return this;
   }
 
@@ -413,14 +419,14 @@ export class HardwareRegistry {
     return { controllers };
   }
   /** S15: restore every controller that belongs to a body in `sim`. */
-  importState(snap, sim) {
+  importState(snap, sim, options = {}) {
     if (!snap || typeof snap !== 'object' || !snap.controllers || typeof snap.controllers !== 'object') {
       throw new TypeError('HardwareRegistry.importState: snapshot must be { controllers }');
     }
     for (const body of sim.state.bodies.values()) {
       const state = snap.controllers[body.id];
       if (state === undefined) continue;
-      this.getOrCreate(body).importState(state);
+      this.getOrCreate(body, options).importState(state);
     }
     return this;
   }

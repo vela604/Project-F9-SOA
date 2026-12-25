@@ -172,9 +172,12 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
     let cn = sampleTable(CN_TABLE, machClamped, alphaDeg);
     let cm = sampleTable(CM_TABLE, machClamped, alphaDeg);
 
-    // Deploying legs (open lattice) and grid fins adds some drag and shifts the centre of pressure aft.
+    // Deploying legs and grid fins adds drag; deployed forward grid fins shift CP further toward
+    // the nose (+Z), increasing tail-first restoring stability (larger positive cm magnitude).
     ca *= 1 + 0.07 * legs + 0.05 * fin;
-    cm += legs * 0.015 * Math.sin(alpha);
+    const finStabilizingCm = fin * 0.08 * Math.sin(alpha) * (0.5 - 0.5 * Math.cos(alpha));
+    const legCm = legs * 0.015 * Math.sin(alpha);
+    const cmMag = Math.max(0, cm + finStabilizingCm - legCm);
 
     // SRP drag attenuation is strongest for tail-first flow (alpha near 180°).
     const area = referenceAreaM2;
@@ -183,9 +186,6 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
     const srpFactor = srpDragFactor(machClamped, Ct);
     const attenuation = 1 - tailFirst * (1 - srpFactor);
     ca *= attenuation;
-
-    // Grid-fin aerodynamic damping / control effectiveness (moment about COM).
-    const finMoment = -fin * 0.10 * Math.sin(alpha) * Math.cos(alpha * 0.5);
 
     const dynamicPressureArea = q * area;
     // Flow direction in body axes: alpha is the angle between velocity and body +Z. With a
@@ -201,20 +201,22 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
     }
     const sinA = Math.sin(alpha);
     const cosA = Math.cos(alpha);
-    // Axial drag opposes the flow; normal force acts in the true lateral flow plane.
-    const dragN = dynamicPressureArea * ca;
+    const dragAxialN = dynamicPressureArea * ca;
     const normalN = dynamicPressureArea * cn * attenuation;
     const forceBody = new Float64Array(3);
-    // velocity direction = [sinA*ux, sinA*uy, cosA]; normal direction = [cosA*ux, cosA*uy, -sinA]
-    forceBody[0] = -sinA * ux * dragN + cosA * ux * normalN;
-    forceBody[1] = -sinA * uy * dragN + cosA * uy * normalN;
-    forceBody[2] = -cosA * dragN - sinA * normalN;
+    // Body-axis convention (matching aero-surfaces.js):
+    //   - Axial force along Z opposes cos(alpha): +Z in tail-first flight (alpha=180), -Z in nose-first (alpha=0).
+    //   - Lateral normal force ALWAYS opposes lateral velocity [vx, vy] along -[ux, uy, 0].
+    forceBody[0] = -(sinA * dragAxialN + normalN) * ux;
+    forceBody[1] = -(sinA * dragAxialN + normalN) * uy;
+    forceBody[2] = -cosA * dragAxialN;
 
+    // Moment about COM: M = (r_cp - r_com) x F = (0, 0, +dz) x (-F_lat*ux, -F_lat*uy, F_z)
+    //   => M_x = +uy * M_mag, M_y = -ux * M_mag (statically restoring in tail-first flight at alpha ≈ 171°!).
+    const pitchMomentMag = dynamicPressureArea * referenceLengthM * cmMag;
     const momentBody = new Float64Array(3);
-    const pitchMoment = dynamicPressureArea * referenceLengthM * (cm + finMoment);
-    // Pitching moment axis is orthogonal to the lateral flow plane (u_lat x z).
-    momentBody[0] = -uy * pitchMoment;
-    momentBody[1] = ux * pitchMoment;
+    momentBody[0] = uy * pitchMomentMag;
+    momentBody[1] = -ux * pitchMomentMag;
     momentBody[2] = 0;
 
     const outOfDomain = [];
@@ -236,7 +238,7 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
 
     OUT.ca = ca;
     OUT.cn = cn;
-    OUT.cm = cm + finMoment;
+    OUT.cm = cmMag;
     OUT.forceBody.set(forceBody);
     OUT.momentBody.set(momentBody);
     return {

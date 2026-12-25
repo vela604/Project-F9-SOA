@@ -93,6 +93,7 @@ export function createSnapshot(session, meta = {}) {
     q: Array.from(body.q),
     w: Array.from(body.w),
     mass: body.mass,
+    massScale: body.massScale ?? 1,
     comRoot: Array.from(body.comRoot),
     inertia: Array.from(body.inertia),
     constraint: serializeConstraint(body.constraint),
@@ -341,6 +342,7 @@ function applySnapshotInternal(session, data, { sites = null, allowTopologyRecon
           v: saved.v,
           q: saved.q,
           w: saved.w,
+          massScale: saved.massScale ?? 1,
         });
         addBody(sim.state, childBody);
         if (session.detachedAttachments instanceof Map) {
@@ -382,8 +384,11 @@ function applySnapshotInternal(session, data, { sites = null, allowTopologyRecon
     }
   }
   if (data.feed !== null && data.feed !== undefined && session.feed) session.feed.importState(data.feed);
+  session.importState(data.session);
   for (const saved of savedBodies) {
     const body = sim.state.bodies.get(saved.id);
+    const massScale = Number.isFinite(saved.massScale) && saved.massScale > 0 ? saved.massScale : 1;
+    body.massScale = massScale;
     if (body.assembly) refreshMassProperties(body);
     else {
       body.mass = saved.mass;
@@ -400,7 +405,6 @@ function applySnapshotInternal(session, data, { sites = null, allowTopologyRecon
     body.cache = null;
     validateBody(body);
   }
-  session.importState(data.session);
   if (session.detachedAttachments instanceof Map && Array.isArray(data.detachedAttachments)) {
     session.detachedAttachments.clear();
     for (const rec of savedDetached.values()) {

@@ -9,9 +9,18 @@
  */
 
 import { DT, SIM_HZ } from '../config/constants.js';
+import { DEG } from '../config/units.js';
 import { resolveHardwareSpecs } from '../config/hardware-specs.js';
 
 export const MANIFEST_SCHEMA_VERSION = 1;
+export const SUPPORTED_DISPERSIONS = Object.freeze([
+  'massScale',
+  'thrustScale',
+  'aeroScale',
+  'windScale',
+  'initialAttitudeRad',
+  'initialVelocityMps',
+]);
 
 const FNV_PRIME = 0x01000193;
 const LANE_OFFSETS = Object.freeze([0x811c9dc5, 0x9747b28c]);
@@ -139,10 +148,77 @@ export function hashSitesSummary(sites) {
   return hashCanonicalJson(normalized);
 }
 
+function normalizeDispersions(raw) {
+  const source = isObject(raw) ? raw : {};
+  for (const key of Object.keys(source)) {
+    if (!SUPPORTED_DISPERSIONS.includes(key)) {
+      throw new RangeError(`createRunManifest: unsupported dispersion "${key}"`);
+    }
+  }
+  const scaleField = (key, { nonNegative = false } = {}) => {
+    if (source[key] === undefined || source[key] === null) return 1;
+    const value = source[key];
+    if (typeof value !== 'number' || !Number.isFinite(value) || (nonNegative ? value < 0 : value <= 0)) {
+      throw new RangeError(`createRunManifest: dispersion "${key}" must be a finite number ${nonNegative ? '>= 0' : '> 0'}`);
+    }
+    return value;
+  };
+  const vectorField = (key) => {
+    if (source[key] === undefined || source[key] === null) return null;
+    const value = source[key];
+    if (!Array.isArray(value) || value.length !== 3 || value.some((x) => typeof x !== 'number' || !Number.isFinite(x))) {
+      throw new RangeError(`createRunManifest: dispersion "${key}" must be a 3-element finite number array`);
+    }
+    return value.slice();
+  };
+  return deepFreezeCopy({
+    massScale: scaleField('massScale'),
+    thrustScale: scaleField('thrustScale'),
+    aeroScale: scaleField('aeroScale'),
+    windScale: scaleField('windScale', { nonNegative: true }),
+    initialAttitudeRad: vectorField('initialAttitudeRad'),
+    initialVelocityMps: vectorField('initialVelocityMps'),
+  });
+}
+
+function numericConfig(value) {
+  if (!isObject(value)) return null;
+  const out = {};
+  for (const key of Object.keys(value).sort()) {
+    const v = value[key];
+    if (typeof v === 'number' && Number.isFinite(v)) out[key] = v;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function normalizeProfile(value) {
+  const p = isObject(value) ? value : null;
+  if (!p) return null;
+  const altitudes = Array.isArray(p.altitudes) && p.altitudes.every((x) => typeof x === 'number' && Number.isFinite(x))
+    ? p.altitudes.slice()
+    : null;
+  const speeds = Array.isArray(p.speeds) && p.speeds.every((x) => typeof x === 'number' && Number.isFinite(x))
+    ? p.speeds.slice()
+    : null;
+  let from = null;
+  if (Array.isArray(p.from) && p.from.every((x) => typeof x === 'number' && Number.isFinite(x))) {
+    from = p.from.slice();
+  } else if (Array.isArray(p.fromDeg) && p.fromDeg.every((x) => typeof x === 'number' && Number.isFinite(x))) {
+    from = p.fromDeg.map((d) => d * DEG);
+  }
+  if (!altitudes || !speeds || !from || altitudes.length !== speeds.length || altitudes.length !== from.length) {
+    throw new RangeError('createRunManifest: wind.profile must contain finite altitudes, speeds and from/fromDeg arrays of equal length');
+  }
+  return { altitudes, speeds, from };
+}
+
 function normalizeWind(input, inputWindSeed) {
   const wind = isObject(input) ? input : {};
   const steady = isObject(wind.steady) ? wind.steady : {};
   const seed = Number.isSafeInteger(wind.seed) ? wind.seed : (Number.isSafeInteger(inputWindSeed) ? inputWindSeed : 0);
+  const profile = wind.profile !== undefined && wind.profile !== null ? normalizeProfile(wind.profile) : null;
+  const gust = numericConfig(wind.gust);
+  const shear = numericConfig(wind.shear);
   return deepFreezeCopy({
     mode: typeof wind.mode === 'string' ? wind.mode : 'calm',
     seed,
@@ -153,6 +229,61 @@ function normalizeWind(input, inputWindSeed) {
     directionRad: typeof wind.directionRad === 'number' && Number.isFinite(wind.directionRad)
       ? wind.directionRad
       : (typeof steady.from === 'number' && Number.isFinite(steady.from) ? steady.from : 0),
+    ...(profile ? { profile } : {}),
+    ...(gust ? { gust } : {}),
+    ...(shear ? { shear } : {}),
+  });
+}
+
+/**
+ * Canonical vehicle digest: works on a buildVehicle() result ({ assembly, info }) or a raw
+ * descriptor { vehicles, structures, vehicleId }.
+ */
+export function hashVehicleSummary(builtOrData) {
+  if (!isObject(builtOrData)) throw new TypeError('hashVehicleSummary: pass a built vehicle or raw vehicle descriptor');
+  const { assembly, info } = builtOrData;
+  if (assembly && info && typeof assembly.nodes?.get === 'function') {
+    const parts = [];
+    for (const infoPart of Array.isArray(info.parts) ? info.parts : []) {
+      const node = assembly.nodes.get(infoPart.id);
+      if (!node) continue;
+      const caps = node.capabilities ?? {};
+      let massKg = typeof node.local?.mass === 'number' ? node.local.mass : null;
+      if (massKg === null && typeof node.massSource === 'function') {
+        try {
+          const props = node.massSource();
+          if (props && typeof props.mass === 'number') massKg = props.mass;
+        } catch {
+          massKg = null;
+        }
+      }
+      const tank = caps.propellantTank?.tank;
+      parts.push({
+        id: infoPart.id ?? node.id,
+        kind: infoPart.kind ?? node.kind ?? null,
+        stage: infoPart.stage ?? caps.stage ?? null,
+        massKg: finiteOrNull(massKg),
+        tankCapacity: tank?.capacity
+          ? {
+            cavityVolume: finiteOrNull(tank.capacity.cavityVolume),
+            availableVolume: finiteOrNull(tank.capacity.availableVolume),
+          }
+          : null,
+        engineId: typeof caps.resolvedEngine?.id === 'string' ? caps.resolvedEngine.id : null,
+        structureParams: caps.structureParams ?? caps.structureReport?.id ?? null,
+      });
+    }
+    parts.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return hashCanonicalJson({
+      id: info.id ?? null,
+      heightM: finiteOrNull(info.heightM),
+      parts,
+    });
+  }
+  return hashCanonicalJson({
+    vehicles: builtOrData.vehicles ?? null,
+    structures: builtOrData.structures ?? null,
+    vehicleId: builtOrData.vehicleId ?? null,
   });
 }
 
@@ -179,7 +310,7 @@ export function createRunManifest(input = {}) {
     hardwareSpecs: resolveHardwareSpecs(source.hardwareOverrides ?? null),
     sitesHash: source.sitesHash ?? (source.sites ? hashSitesSummary(source.sites) : null),
     vehicleHash: source.vehicleHash ?? null,
-    dispersions: deepFreezeCopy(source.dispersions ?? {}),
+    dispersions: normalizeDispersions(source.dispersions),
     faults: deepFreezeCopy(Array.isArray(source.faults) ? source.faults : []),
     assumptions: deepFreezeCopy(Array.isArray(source.assumptions) ? source.assumptions : []),
   };

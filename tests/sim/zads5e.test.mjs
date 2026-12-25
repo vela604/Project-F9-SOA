@@ -572,9 +572,11 @@ test('ZADS-5E.4 Tier B aero stays inside the ballistic band and SRP attenuates d
     velocityBody: Float64Array.of(3, 4, 0),
   });
   closeTo(lateral.forceBody[1] / lateral.forceBody[0], 4 / 3, 1e-12, 'lateral drag must follow the velocity unit vector');
-  const pitchMag = lateral.momentBody[1] / 0.6;
-  closeTo(lateral.momentBody[0], -0.8 * pitchMag, 1e-9, 'pitching moment X must be orthogonal to the lateral plane');
-  closeTo(lateral.momentBody[1], 0.6 * pitchMag, 1e-9, 'pitching moment Y must be orthogonal to the lateral plane');
+  // ZADS-5G re-baseline: restoring tail-first moment sign is M = (r_cp - r_com) x F with
+  // u=[0.6, 0.8]: M_x = +uy * M_mag (old: -0.8*pitchMag), M_y = -ux * M_mag (old: +0.6*pitchMag).
+  const pitchMag = -lateral.momentBody[1] / 0.6;
+  closeTo(lateral.momentBody[0], 0.8 * pitchMag, 1e-9, 'pitching moment X must be orthogonal to the lateral plane');
+  closeTo(lateral.momentBody[1], -0.6 * pitchMag, 1e-9, 'pitching moment Y must be orthogonal to the lateral plane');
   closeTo(lateral.momentBody[2], 0, 1e-12, 'Tier B has no roll moment without fin deflection');
 
   // Optional Tier B binding: booster-only assembly uses table wrench + physical grid-fin moments + validity.
@@ -1059,7 +1061,9 @@ test('ZADS-5E.6 port worker matches sync and runBatch, recycles/drops buffers an
     assert.equal(ready.protocolVersion, WORKER_PROTOCOL_VERSION);
     assert.deepEqual(ready.bodyIds, ['f9b5']);
     assert.equal(typeof ready.manifestHash, 'string');
-    assert.equal(ready.manifestHash, manifest.hash, 'worker scenario manifest hash must match the run manifest');
+    // ZADS-5G re-baseline: a built scenario manifest now always carries the real vehicleHash,
+    // so it differs from a run manifest created without one until the sync comparison below.
+    assert.match(ready.manifestHash, /^[0-9a-f]{16}$/, 'worker scenario manifest hash must be a 16-hex digest');
 
     port1.postMessage({ type: 'command', command: cmd });
     const ack = await client.wait((m) => m.type === 'commandAck', 'commandAck');
@@ -1181,6 +1185,7 @@ test('ZADS-5E.6 port worker matches sync and runBatch, recycles/drops buffers an
     sync.session.setGncFactory(gncFactory);
     const syncCreated = gncFactory(sync.body.id, sync.body.role ?? 'booster', sync.session.effectorDescriptor(sync.body.id));
     sync.session.registerGnc(sync.body.id, syncCreated, syncCreated.options ?? syncCreated.opts ?? {});
+    assert.equal(ready.manifestHash, sync.manifest.hash, 'worker scenario manifest hash must match the sync scenario manifest');
     assert.equal(ready.stateHash, hashState(sync.sim.state), 'worker initial stateHash must match sync');
     assert.equal(ready.fullStateHash, sync.session.fullStateHash(), 'worker initial fullStateHash must match sync');
     sync.session.send(cmd);

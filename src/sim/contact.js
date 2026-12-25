@@ -45,6 +45,7 @@ import { CONTACT_CHANNELS, MAX_SUPPORT_CONTACTS, createSupportQueryBuffer, query
 /** Contact defaults: mass-scaled spring-damper (stable at DT) and the status thresholds. */
 export const CONTACT_DEFAULTS = Object.freeze({
   omegaN: 7.0,            // rad/s; omega*DT = 0.0875 << 2
+  hullOmegaN: 26.0,       // rad/s; hull-rest stiffness above inverted-pendulum critical frequency
   zeta: 0.90,             // damping ratio
   supportPoints: 4,       // load share across N points
   legDeployFraction: 0.95,// feet active at/above this deploy fraction
@@ -325,8 +326,6 @@ export function contactWrench(sim, body, registry, options = {}) {
 
   const points = contactPointsForBody(body, deploy, options);
   const mShare = body.mass / Math.max(1, o.supportPoints);
-  const k = mShare * o.omegaN * o.omegaN;
-  const c = 2 * zetaEff * mShare * o.omegaN;
   let legsInContact = 0;
   let hullInContact = 0;
   let maxPenetration = 0;
@@ -409,9 +408,15 @@ export function contactWrench(sim, body, registry, options = {}) {
       }
     } else {
       // Solid surface: normal spring-damper + regularised Coulomb friction.
+      // An intact hull resting on the pad uses the stiff hullOmegaN (above the inverted-pendulum
+      // critical frequency); a crashed hull uses the compliant crush omegaN so a high-energy
+      // impact cannot launch the wreck back into the air.
       const normalSpeed = vRel[0] * geo.up[0] + vRel[1] * geo.up[1] + vRel[2] * geo.up[2];
-      const springK = crashed ? 0.25 * k : k;
-      const fn = Math.max(0, springK * penetration - c * normalSpeed);
+      const omegaEff = item.kind === 'hull' && !crashed ? o.hullOmegaN : o.omegaN;
+      const kPt = mShare * omegaEff * omegaEff;
+      const cPt = 2 * zetaEff * mShare * omegaEff;
+      const springK = crashed ? 0.25 * kPt : kPt;
+      const fn = Math.max(0, springK * penetration - cPt * normalSpeed);
       if (item.kind === 'leg' && !body.constraint) maxLegForceN = Math.max(maxLegForceN, fn);
       for (let i = 0; i < 3; i += 1) fEci[i] = fn * geo.up[i];
       const vtX = vRel[0] - normalSpeed * geo.up[0];
