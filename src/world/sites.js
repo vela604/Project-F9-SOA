@@ -76,13 +76,17 @@ function buildSite(entry, index) {
   const heading = toSI(requireNumber(where, entry.heading ?? 0, 'heading'), DEG);
   const compatibleVehicles = requireStringList(where, entry.compatibleVehicles ?? [], 'compatibleVehicles');
   const parts = requireStringList(where, entry.parts ?? [], 'parts');
-  const inferredPadStyle = parts.includes('catchArms') || parts.includes('catchTower')
-    ? 'mechazilla'
-    : (type === 'launchPad' ? 'strongback' : null);
-  const padStyle = entry.padStyle ?? inferredPadStyle;
+  const padStyle = entry.padStyle
+    ?? (parts.includes('catchArms') || parts.includes('catchTower')
+      ? 'mechazilla'
+      : (parts.includes('fssTower')
+        || (type === 'launchPad' && compatibleVehicles.includes('fh') && !parts.includes('catchTower'))
+        ? 'heavy-strongback'
+        : (type === 'launchPad' ? 'strongback' : null)));
+  const inferredPadStyle = padStyle;
   const defaultContactAltM = type === 'droneship'
     ? 6.0
-    : (inferredPadStyle === 'mechazilla' || entry.padStyle === 'mechazilla')
+    : (inferredPadStyle === 'mechazilla' || padStyle === 'mechazilla')
       ? 82.0
       : type === 'launchPad'
         ? 4.5
@@ -99,7 +103,9 @@ function buildSite(entry, index) {
     ? contactAltM
     : type === 'landingZone'
       ? 0.5
-      : 0;
+      : (padStyle === 'strongback' || padStyle === 'heavy-strongback')
+        ? 0
+        : 0;
   const supportAltM = entry.supportAltM === undefined
     ? defaultSupportAltM
     : requireNumber(`${where} (${id})`, entry.supportAltM, 'supportAltM');

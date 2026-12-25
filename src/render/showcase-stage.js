@@ -694,21 +694,22 @@ export function createShowcaseStage({
   function addStrongback(group, xCenter, height, width, depth, levels) {
     const tower = new THREE.Group();
     tower.name = 'transporter-erector';
+    tower.position.set(xCenter, 0, 0);
     const hx = width / 2;
     const hz = depth / 2;
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        box(tower, 0.34, height, 0.34, mats.steel, xCenter + sx * hx, height / 2, sz * hz, 'strongback-rail');
+        box(tower, 0.34, height, 0.34, mats.steel, sx * hx, height / 2, sz * hz, 'strongback-rail');
       }
     }
     const bay = height / levels;
     for (let level = 0; level <= levels; level += 1) {
       const y = Math.min(height, level * bay);
       for (const sz of [-1, 1]) {
-        box(tower, width, 0.2, 0.2, mats.steelWarm, xCenter, y, sz * hz, 'strongback-rung');
+        box(tower, width, 0.2, 0.2, mats.steelWarm, 0, y, sz * hz, 'strongback-rung');
       }
       for (const sx of [-1, 1]) {
-        box(tower, 0.2, 0.2, depth, mats.steelWarm, xCenter + sx * hx, y, 0, 'strongback-rung');
+        box(tower, 0.2, 0.2, depth, mats.steelWarm, sx * hx, y, 0, 'strongback-rung');
       }
     }
     for (let bayIndex = 0; bayIndex < levels; bayIndex += 1) {
@@ -716,38 +717,186 @@ export function createShowcaseStage({
       const y1 = (bayIndex + 1) * bay;
       const flip = bayIndex % 2 === 0 ? 1 : -1;
       for (const sz of [-1, 1]) {
-        strut(tower, xCenter - flip * hx, y0, sz * hz, xCenter + flip * hx, y1, sz * hz, 0.17, mats.steelWarm, 'strongback-brace');
+        strut(tower, -flip * hx, y0, sz * hz, flip * hx, y1, sz * hz, 0.17, mats.steelWarm, 'strongback-brace');
       }
       const side = bayIndex % 2 === 0 ? 1 : -1;
-      strut(tower, xCenter + side * hx, y0, -hz, xCenter + side * hx, y1, hz, 0.17, mats.steelWarm, 'strongback-brace');
+      strut(tower, side * hx, y0, -hz, side * hx, y1, hz, 0.17, mats.steelWarm, 'strongback-brace');
     }
     // Umbilical cradle / crew-access arm near the top, reaching toward the vehicle.
-    box(tower, 3.6, 0.5, 0.6, mats.steel, xCenter + hx + 1.4, height * 0.86, 0, 'umbilical-arm');
-    box(tower, 2.2, 0.5, 0.6, mats.steelDark, xCenter + hx + 1.2, height * 0.7, 0, 'umbilical-arm');
-    box(tower, width + 1.4, 1.2, depth + 1.4, mats.steelDark, xCenter, 0.6, 0, 'strongback-base');
+    box(tower, 3.6, 0.5, 0.6, mats.steel, hx + 1.4, height * 0.86, 0, 'umbilical-arm');
+    box(tower, 2.2, 0.5, 0.6, mats.steelDark, hx + 1.2, height * 0.7, 0, 'umbilical-arm');
+    box(tower, width + 1.4, 1.2, depth + 1.4, mats.steelDark, 0, 0.6, 0, 'strongback-base');
     group.add(tower);
     return tower;
+  }
+
+  /** Wide LC-39A heavy pedestal with 3 booster mount rings + 12 hold-down clamps. */
+  function addHeavyPadMount(group, deckTop) {
+    for (const coreX of [-4.27, 0, 4.27]) {
+      const points = [
+        new THREE.Vector2(1.86, 0), new THREE.Vector2(2.36, 0),
+        new THREE.Vector2(2.36, 0.3), new THREE.Vector2(1.86, 0.3),
+        new THREE.Vector2(1.86, 0),
+      ];
+      lathe(group, points, 40, mats.steelDark, coreX, deckTop - 0.05, 0, 'heavy-mount-ring');
+      for (let k = 0; k < 4; k += 1) {
+        const angle = Math.PI / 4 + (Math.PI / 2) * k;
+        const clamp = box(
+          group, 0.9, 1.15, 1.35, mats.steelDark,
+          coreX + Math.cos(angle) * 2.1, deckTop + 0.58, Math.sin(angle) * 2.1, 'hold-down-clamp',
+        );
+        clamp.rotation.y = -angle;
+      }
+    }
+  }
+
+  /**
+   * LC-39A heavy Transporter/Erector: parallel, face-to-face behind all three FH cores at
+   * x = 0, z = -7.6, 4.4 m x 3.4 m x 68 m lattice with umbilical arms reaching +Z.
+   */
+  function addHeavyStrongback(group, deckTop) {
+    const tower = new THREE.Group();
+    tower.name = 'transporter-erector';
+    tower.position.set(0, 0, -7.6);
+    const width = 4.4;
+    const depth = 3.4;
+    const height = 68;
+    const levels = 12;
+    const hx = width / 2;
+    const hz = depth / 2;
+    box(tower, width + 2.2, 1.6, depth + 2.0, mats.concreteDark, 0, 0.8, 0, 'strongback-base');
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        box(tower, 0.46, height, 0.46, mats.steelWarm, sx * hx, height / 2, sz * hz, 'strongback-rail');
+      }
+    }
+    const bay = height / levels;
+    for (let level = 0; level <= levels; level += 1) {
+      const y = level * bay;
+      for (const sz of [-1, 1]) {
+        box(tower, width, 0.3, 0.3, mats.steel, 0, y, sz * hz, 'strongback-rung');
+      }
+      for (const sx of [-1, 1]) {
+        box(tower, 0.3, 0.3, depth, mats.steel, sx * hx, y, 0, 'strongback-rung');
+      }
+    }
+    for (let bayIndex = 0; bayIndex < levels; bayIndex += 1) {
+      const y0 = bayIndex * bay;
+      const y1 = (bayIndex + 1) * bay;
+      const flip = bayIndex % 2 === 0 ? 1 : -1;
+      for (const sz of [-1, 1]) {
+        strut(tower, -flip * hx, y0, sz * hz, flip * hx, y1, sz * hz, 0.2, mats.steel, 'strongback-brace');
+      }
+      for (const sx of [-1, 1]) {
+        strut(tower, sx * hx, y0, -flip * hz, sx * hx, y1, flip * hz, 0.2, mats.steel, 'strongback-brace');
+      }
+    }
+    // Upper umbilical cradle arms reaching +Z to the centre core (x = 0).
+    box(tower, 0.9, 1.8, 6.8, mats.steel, -1.15, 58, 5.0, 'umbilical-cradle-arm');
+    box(tower, 0.9, 1.8, 6.8, mats.steel, 1.15, 58, 5.0, 'umbilical-cradle-arm');
+    box(tower, 3.4, 2.4, 1.2, mats.steelRaw, 0, 58, 8.2, 'umbilical-cradle-head');
+    box(tower, 2.0, 1.2, 1.8, mats.steelDark, 0, 58, 9.0, 'umbilical-plate');
+    box(tower, 1.0, 1.4, 6.0, mats.steelDark, 0, 44, 4.6, 'umbilical-swing-arm');
+    cyl(tower, 0.4, 0.4, 64, 10, mats.white, 1.55, 34, 0.9, 'service-pipe');
+    cyl(tower, 0.32, 0.32, 60, 10, mats.steelRaw, -1.55, 32, 0.9, 'service-pipe');
+    group.add(tower);
+    return tower;
+  }
+
+  /** LC-39A Fixed Service Structure: 82 m dark-grey lattice tower + 104 m mast + Crew Access Arm. */
+  function addFssTower(group) {
+    const fss = new THREE.Group();
+    fss.name = 'fss-tower';
+    fss.position.set(19.5, 0, -10.5);
+    const half = 3.2;
+    const top = 82;
+    const levels = 13;
+    const bay = top / levels;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        box(fss, 0.74, top, 0.74, mats.steelDark, sx * half, top / 2, sz * half, 'fss-column');
+      }
+    }
+    for (let level = 0; level <= levels; level += 1) {
+      const y = level * bay;
+      for (const sz of [-1, 1]) {
+        box(fss, half * 2, 0.36, 0.36, mats.steelDark, 0, y, sz * half, 'fss-frame');
+      }
+      for (const sx of [-1, 1]) {
+        box(fss, 0.36, 0.36, half * 2, mats.steelDark, sx * half, y, 0, 'fss-frame');
+      }
+      if (level < levels) {
+        const flip = level % 2 === 0 ? 1 : -1;
+        for (const sz of [-1, 1]) {
+          strut(fss, -flip * half, y, sz * half, flip * half, y + bay, sz * half, 0.24, mats.steelWarm, 'fss-brace');
+        }
+        for (const sx of [-1, 1]) {
+          strut(fss, sx * half, y, -flip * half, sx * half, y + bay, flip * half, 0.24, mats.steelWarm, 'fss-brace');
+        }
+      }
+    }
+    box(fss, 2.8, 78, 2.8, mats.steelWarm, -0.4, 39, 0.4, 'fss-elevator-core');
+    for (const y of [14, 28, 42, 56, 70]) {
+      box(fss, 3.2, 0.34, 3.2, mats.steelDark, -0.4, y, 0.4, 'fss-elevator-landing');
+    }
+    box(fss, 8.4, 1.2, 8.4, mats.steelDark, 0, top + 0.6, 0, 'fss-roof-deck');
+    cyl(fss, 0.26, 0.44, 22, 10, mats.steelWarm, 2.4, top + 11, 2.4, 'fss-lightning-mast');
+    sphere(fss, 0.55, mats.beaconRed, 2.4, 104.4, 2.4, 'fss-beacon');
+
+    const accessArm = new THREE.Group();
+    accessArm.name = 'crew-access-arm';
+    accessArm.position.set(0, 56, 0);
+    box(accessArm, 13.5, 1.8, 2.4, mats.white, -9.6, 0, 0, 'crew-access-arm-beam');
+    box(accessArm, 13.0, 0.4, 2.8, mats.steelWarm, -9.6, 1.05, 0, 'crew-access-arm-roof');
+    box(accessArm, 2.4, 2.0, 2.8, mats.steelDark, -3.6, 0, 0, 'crew-access-arm-hinge');
+    for (const sz of [-1.1, 1.1]) {
+      strut(accessArm, -3.4, 0.6, sz, -15.8, 0.6, sz, 0.22, mats.steelWarm, 'crew-access-arm-truss');
+    }
+    const whiteRoom = new THREE.Group();
+    whiteRoom.name = 'white-room-bridge';
+    whiteRoom.position.set(-16.8, 0, 0);
+    whiteRoom.rotation.y = 0.62;
+    box(whiteRoom, 3.8, 3.0, 4.0, mats.white, 0, 0.2, 0, 'white-room-body');
+    box(whiteRoom, 3.4, 0.34, 3.6, mats.steelWarm, 0, 1.86, 0, 'white-room-roof');
+    box(whiteRoom, 1.4, 2.2, 0.16, mats.steelDark, 0, -0.2, 2.04, 'white-room-door');
+    box(whiteRoom, 1.2, 0.5, 0.14, mats.coolLight, 1.0, 0.7, 2.02, 'white-room-window');
+    accessArm.add(whiteRoom);
+    fss.add(accessArm);
+    group.add(fss);
+    return fss;
   }
 
   function buildFalconPadGroup(baseId, heavy) {
     const group = new THREE.Group();
     group.name = `base:${baseId}`;
     const deckTop = heavy ? 4.8 : 4.2;
-    const apronRadius = heavy ? 44 : 38;
+    const apronRadius = heavy ? 48 : 38;
 
     cyl(group, heavy ? 520 : 440, heavy ? 520 : 440, 0.2, 48, mats.ground, 0, -0.62, 0, 'ground-plane');
     cyl(group, apronRadius + 0.4, apronRadius + 0.4, 0.34, 48, mats.apronRim, 0, -0.26, 0, 'apron-rim');
     cyl(group, apronRadius, apronRadius, 0.5, 48, mats.apron, 0, -0.25, 0, 'launch-apron');
 
-    const padSize = heavy ? 17 : 13;
-    box(group, padSize, deckTop, padSize, mats.concrete, 0, deckTop / 2, 0, 'launch-pedestal');
-    box(group, padSize + 3.4, 0.5, padSize + 3.4, mats.concreteDark, 0, 0.25, 0, 'pedestal-plinth');
-    box(group, padSize * 0.62, 0.5, padSize * 0.62, mats.steelDark, 0, deckTop + 0.1, 0, 'mount-ring');
-    addFlameTrench(group, heavy ? 9.5 : 7.5, heavy ? 34 : 30, padSize / 2 + 1);
-    addClamps(group, heavy ? 4.4 : 3.35, deckTop + 0.35, heavy ? 6 : 4);
-    addLightningMasts(group, heavy ? 30 : 25, heavy ? 78 : 70);
-    addStrongback(group, heavy ? -8.3 : -6.1, heavy ? 68 : 62, 2.3, 2.3, heavy ? 11 : 10);
-    addTankFarm(group, heavy ? -30 : -25, heavy ? 3 : 2, mats.white);
+    if (heavy) {
+      // Wide heavy LC-39A pedestal: 20 m (X) x 15 m (Z), 3 cores along X at -4.27 / 0 / +4.27.
+      box(group, 20, deckTop, 15, mats.concrete, 0, deckTop / 2, 0, 'heavy-pedestal');
+      box(group, 21.6, 0.5, 16.4, mats.concreteDark, 0, 0.25, 0, 'pedestal-plinth');
+      addHeavyPadMount(group, deckTop);
+      addFlameTrench(group, 20, 32, 15 / 2 + 1.2);
+      addLightningMasts(group, 32, 78);
+      addHeavyStrongback(group, deckTop);
+      addTankFarm(group, -30, 3, mats.white);
+      addFssTower(group);
+    } else {
+      const padSize = 13;
+      box(group, padSize, deckTop, padSize, mats.concrete, 0, deckTop / 2, 0, 'launch-pedestal');
+      box(group, padSize + 3.4, 0.5, padSize + 3.4, mats.concreteDark, 0, 0.25, 0, 'pedestal-plinth');
+      box(group, padSize * 0.62, 0.5, padSize * 0.62, mats.steelDark, 0, deckTop + 0.1, 0, 'mount-ring');
+      addFlameTrench(group, 7.5, 30, padSize / 2 + 1);
+      addClamps(group, 3.35, deckTop + 0.35, 4);
+      addLightningMasts(group, 25, 70);
+      addStrongback(group, -6.1, 62, 2.3, 2.3, 10);
+      addTankFarm(group, -25, 2, mats.white);
+    }
 
     // Pad floodlight bars along the apron edge.
     for (const sx of [-1, 1]) {
@@ -757,7 +906,7 @@ export function createShowcaseStage({
 
     // 4 lightning-mast floodlight banks mounted inward off the mast columns on short brackets,
     // aimed high and wide enough to wash the whole Falcon stack (Stage 1 -> fairing tip).
-    const mastRadius = heavy ? 30 : 25;
+    const mastRadius = heavy ? 32 : 25;
     const mastHeight = heavy ? 78 : 70;
     for (let k = 0; k < 4; k += 1) {
       const angle = Math.PI / 4 + (Math.PI * 2 * k) / 4;

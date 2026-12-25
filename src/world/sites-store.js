@@ -22,6 +22,15 @@ export const GROUND_ASSET_PRESETS = Object.freeze({
     heading: 90,
     contactAltM: 4.5,
   }),
+  heavyStrongbackPad: Object.freeze({
+    type: 'launchPad',
+    padStyle: 'heavy-strongback',
+    parts: Object.freeze(['tower', 'fssTower', 'strongback', 'clamps', 'flameTrench']),
+    compatibleVehicles: Object.freeze(['fh', 'f9b5']),
+    alt: 5,
+    heading: 90,
+    contactAltM: 4.5,
+  }),
   mechazillaPad: Object.freeze({
     type: 'launchPad',
     padStyle: 'mechazilla',
@@ -54,6 +63,7 @@ export const GROUND_ASSET_PRESETS = Object.freeze({
 
 const PRESET_DEFAULTS = Object.freeze({
   strongbackPad: Object.freeze({ prefix: 'pad-', name: 'New Falcon Strongback Pad' }),
+  heavyStrongbackPad: Object.freeze({ prefix: 'heavy-pad-', name: 'New LC-39A Heavy Pad' }),
   mechazillaPad: Object.freeze({ prefix: 'mechazilla-', name: 'New Mechazilla Catch Tower' }),
   landingZone: Object.freeze({ prefix: 'lz-', name: 'New Landing Zone' }),
   droneship: Object.freeze({ prefix: 'asds-', name: 'New ASDS Droneship' }),
@@ -260,13 +270,16 @@ export function createGroundStore({ baseData, storage = null, storageKey = SITES
     } else {
       const sites = current.sites ?? [];
       const anchor = presetKey === 'strongbackPad'
-        ? sites.find((site) => site?.type === 'launchPad' && site.padStyle !== 'mechazilla')
+        ? sites.find((site) => site?.type === 'launchPad' && site.padStyle !== 'mechazilla' && site.padStyle !== 'heavy-strongback')
           ?? sites.find((site) => site?.type === 'launchPad')
-        : presetKey === 'mechazillaPad'
-          ? sites.find((site) => site?.type === 'launchPad' && (site.padStyle === 'mechazilla' || site.id === 'launch-starship-tx'))
+        : presetKey === 'heavyStrongbackPad'
+          ? sites.find((site) => site?.type === 'launchPad' && site.padStyle === 'heavy-strongback')
             ?? sites.find((site) => site?.type === 'launchPad')
-          : sites.find((site) => site?.type === 'landingZone')
-            ?? sites.find((site) => site?.type === 'launchPad');
+          : presetKey === 'mechazillaPad'
+            ? sites.find((site) => site?.type === 'launchPad' && (site.padStyle === 'mechazilla' || site.id === 'launch-starship-tx'))
+              ?? sites.find((site) => site?.type === 'launchPad')
+            : sites.find((site) => site?.type === 'landingZone')
+              ?? sites.find((site) => site?.type === 'launchPad');
       if (anchor && typeof anchor.lat === 'number' && Number.isFinite(anchor.lat)) lat = anchor.lat;
       if (anchor && typeof anchor.lon === 'number' && Number.isFinite(anchor.lon)) lon = anchor.lon;
     }

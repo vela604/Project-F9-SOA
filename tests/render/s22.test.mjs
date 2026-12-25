@@ -396,6 +396,74 @@ test('S22 S21 polish: flush pedestal + 4 clamp arms; minimal Launch unpauses and
 });
 
 // ---------------------------------------------------------------------------------------------------
+// 4b. Shared ground-asset SSOT: scenery + pad-stage both consume ground-assets builders.
+
+test('S22 shared ground-assets SSOT: scenery builds berm, shelter, blast buttress and FSS; Mechazilla has zero F9 clutter', () => {
+  const scenerySrc = readFileSync(new URL('../../src/render/scenery.js', import.meta.url), 'utf8');
+  const padSrc = readFileSync(new URL('../../src/render/pad-stage.js', import.meta.url), 'utf8');
+  const assetsSrc = readFileSync(new URL('../../src/render/ground-assets.js', import.meta.url), 'utf8');
+  for (const [name, src] of [['scenery.js', scenerySrc], ['pad-stage.js', padSrc]]) {
+    assert.match(src, /from\s+['"]\.\/ground-assets\.js['"]/, `${name} imports the shared ground-assets module`);
+    assert.match(src, /GROUND_ASSET_BUILDERS/, `${name} delegates to GROUND_ASSET_BUILDERS`);
+  }
+  assert.ok(!/from\s+['"]three['"]/.test(assetsSrc), 'ground-assets.js has no top-level three import');
+
+  const manager = createSceneryManager({ THREE, scene: new Scene(), sites: SITES });
+  try {
+    const namesOf = (group) => {
+      const found = [];
+      group.traverse?.((node) => { if (node?.name) found.push(node.name); });
+      return found;
+    };
+
+    const lz = manager.getSiteGroup('lz-fl-1');
+    const lzNames = namesOf(lz);
+    assert.equal(lzNames.filter((name) => name === 'lz-blast-berm').length, 7, 'LZ concrete blast berm has 7 arc segments');
+    assert.ok(lzNames.includes('lz-telemetry-shelter'), 'LZ has a telemetry shelter');
+    assert.equal(lzNames.filter((name) => name === 'lz-hazard-ring-segment').length, 24, 'LZ has 24 alternating hazard segments');
+    assert.ok(lzNames.includes('lz-bullseye-ring'), 'LZ has painted inner bullseye ring');
+
+    const mech = manager.getSiteGroup('launch-starship-tx');
+    const mechNames = namesOf(mech);
+    assert.ok(mechNames.includes('olm-blast-buttress'), 'Mechazilla OLM has the sloped concrete blast buttress');
+    assert.ok(mechNames.includes('olm-table-ring'), 'Mechazilla OLM has a hollow circular launch table ring');
+    assert.equal(mechNames.filter((name) => name === 'hold-down-clamp').length, 0, 'Mechazilla has zero Falcon clamps');
+    assert.equal(mechNames.filter((name) => name === 'hortonsphere').length, 0, 'Mechazilla has zero tank farm spheres');
+    assert.equal(mechNames.filter((name) => name === 'lightning-mast').length, 0, 'Mechazilla has zero lightning masts');
+    assert.equal(mechNames.filter((name) => name === 'tank-plinth').length, 0, 'Mechazilla has no tank farm plinths');
+    assert.equal(mech.userData.parts.clamps.length, 0, 'Mechazilla parts.clamps stay empty');
+    assert.equal(mech.userData.parts.tankFarm.children.length, 0, 'Mechazilla tank farm has no geometry');
+
+    const heavy = manager.getSiteGroup('launch-fh-fl');
+    const heavyNames = namesOf(heavy);
+    assert.ok(heavyNames.includes('fss-tower'), 'LC-39A heavy pad includes the FSS tower');
+    assert.ok(heavyNames.includes('crew-access-arm'), 'FSS includes the parked Crew Access Arm');
+    assert.ok(heavyNames.includes('white-room-bridge'), 'Crew Access Arm includes the white-room bridge');
+    const heavyParts = heavy.userData.parts;
+    assert.equal(heavyParts.fssTower.position.x, 19.5);
+    assert.equal(heavyParts.fssTower.position.z, -10.5);
+    assert.equal(heavyParts.clamps.length, 12, 'LC-39A heavy pad has 12 hold-down clamps');
+    assert.equal(heavyParts.mountRings.length, 3, 'LC-39A heavy pad has 3 booster mount rings');
+    assert.equal(heavyParts.strongback.position.x, 0, 'heavy strongback sits parallel behind all 3 cores');
+    assert.equal(heavyParts.strongback.position.z, -7.6);
+    const alignment = heavy.children.find((child) => child.name === 'heavy-pad-alignment');
+    assert.ok(alignment, 'heavy pad has an inner alignment group');
+    assert.ok(Math.abs(alignment.rotation.y + Math.PI / 2) < 1e-9, 'heavy pad inner frame rotates -90 deg');
+    assert.ok(heavyNames.includes('umbilical-cradle-arm'));
+    // Droneship retains full deck kit without studio-only ocean/radar ring in scenery.
+    const ship = manager.getSiteGroup('droneship-atlantic');
+    const shipNames = namesOf(ship);
+    assert.ok(!shipNames.includes('atlantic-ocean'), 'scenery droneship has no studio ocean disc');
+    assert.ok(!shipNames.includes('dynamic-stationing-radar'), 'scenery droneship has no Ground Control radar ring');
+    assert.equal(ship.userData.parts.blastWalls.length, 2, 'droneship has bow and stern blast walls');
+    assert.equal(ship.userData.parts.thrusters.length, 4, 'droneship has 4 azimuth thruster pods');
+    assert.equal(ship.userData.parts.wingRibs.length, 24, 'droneship has 12 wing-wall ribs per side');
+  } finally {
+    manager.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------
 // 5. Milestone M1 end-to-end: fleet handoff -> controller -> ignite -> quicksave -> quickload -> render.
 
 test('S22 M1 end-to-end: fleet handoff launches, quicksave/quickload is bit-identical and the engine renders NaN-free', () => {
@@ -491,9 +559,31 @@ test('S22 ZADS showcase: builds LC-39A, Pad 39A-H and Starbase Pad A in one scen
       stage.getBaseGroup(id).traverse((node) => { if (node.name) found.push(node.name); });
       return found;
     };
-    const lcNames = names('lc-39a');
+    const baseNodes = (id) => {
+      const found = [];
+      stage.getBaseGroup(id).traverse((node) => { found.push(node); });
+      return found;
+    };
+    const lcNodes = baseNodes('lc-39a');
+    const lcNames = lcNodes.map((node) => node.name).filter(Boolean);
     assert.ok(lcNames.includes('lightning-mast'), 'LC-39A has lightning masts');
     assert.ok(lcNames.includes('transporter-erector'), 'LC-39A has a strongback');
+    const lcStrongback = lcNodes.find((node) => node.name === 'transporter-erector');
+    assert.ok(Math.abs(lcStrongback.position.x + 6.1) < 1e-9, 'LC-39A normal strongback stays at x = -6.1');
+
+    const padNodes = baseNodes('pad-39a-h');
+    const padNames = padNodes.map((node) => node.name).filter(Boolean);
+    assert.ok(padNames.includes('fss-tower'), 'Pad 39A-H includes the LC-39A Fixed Service Structure');
+    const heavyStrongback = padNodes.find((node) => node.name === 'transporter-erector');
+    assert.ok(heavyStrongback, 'Pad 39A-H has a transporter-erector strongback');
+    assert.ok(Math.abs(heavyStrongback.position.x) < 1, `heavy strongback is parallel to the core line (x=${heavyStrongback.position.x})`);
+    assert.ok(heavyStrongback.position.z < -5, `heavy strongback sits behind all 3 cores (z=${heavyStrongback.position.z})`);
+    assert.ok(
+      padNodes.filter((node) => node.name === 'umbilical-cradle-arm').some((node) => node.position.z > 0),
+      'heavy strongback umbilical arms reach +Z toward the centre core',
+    );
+    assert.equal(padNames.filter((name) => name === 'hold-down-clamp').length, 12, 'Pad 39A-H has 12 heavy clamps (4 per core)');
+    assert.equal(padNames.filter((name) => name === 'heavy-mount-ring').length, 3, 'Pad 39A-H has 3 booster mount rings');
     const sbNames = names('starbase-a');
     for (const name of ['orbital-launch-mount', 'super-heavy-booster', 'starship-upper-stage', 'mechazilla-tower', 'starship-aft-flap']) {
       assert.ok(sbNames.includes(name), `Starbase Pad A has ${name}`);
@@ -751,6 +841,7 @@ test('S22 ZADS Ground Control store: presets, dynamic ASDS placement, persistenc
     assert.equal(store.storageKey, SITES_STORAGE_KEY);
     const baseCount = store.listSites().length;
     const strong = store.createSiteFromPreset('strongbackPad');
+    const heavy = store.createSiteFromPreset('heavyStrongbackPad');
     const mech = store.createSiteFromPreset('mechazillaPad');
     const lz = store.createSiteFromPreset('landingZone');
     const ship = store.createSiteFromPreset('droneship');
@@ -759,6 +850,13 @@ test('S22 ZADS Ground Control store: presets, dynamic ASDS placement, persistenc
     assert.equal(strong.type, 'launchPad');
     assert.equal(strong.padStyle, 'strongback');
     assert.equal(strong.custom, true);
+    assert.ok(heavy.id.startsWith('heavy-pad-'), `heavy id ${heavy.id}`);
+    assert.equal(heavy.padStyle, 'heavy-strongback');
+    assert.deepEqual([...heavy.parts], ['tower', 'fssTower', 'strongback', 'clamps', 'flameTrench']);
+    assert.deepEqual([...heavy.compatibleVehicles], ['fh', 'f9b5']);
+    assert.equal(heavy.alt, 5);
+    assert.equal(heavy.heading, 90);
+    assert.equal(heavy.contactAltM, 4.5);
     assert.ok(mech.id.startsWith('mechazilla-'), `mechazilla id ${mech.id}`);
     assert.equal(mech.padStyle, 'mechazilla');
     assert.ok(mech.parts.includes('catchTower') && mech.parts.includes('catchArms'));
@@ -770,7 +868,7 @@ test('S22 ZADS Ground Control store: presets, dynamic ASDS placement, persistenc
     assert.equal(ship.oceanAreaId, baseData.oceanAreas[0].id);
     assert.ok(Math.abs(ship.lat - baseData.oceanAreas[0].lat) < 1e-9, 'dynamic ship spawns at zone center lat');
     assert.ok(Math.abs(ship.lon - baseData.oceanAreas[0].lon) < 1e-9, 'dynamic ship spawns at zone center lon');
-    assert.equal(store.listSites('launchPad').length, 5, '3 shipped pads + strongback + mechazilla');
+    assert.equal(store.listSites('launchPad').length, 7, '4 shipped pads + strongback + heavy + mechazilla');
     assert.equal(store.listSites('droneship').length, 2, 'shipped ship + new ASDS');
 
     // Dynamic smart placement: coords outside every ocean area snap to the selected zone center.
@@ -790,15 +888,16 @@ test('S22 ZADS Ground Control store: presets, dynamic ASDS placement, persistenc
     // Persisted storage reloads through loadSitesData and passes createSitesRegistry.
     assert.equal(backing.has(SITES_STORAGE_KEY), true);
     const loaded = loadSitesData(baseData, storage);
-    assert.equal(loaded.sites.length, baseCount + 5);
+    assert.equal(loaded.sites.length, baseCount + 6);
     const reg = createSitesRegistry(loaded);
     assert.equal(reg.get(mech.id).padStyle, 'mechazilla');
     assert.equal(reg.get(strong.id).padStyle, 'strongback');
+    assert.equal(reg.get(heavy.id).padStyle, 'heavy-strongback');
     assert.equal(reg.get(lz.id).type, 'landingZone');
     assert.equal(reg.get(ship.id).positionMode, 'dynamic');
     assert.equal(reg.get(snapped.id).oceanAreaId, area.id);
     assert.equal(reg.get(snapped.id).positionMode, 'dynamic');
-    assert.ok(events.length >= 5, 'store notifies subscribers on mutations');
+    assert.ok(events.length >= 6, 'store notifies subscribers on mutations');
 
     // Corrupt or invalid override storage falls back safely to the shipped defaults.
     backing.set(SITES_STORAGE_KEY, '{not valid json');
@@ -818,10 +917,12 @@ test('S22 ZADS Ground Control store: presets, dynamic ASDS placement, persistenc
 
     // Last launch pad deletion is protected.
     store.deleteSite(strong.id);
+    store.deleteSite(heavy.id);
     store.deleteSite('launch-fh-fl');
+    store.deleteSite('launch-f9-fl');
     store.deleteSite('launch-starship-tx');
     store.deleteSite(mech.id);
-    assert.throws(() => store.deleteSite('launch-f9-fl'), /last launch pad/);
+    assert.throws(() => store.deleteSite('launch-f9-ca'), /last launch pad/);
     assert.equal(store.listSites('launchPad').length, 1);
 
     // JSON export/import round-trips and rejects invalid payloads.
@@ -862,6 +963,14 @@ test('S22 ZADS Ground Control 3D stage: strongback, Mechazilla, LZ and dynamic A
         parts: ['tower', 'strongback', 'clamps', 'flameTrench'], compatibleVehicles: ['f9b5'],
       },
       assetType: 'strongback', padStyle: 'strongback', positionMode: 'fixed', dynamic: false,
+    },
+    {
+      entry: {
+        id: 'pad-heavy', name: 'LC-39A Heavy', type: 'launchPad', padStyle: 'heavy-strongback',
+        lat: 28.608, lon: -80.604, alt: 5, heading: 90,
+        parts: ['tower', 'fssTower', 'strongback', 'clamps', 'flameTrench'], compatibleVehicles: ['fh', 'f9b5'],
+      },
+      assetType: 'heavy-strongback', padStyle: 'heavy-strongback', positionMode: 'fixed', dynamic: false,
     },
     {
       entry: {
@@ -915,6 +1024,24 @@ test('S22 ZADS Ground Control 3D stage: strongback, Mechazilla, LZ and dynamic A
       );
       assert.equal(state.wireframe, false);
       assert.equal(state.autoSpin, false);
+
+      const sceneNames = [];
+      stage.scene.traverse?.((node) => { if (node?.name) sceneNames.push(node.name); });
+      if (sample.entry.id === 'pad-mech') {
+        assert.ok(sceneNames.includes('olm-blast-buttress'), 'Mechazilla OLM has the concrete blast buttress');
+        assert.equal(sceneNames.filter((name) => name === 'hold-down-clamp').length, 0, 'Mechazilla has zero Falcon clamps');
+        assert.equal(sceneNames.filter((name) => name === 'hortonsphere').length, 0, 'Mechazilla has zero tank farm spheres');
+        assert.equal(sceneNames.filter((name) => name === 'lightning-mast').length, 0, 'Mechazilla has zero lightning masts');
+      } else if (sample.entry.id === 'pad-heavy') {
+        assert.ok(sceneNames.includes('fss-tower'), 'LC-39A heavy pad includes the FSS tower');
+        assert.equal(sceneNames.filter((name) => name === 'hold-down-clamp').length, 12, 'heavy pad has 12 clamps');
+      } else if (sample.entry.id === 'lz-test') {
+        assert.ok(sceneNames.includes('lz-blast-berm'), 'LZ has the 7-segment concrete blast berm');
+        assert.ok(sceneNames.includes('lz-telemetry-shelter'), 'LZ has the telemetry shelter');
+        assert.ok(sceneNames.includes('lz-target-ring'), 'LZ has the painted target ring');
+      } else if (sample.entry.id === 'pad-strong') {
+        assert.ok(sceneNames.includes('hortonsphere'), 'strongback pad includes the Hortonsphere tank farm');
+      }
     }
 
     // Controls update state cleanly and invalid modes are ignored.
@@ -992,19 +1119,28 @@ test('S22 ZADS Ground Control UI shell: mounts 4 tabs, creates presets, persists
     const baseShips = store.listSites('droneship').length;
     const baseZones = store.listOceanAreas().length;
 
-    // Strongback + Mechazilla quick-create presets.
+    // Strongback + LC-39A heavy + Mechazilla quick-create presets.
     buttonByText('+ Falcon Strongback Pad').click();
     assert.equal(store.listSites('launchPad').length, basePads + 1, 'strongback pad created');
     const strong = store.listSites('launchPad').at(-1);
     assert.equal(strong.padStyle, 'strongback');
     assert.equal(strong.custom, true);
+    buttonByText('+ LC-39A Heavy Pad').click();
+    assert.equal(store.listSites('launchPad').length, basePads + 2, 'LC-39A heavy pad created');
+    const heavy = store.listSites('launchPad').at(-1);
+    assert.equal(heavy.padStyle, 'heavy-strongback');
+    assert.ok(heavy.parts.includes('fssTower'));
+    assert.equal(shell.getState().selection.launchPads, heavy.id, 'new heavy preset becomes selected');
+    assert.equal(shell.padStage.getState().assetType, 'heavy-strongback', '3D stage builds the LC-39A heavy pad');
+    assert.ok(root.textContent.includes('LC-39A Heavy Pad'), 'heavy pad label rendered');
+    assert.ok(root.textContent.includes('LC-39A Heavy Strongback'), 'padStyle option rendered');
     buttonByText('+ Mechazilla Catch Tower').click();
-    assert.equal(store.listSites('launchPad').length, basePads + 2, 'mechazilla tower created');
+    assert.equal(store.listSites('launchPad').length, basePads + 3, 'mechazilla tower created');
     const mech = store.listSites('launchPad').at(-1);
     assert.equal(mech.padStyle, 'mechazilla');
     assert.ok(mech.parts.includes('catchArms'));
     assert.equal(shell.getState().selection.launchPads, mech.id, 'new preset becomes selected');
-    assert.equal(root.querySelectorAll('.bases-item').length, basePads + 2, 'all pads listed');
+    assert.equal(root.querySelectorAll('.bases-item').length, basePads + 3, 'all pads listed');
     assert.equal(shell.padStage.getState().assetType, 'mechazilla', '3D stage follows selected pad');
     assert.ok(root.querySelectorAll('.bases-field-caption').some((node) => node.textContent.includes('contact plane')), 'contact height helper caption rendered');
     assert.ok(root.textContent.includes('Contact / Catch Height'), 'contact height input rendered');
@@ -1076,7 +1212,8 @@ test('S22 ZADS contactAltM SSOT: defaults, contactElevationM, round-trip persist
   const baseData = JSON.parse(readFileSync(new URL('../../data/sites.json', import.meta.url), 'utf8'));
   const baseReg = createSitesRegistry(baseData);
   assert.equal(baseReg.get('launch-f9-fl').contactAltM, 4.5, 'strongback default contactAltM 4.5 m');
-  assert.equal(baseReg.get('launch-fh-fl').contactAltM, 4.5, 'strongback FH default contactAltM 4.5 m');
+  assert.equal(baseReg.get('launch-f9-ca').contactAltM, 4.5, 'SLC-4E strongback default contactAltM 4.5 m');
+  assert.equal(baseReg.get('launch-fh-fl').contactAltM, 4.5, 'heavy-strongback FH default contactAltM 4.5 m');
   assert.equal(baseReg.get('launch-starship-tx').contactAltM, 82.0, 'mechazilla default contactAltM 82.0 m');
   assert.equal(baseReg.get('lz-fl-1').contactAltM, 0.5, 'landing zone default contactAltM 0.5 m');
   assert.equal(baseReg.get('droneship-atlantic').contactAltM, 6.0, 'droneship default contactAltM 6.0 m');
@@ -1096,10 +1233,12 @@ test('S22 ZADS contactAltM SSOT: defaults, contactElevationM, round-trip persist
   };
   const store = createGroundStore({ baseData, storage });
   const strong = store.createSiteFromPreset('strongbackPad');
+  const heavy = store.createSiteFromPreset('heavyStrongbackPad');
   const mech = store.createSiteFromPreset('mechazillaPad');
   const lz = store.createSiteFromPreset('landingZone');
   const ship = store.createSiteFromPreset('droneship');
   assert.equal(strong.contactAltM, 4.5);
+  assert.equal(heavy.contactAltM, 4.5);
   assert.equal(mech.contactAltM, 82.0);
   assert.equal(lz.contactAltM, 0.5);
   assert.equal(ship.contactAltM, 6.0);

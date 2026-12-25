@@ -22,10 +22,11 @@
  */
 
 import { EARTH } from '../config/constants.js';
+import { GROUND_ASSET_BUILDERS } from './ground-assets.js';
 
 export const PAD_LIGHT_MODES = Object.freeze(['studio', 'bright', 'night', 'dim']);
 export const PAD_VIEW_MODES = Object.freeze(['asset', 'earth']);
-export const PAD_ASSET_TYPES = Object.freeze(['strongback', 'mechazilla', 'landingZone', 'droneship']);
+export const PAD_ASSET_TYPES = Object.freeze(['strongback', 'heavy-strongback', 'mechazilla', 'landingZone', 'droneship']);
 
 const TWO_PI = Math.PI * 2;
 const CYAN = 0x35d6ff;
@@ -60,6 +61,7 @@ const LIGHT_PRESETS = Object.freeze({
 
 const DEFAULT_CONTACT_ALT_M = Object.freeze({
   strongback: 4.5,
+  'heavy-strongback': 4.5,
   mechazilla: 82.0,
   landingZone: 0.5,
   droneship: 6.0,
@@ -67,6 +69,7 @@ const DEFAULT_CONTACT_ALT_M = Object.freeze({
 
 const CAMERA_PRESETS = Object.freeze({
   strongback: Object.freeze({ theta: 0.68, phi: 1.16, radius: 150, targetX: 0, targetY: 22, targetZ: 0, compassRadius: 54 }),
+  'heavy-strongback': Object.freeze({ theta: 0.72, phi: 1.15, radius: 205, targetX: 2, targetY: 28, targetZ: 0, compassRadius: 62 }),
   mechazilla: Object.freeze({ theta: 0.62, phi: 1.14, radius: 232, targetX: -5, targetY: 48, targetZ: 0, compassRadius: 68 }),
   landingZone: Object.freeze({ theta: 0.72, phi: 1.1, radius: 108, targetX: 0, targetY: 6, targetZ: 0, compassRadius: 38 }),
   droneship: Object.freeze({ theta: 0.74, phi: 1.12, radius: 172, targetX: 0, targetY: 5, targetZ: 0, compassRadius: 64 }),
@@ -116,9 +119,13 @@ function normalizeSiteEntry(siteEntry) {
   if (!siteEntry || typeof siteEntry !== 'object') return null;
   const type = typeof siteEntry.type === 'string' ? siteEntry.type : '';
   const parts = Array.isArray(siteEntry.parts) ? siteEntry.parts : [];
+  const vehicles = Array.isArray(siteEntry.compatibleVehicles) ? siteEntry.compatibleVehicles : [];
   const inferredMechazilla = parts.includes('catchArms') || parts.includes('catchTower');
+  const inferredHeavy = parts.includes('fssTower') || (vehicles.includes('fh') && !parts.includes('catchTower'));
   let padStyle = siteEntry.padStyle ?? null;
-  if (type === 'launchPad' && !padStyle) padStyle = inferredMechazilla ? 'mechazilla' : 'strongback';
+  if (type === 'launchPad' && !padStyle) {
+    padStyle = inferredMechazilla ? 'mechazilla' : (inferredHeavy ? 'heavy-strongback' : 'strongback');
+  }
   const isBuilt = Boolean(siteEntry.frame);
   let headingRad = 0;
   if (isBuilt) {
@@ -130,10 +137,14 @@ function normalizeSiteEntry(siteEntry) {
   }
   const positionMode = siteEntry.positionMode ?? (type === 'droneship' ? 'dynamic' : 'fixed');
   let assetType = 'strongback';
-  if (type === 'launchPad') assetType = padStyle === 'mechazilla' ? 'mechazilla' : 'strongback';
-  else if (type === 'landingZone') assetType = 'landingZone';
+  if (type === 'launchPad') {
+    assetType = padStyle === 'mechazilla'
+      ? 'mechazilla'
+      : (padStyle === 'heavy-strongback' ? 'heavy-strongback' : 'strongback');
+  } else if (type === 'landingZone') assetType = 'landingZone';
   else if (type === 'droneship') assetType = 'droneship';
   else if (padStyle === 'mechazilla') assetType = 'mechazilla';
+  else if (padStyle === 'heavy-strongback') assetType = 'heavy-strongback';
   const defaultContactAltM = DEFAULT_CONTACT_ALT_M[assetType] ?? 0;
   const contactAltM = isNum(siteEntry.contactAltM) && siteEntry.contactAltM >= 0
     ? siteEntry.contactAltM
@@ -344,56 +355,12 @@ export function createPadStage({
     return addMesh(parent, new THREE.LatheGeometry(points, 64), material, x, y, z, name);
   };
 
-  function createPalette() {
-    const s = (color, roughness = 0.78, metalness = 0.12, extra = {}) => stdMat({ color, roughness, metalness, ...extra });
-    const b = (color, extra = {}) => basicMat({ color, ...extra });
-    const doubleSide = THREE.DoubleSide !== undefined ? THREE.DoubleSide : undefined;
-    return {
-      apron: s(0x6e737a, 0.9, 0.08),
-      apronRim: s(0x4e545c, 0.92, 0.08),
-      concrete: s(0x7d8288, 0.92, 0.04),
-      concreteDark: s(0x4c5056, 0.94, 0.05),
-      concreteWedge: s(0x747980, 0.93, 0.04, doubleSide !== undefined ? { side: doubleSide } : {}),
-      trench: s(0x191d22, 0.95, 0.05),
-      steel: s(0xc9d2dc, 0.44, 0.62),
-      steelRaw: s(0x8d99a6, 0.5, 0.58),
-      steelWarm: s(0xbfc9d4, 0.48, 0.55),
-      steelDark: s(0x4a525c, 0.55, 0.5),
-      white: s(0xeef3f7, 0.5, 0.15),
-      whitePaint: s(0xe9eef3, 0.82, 0.05),
-      darkPaint: s(0x222830, 0.9, 0.05),
-      hazard: s(0xf5a623, 0.62, 0.15),
-      hazardDark: s(0x14171c, 0.68, 0.15),
-      deck: s(0x2a3037, 0.72, 0.35),
-      hull: s(0x1b232c, 0.62, 0.42),
-      hullDeep: s(0x10161c, 0.7, 0.35),
-      antifouling: s(0x6b2622, 0.82, 0.2),
-      wingWhite: s(0xd9dfe4, 0.6, 0.22),
-      container: s(0xd7dde2, 0.68, 0.22),
-      containerDark: s(0x3b4652, 0.7, 0.25),
-      ocean: s(0x0a2a46, 0.28, 0.22, { transparent: true, opacity: 0.95 }),
-      oceanDeep: s(0x06182b, 0.36, 0.16),
-      light: b(0xdff4ff),
-      beacon: b(0xff4a3d),
-      amberLight: b(0xffc857),
-      cyan: b(CYAN, { transparent: true, opacity: 0.75, side: doubleSide }),
-      cyanSoft: b(CYAN, { transparent: true, opacity: 0.4, side: doubleSide }),
-      ripple: b(CYAN, { transparent: true, opacity: 0.16, side: doubleSide }),
-      radar: b(CYAN, { transparent: true, opacity: 0.5, side: doubleSide }),
-      radarOuter: b(CYAN, { transparent: true, opacity: 0.24, side: doubleSide }),
-      radarTick: b(0xa9ecff, { transparent: true, opacity: 0.72, side: doubleSide }),
-    };
-  }
-
-  let buildPalette = null;
-
   function addSiteFloodlight(parent, {
     x = 0, y = 0, z = 0, aimX = 0, aimY = 0, aimZ = 0,
     color = 0xfff1d6, intensity = 520, distance = 150, angle = 0.78,
     castShadow = false, bulbRadius = 0.52,
   } = {}) {
-    const palette = buildPalette;
-    const steel = palette?.steelDark ?? stdMat({ color: 0x4a525c, roughness: 0.55, metalness: 0.5 });
+    const steel = stdMat({ color: 0x4a525c, roughness: 0.55, metalness: 0.5 });
     const housing = box(
       parent, bulbRadius * 2.8, bulbRadius * 1.5, bulbRadius * 1.9, steel,
       x, y, z, 'floodlight-housing',
@@ -486,805 +453,6 @@ export function createPadStage({
         if ('visible' in fixture.light) fixture.light.visible = scale > 0.02;
       }
     }
-  }
-
-  /* ── ground asset builders ───────────────────────────────────────────── */
-
-  function wedgeGeometry(width, height, depth) {
-    const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array([
-      // front triangle (z = -depth/2)
-      0, 0, -depth / 2, width, 0, -depth / 2, 0, height, -depth / 2,
-      // back triangle (z = +depth/2) reversed winding
-      0, 0, depth / 2, 0, height, depth / 2, width, 0, depth / 2,
-      // bottom quad
-      0, 0, -depth / 2, 0, 0, depth / 2, width, 0, depth / 2,
-      0, 0, -depth / 2, width, 0, depth / 2, width, 0, -depth / 2,
-      // vertical back quad (x = 0)
-      0, 0, -depth / 2, 0, height, -depth / 2, 0, height, depth / 2,
-      0, 0, -depth / 2, 0, height, depth / 2, 0, 0, depth / 2,
-      // sloped face
-      0, height, -depth / 2, 0, height, depth / 2, width, 0, depth / 2,
-      0, height, -depth / 2, width, 0, depth / 2, width, 0, -depth / 2,
-    ]);
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    if (typeof geometry.computeVertexNormals === 'function') geometry.computeVertexNormals();
-    return geometry;
-  }
-
-  function buildStrongbackPad(palette) {
-    const group = new THREE.Group();
-    group.name = 'ground-strongback-pad';
-
-    // Concrete apron + flame trench.
-    cyl(group, 42.4, 42.4, 0.34, 56, palette.apronRim, 0, -0.26, 0, 'apron-rim');
-    cyl(group, 42, 42, 0.5, 56, palette.apron, 0, -0.25, 0, 'launch-apron');
-    box(group, 7.5, 0.14, 30, palette.trench, 0, 0.09, 22, 'flame-trench');
-    box(group, 1.2, 1.5, 30, palette.concreteDark, -4.35, 0.75, 22, 'flame-trench-wall');
-    box(group, 1.2, 1.5, 30, palette.concreteDark, 4.35, 0.75, 22, 'flame-trench-wall');
-
-    // Raised steel launch pedestal + 4 hold-down clamps.
-    box(group, 16.4, 0.5, 16.4, palette.concreteDark, 0, 0.25, 0, 'pedestal-plinth');
-    box(group, 13, 4.2, 13, palette.concrete, 0, 2.1, 0, 'launch-pedestal');
-    box(group, 8.2, 0.5, 8.2, palette.steelDark, 0, 4.35, 0, 'mount-ring');
-    const clamps = [];
-    for (let k = 0; k < 4; k += 1) {
-      const angle = Math.PI / 4 + (Math.PI / 2) * k;
-      const clamp = box(
-        group, 1.1, 1.15, 1.5, palette.steelDark,
-        Math.cos(angle) * 3.35, 4.55, Math.sin(angle) * 3.35, 'hold-down-clamp',
-      );
-      clamp.rotation.y = -angle;
-      clamps.push(clamp);
-    }
-
-    // Open steel lattice Transporter-Erector strongback tower.
-    const tower = new THREE.Group();
-    tower.name = 'strongback-tower';
-    tower.position.set(-6.1, 0, 0);
-    const height = 62;
-    const hx = 1.15;
-    const hz = 1.15;
-    const levels = 10;
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        box(tower, 0.34, height, 0.34, palette.steel, sx * hx, height / 2, sz * hz, 'strongback-rail');
-      }
-    }
-    const bay = height / levels;
-    for (let level = 0; level <= levels; level += 1) {
-      const y = Math.min(height, level * bay);
-      for (const sz of [-1, 1]) {
-        box(tower, hx * 2, 0.2, 0.2, palette.steelWarm, 0, y, sz * hz, 'strongback-rung');
-      }
-      for (const sx of [-1, 1]) {
-        box(tower, 0.2, 0.2, hz * 2, palette.steelWarm, sx * hx, y, 0, 'strongback-rung');
-      }
-    }
-    for (let bayIndex = 0; bayIndex < levels; bayIndex += 1) {
-      const y0 = bayIndex * bay;
-      const y1 = (bayIndex + 1) * bay;
-      const flip = bayIndex % 2 === 0 ? 1 : -1;
-      for (const sz of [-1, 1]) {
-        strut(tower, -flip * hx, y0, sz * hz, flip * hx, y1, sz * hz, 0.17, palette.steelWarm, 'strongback-brace');
-      }
-      const side = bayIndex % 2 === 0 ? 1 : -1;
-      strut(tower, side * hx, y0, -hz, side * hx, y1, hz, 0.17, palette.steelWarm, 'strongback-brace');
-    }
-    box(tower, 3.4, 0.5, 0.6, palette.steel, hx + 1.2, height * 0.86, 0, 'umbilical-arm');
-    box(tower, 2.2, 0.5, 0.6, palette.steelDark, hx + 1.0, height * 0.7, 0, 'umbilical-arm');
-    box(tower, hx * 2 + 1.4, 1.2, hz * 2 + 1.4, palette.steelDark, 0, 0.6, 0, 'strongback-base');
-    group.add(tower);
-
-    // Four corner lightning protection masts with beacons.
-    const masts = [];
-    for (let k = 0; k < 4; k += 1) {
-      const angle = Math.PI / 4 + (Math.PI / 2) * k;
-      const x = Math.cos(angle) * 30;
-      const z = Math.sin(angle) * 30;
-      box(group, 2.2, 1.4, 2.2, palette.concreteDark, x, 0.7, z, 'mast-plinth');
-      const mast = cyl(group, 0.3, 0.55, 70, 8, palette.steelWarm, x, 35, z, 'lightning-mast');
-      box(group, 2.6, 0.22, 0.22, palette.steelWarm, x, 60.2, z, 'mast-crossarm');
-      const beacon = sphere(group, 0.5, palette.beacon, x, 70.35, z, 'mast-beacon');
-      const light = box(group, 1.1, 0.42, 0.62, palette.light, x * 0.94, 43.4, z * 0.94, 'pad-light');
-      light.rotation.y = -angle;
-      masts.push({ x, z, mast, beacon, light });
-    }
-
-    // Twin white LOX/RP-1 Hortonspheres on support legs.
-    const tankFarm = new THREE.Group();
-    tankFarm.name = 'tank-farm';
-    tankFarm.position.set(-29, 0, 0);
-    for (const zOff of [-7, 7]) {
-      box(tankFarm, 6.8, 0.35, 6.8, palette.concreteDark, 0, 0.18, zOff, 'tank-plinth');
-      sphere(tankFarm, 3.1, palette.white, 0, 6.2, zOff, 'hortonsphere');
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          cyl(tankFarm, 0.26, 0.32, 6.2, 8, palette.steelDark, sx * 2.0, 3.1, zOff + sz * 2.0, 'tank-leg');
-        }
-      }
-    }
-    group.add(tankFarm);
-
-    for (const sx of [-1, 1]) {
-      box(group, 0.35, 4.6, 0.35, palette.steelDark, sx * 35, 2.3, 18, 'pad-light-pole');
-      box(group, 1.5, 0.4, 0.75, palette.light, sx * 35, 4.7, 17.7, 'pad-light');
-    }
-
-    // Real cast-shadow floodlights: 4 corner mast banks aimed at the pedestal (2 cast shadows)
-    // + 2 low-level apron spots aimed at the hold-down clamps + 2 strongback work lamps.
-    for (let k = 0; k < masts.length; k += 1) {
-      const { x, z } = masts[k];
-      addSiteFloodlight(group, {
-        x: x * 0.98, y: 32.5, z: z * 0.98,
-        aimX: 0, aimY: 14, aimZ: 0,
-        color: 0xfff1d6, intensity: 560, distance: 165, angle: 0.8,
-        castShadow: k < 2, bulbRadius: 0.56,
-      });
-    }
-    for (const sx of [-1, 1]) {
-      addSiteFloodlight(group, {
-        x: sx * 35, y: 4.75, z: 17.7,
-        aimX: 0, aimY: 4.5, aimZ: 0,
-        color: 0xfff1d6, intensity: 320, distance: 110, angle: 0.9,
-        castShadow: false, bulbRadius: 0.42,
-      });
-      addSiteFloodlight(group, {
-        x: -6.1 + sx * 1.6, y: 30, z: 1.8,
-        aimX: -6.1, aimY: 20, aimZ: 0,
-        color: 0xe6f2ff, intensity: 220, distance: 90, angle: 0.85,
-        castShadow: false, bulbRadius: 0.34,
-      });
-    }
-
-    group.userData = {
-      assetType: 'strongback',
-      parts: { apron: group.children[1], pedestal: group.children[4], clamps, strongback: tower, masts, tankFarm },
-    };
-    return { group, assetType: 'strongback', animation: null };
-  }
-
-  function buildMechazillaPad(palette, contactAltM = 82.0) {
-    const group = new THREE.Group();
-    group.name = 'ground-mechazilla-pad';
-
-    // Concrete apron.
-    cyl(group, 42.4, 42.4, 0.34, 56, palette.apronRim, 0, -0.26, 0, 'apron-rim');
-    cyl(group, 42, 42, 0.5, 56, palette.apron, 0, -0.25, 0, 'launch-apron');
-
-    // Pad 2 concrete-arch Orbital Launch Mount (OLM) with open flame trench.
-    const olm = new THREE.Group();
-    olm.name = 'orbital-launch-mount';
-    for (const side of [-1, 1]) {
-      box(olm, 4.6, 17.5, 15, palette.concrete, side * 8.8, 8.75, 0, 'olm-arch-pier');
-      box(olm, 6.2, 5.0, 16, palette.concreteDark, side * 8.8, 2.5, 0, 'olm-arch-pier-footing');
-    }
-    addMesh(olm, wedgeGeometry(7.2, 14.2, 15), palette.concreteWedge, 11.0, 0, 0, 'olm-blast-buttress');
-    box(olm, 6.4, 4.7, 15, palette.concrete, -7.8, 17.15, 0, 'olm-bridge-deck');
-    box(olm, 6.4, 4.7, 15, palette.concrete, 7.8, 17.15, 0, 'olm-bridge-deck');
-    box(olm, 9.2, 4.7, 2.9, palette.concrete, 0, 17.15, -6.05, 'olm-bridge-deck');
-    box(olm, 9.2, 4.7, 2.9, palette.concrete, 0, 17.15, 6.05, 'olm-bridge-deck');
-    box(olm, 9.2, 3.8, 9.2, palette.trench, 0, 16.8, 0, 'olm-flame-trench-interior');
-    cyl(olm, 4.58, 4.58, 0.34, 40, palette.steelDark, 0, 19.24, 0, 'olm-blast-shield');
-    cyl(olm, 4.55, 4.55, 1.6, 48, palette.steelDark, 0, 19.0, 0, 'olm-table-inner-collar', { openEnded: true });
-    latheRing(olm, 4.55, 5.4, 1.6, palette.steelWarm, 0, 18.2, 0, 'olm-table-ring');
-    const clamps = [];
-    for (let k = 0; k < 4; k += 1) {
-      const angle = Math.PI / 4 + (Math.PI / 2) * k;
-      const clamp = box(
-        olm, 1.1, 1.15, 1.5, palette.steelDark,
-        Math.cos(angle) * 4.95, 18.75, Math.sin(angle) * 4.95, 'hold-down-clamp',
-      );
-      clamp.rotation.y = -angle;
-      clamps.push(clamp);
-    }
-    group.add(olm);
-
-    // 16-bay lattice Mechazilla catch tower with base bunker & crane penthouse.
-    const towerX = -22.5;
-    const towerZ = 0;
-    const towerHalf = 4.3;
-    const tower = new THREE.Group();
-    tower.name = 'mechazilla-tower';
-    box(tower, 14, 11, 14, palette.concrete, towerX, 5.5, towerZ, 'tower-bunker-lower');
-    box(tower, 11, 4.5, 11, palette.concreteDark, towerX, 13.25, towerZ, 'tower-bunker-plinth');
-    for (const bayZ of [-2.8, 2.8]) {
-      box(tower, 0.28, 5.4, 2.4, palette.trench, towerX + 7.02, 4.3, towerZ + bayZ, 'tower-bunker-bay');
-    }
-    box(tower, 0.28, 2.7, 2.0, palette.trench, towerX + 5.52, 13.0, towerZ, 'tower-bunker-door');
-    box(tower, 2.6, 5.0, 0.28, palette.trench, towerX, 4.4, towerZ + 7.02, 'tower-bunker-bay');
-
-    const towerBaseY = 15.5;
-    const towerTopY = 106;
-    const columnHeight = towerTopY - towerBaseY;
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        box(
-          tower, 1.32, columnHeight, 1.32, palette.steelRaw,
-          towerX + sx * towerHalf, towerBaseY + columnHeight / 2, towerZ + sz * towerHalf, 'tower-column',
-        );
-      }
-    }
-    for (const sz of [-1, 1]) {
-      box(
-        tower, 0.44, columnHeight - 10, 0.46, palette.steel,
-        towerX + towerHalf + 0.78, towerBaseY + (columnHeight - 10) / 2, towerZ + sz * (towerHalf - 0.15), 'tower-guide-rail',
-      );
-    }
-    box(tower, 2.4, columnHeight - 4, 3.6, palette.steelDark, towerX - towerHalf - 1.2, towerBaseY + (columnHeight - 4) / 2, towerZ, 'tower-stair-core');
-
-    const towerLevels = 16;
-    const levelHeight = (towerTopY - towerBaseY) / towerLevels;
-    for (let level = 0; level <= towerLevels; level += 1) {
-      const y = towerBaseY + level * levelHeight;
-      for (const sz of [-1, 1]) {
-        box(tower, towerHalf * 2, 0.46, 0.46, palette.steelWarm, towerX, y, towerZ + sz * towerHalf, 'tower-frame');
-      }
-      for (const sx of [-1, 1]) {
-        box(tower, 0.46, 0.46, towerHalf * 2, palette.steelWarm, towerX + sx * towerHalf, y, towerZ, 'tower-frame');
-      }
-    }
-    for (let bayIndex = 0; bayIndex < towerLevels; bayIndex += 1) {
-      const y0 = towerBaseY + bayIndex * levelHeight;
-      const y1 = y0 + levelHeight;
-      for (const sz of [-1, 1]) {
-        strut(tower, towerX - towerHalf, y0, towerZ + sz * towerHalf, towerX + towerHalf, y1, towerZ + sz * towerHalf, 0.28, palette.steelWarm, 'tower-brace');
-        strut(tower, towerX + towerHalf, y0, towerZ + sz * towerHalf, towerX - towerHalf, y1, towerZ + sz * towerHalf, 0.28, palette.steelWarm, 'tower-brace');
-      }
-      for (const sx of [-1, 1]) {
-        strut(tower, towerX + sx * towerHalf, y0, towerZ - towerHalf, towerX + sx * towerHalf, y1, towerZ + towerHalf, 0.28, palette.steelWarm, 'tower-brace');
-        strut(tower, towerX + sx * towerHalf, y0, towerZ + towerHalf, towerX + sx * towerHalf, y1, towerZ - towerHalf, 0.28, palette.steelWarm, 'tower-brace');
-      }
-      if (bayIndex % 2 === 1) {
-        const ym = (y0 + y1) / 2;
-        for (const sx of [-1, 1]) {
-          box(tower, 0.28, levelHeight, 0.28, palette.steelWarm, towerX + sx * towerHalf, ym, towerZ, 'tower-k-brace');
-          strut(tower, towerX + sx * towerHalf, y0, towerZ - towerHalf, towerX + sx * towerHalf, ym, towerZ, 0.20, palette.steelWarm, 'tower-k-brace');
-          strut(tower, towerX + sx * towerHalf, y0, towerZ + towerHalf, towerX + sx * towerHalf, ym, towerZ, 0.20, palette.steelWarm, 'tower-k-brace');
-        }
-      }
-    }
-    // Top crane penthouse, sheave overhang, cool window and lightning rod.
-    box(tower, 11.2, 7.5, 11.2, palette.steelRaw, towerX, 109.75, towerZ, 'tower-penthouse');
-    box(tower, 13, 1.1, 12, palette.steelDark, towerX + 1.1, 113.3, towerZ, 'tower-penthouse-overhang');
-    box(tower, 2.2, 3.2, 9.2, palette.steelDark, towerX + towerHalf + 1.7, 108.4, towerZ, 'tower-sheave-box');
-    box(tower, 0.28, 1.1, 4.8, palette.light, towerX + 5.62, 110.1, towerZ, 'tower-penthouse-window');
-    const rodBaseY = 113.6;
-    cyl(tower, 0.22, 0.32, 22, 8, palette.steelWarm, towerX + 3.8, rodBaseY + 11, towerZ + 3.8, 'tower-lightning-rod');
-    sphere(tower, 0.55, palette.beacon, towerX + 3.8, rodBaseY + 22.3, towerZ + 3.8, 'tower-beacon');
-    for (const y of [32, 56, 78, 100]) {
-      box(tower, 0.8, 0.35, 0.5, palette.light, towerX + towerHalf + 0.62, y, towerZ, 'tower-light');
-    }
-    group.add(tower);
-
-    // Open skeletal carriage with twin tapered 3D box-truss chopstick arms.
-    const carriage = new THREE.Group();
-    carriage.name = 'mechazilla-carriage';
-    const carriageY = clamp(contactAltM, 20, 100);
-    carriage.position.set(0, carriageY, 0);
-    const cTop = 8.4;
-    const cBot = -9.6;
-    const cRearX = towerX - towerHalf - 1.15;
-    const cFrontX = towerX + towerHalf + 1.25;
-    const cHalfZ = towerHalf + 1.15;
-    for (const cx of [cRearX, cFrontX]) {
-      for (const cz of [-cHalfZ, cHalfZ]) {
-        box(carriage, 0.92, cTop - cBot, 0.92, palette.steelRaw, cx, (cTop + cBot) / 2, cz, 'carriage-rail-column');
-      }
-    }
-    for (const cy of [cBot, -3.8, 2.0, cTop]) {
-      for (const cz of [-cHalfZ, cHalfZ]) {
-        box(carriage, cFrontX - cRearX, 0.68, 0.68, palette.steelRaw, (cRearX + cFrontX) / 2, cy, cz, 'carriage-side-beam');
-      }
-      for (const cx of [cRearX, cFrontX]) {
-        box(carriage, 0.68, 0.68, cHalfZ * 2, palette.steelDark, cx, cy, 0, 'carriage-cross-beam');
-      }
-    }
-    for (const cz of [-cHalfZ, cHalfZ]) {
-      strut(carriage, cRearX, cBot, cz, cFrontX, -3.8, cz, 0.34, palette.steelWarm, 'carriage-brace');
-      strut(carriage, cFrontX, -3.8, cz, cRearX, 2.0, cz, 0.34, palette.steelWarm, 'carriage-brace');
-      strut(carriage, cRearX, 2.0, cz, cFrontX, cTop, cz, 0.34, palette.steelWarm, 'carriage-brace');
-    }
-    const cableTopLocal = 109 - carriageY;
-    for (const cz of [-3.4, 3.4]) {
-      const cableLen = Math.max(2, cableTopLocal - cTop);
-      cyl(carriage, 0.14, 0.14, cableLen, 8, palette.steel, cFrontX + 0.25, cTop + cableLen / 2, cz, 'chopstick-hoist-cable');
-    }
-
-    const hingeX = cFrontX + 0.35;
-    const armEndX = 9.0;
-    const armRootZ = 6.35;
-    const armTipZ = 5.45;
-    const armY = 0.85;
-    const armBays = 9;
-    const armRootHalfH = 2.25;
-    const armTipHalfH = 0.7;
-    const armHalfW = 0.86;
-    const chopstickArms = [];
-    for (const side of [-1, 1]) {
-      const zRoot = side * armRootZ;
-      const zTip = side * armTipZ;
-      const zAt = (t) => zRoot + (zTip - zRoot) * t;
-      const hAt = (t) => armRootHalfH + (armTipHalfH - armRootHalfH) * t;
-      box(carriage, 2.4, 5.2, 2.2, palette.steelRaw, hingeX - 0.55, armY, zRoot, 'chopstick-hinge-yoke');
-      cyl(carriage, 0.55, 0.55, 5.6, 16, palette.steelDark, hingeX - 0.15, armY, zRoot, 'chopstick-hinge-pin');
-      for (const hSign of [-1, 1]) {
-        for (const wSign of [-1, 1]) {
-          strut(
-            carriage,
-            hingeX, armY + hSign * armRootHalfH, zRoot + wSign * armHalfW,
-            armEndX, armY + hSign * armTipHalfH, zTip + wSign * armHalfW,
-            0.34, palette.steelRaw, 'chopstick-chord',
-          );
-        }
-      }
-      for (let bay = 0; bay <= armBays; bay += 1) {
-        const t = bay / armBays;
-        const x = hingeX + (armEndX - hingeX) * t;
-        const zc = zAt(t);
-        const halfH = hAt(t);
-        for (const wSign of [-1, 1]) {
-          strut(carriage, x, armY - halfH, zc + wSign * armHalfW, x, armY + halfH, zc + wSign * armHalfW, 0.20, palette.steelRaw, 'chopstick-post');
-        }
-        for (const hSign of [-1, 1]) {
-          strut(carriage, x, armY + hSign * halfH, zc - armHalfW, x, armY + hSign * halfH, zc + armHalfW, 0.18, palette.steelDark, 'chopstick-transverse');
-        }
-      }
-      for (let bay = 0; bay < armBays; bay += 1) {
-        const t0 = bay / armBays;
-        const t1 = (bay + 1) / armBays;
-        const xa = hingeX + (armEndX - hingeX) * t0;
-        const xb = hingeX + (armEndX - hingeX) * t1;
-        const za = zAt(t0);
-        const zb = zAt(t1);
-        const ha = hAt(t0);
-        const hb = hAt(t1);
-        const flip = bay % 2 === 0 ? 1 : -1;
-        strut(carriage, xa, armY + flip * ha, za - side * armHalfW, xb, armY - flip * hb, zb - side * armHalfW, 0.20, palette.steelWarm, 'chopstick-lattice-web');
-        strut(carriage, xa, armY - flip * ha, za + side * armHalfW, xb, armY + flip * hb, zb + side * armHalfW, 0.20, palette.steelWarm, 'chopstick-lattice-web');
-        strut(carriage, xa, armY + ha, za - flip * armHalfW, xb, armY + hb, zb + flip * armHalfW, 0.18, palette.steelDark, 'chopstick-lattice-web');
-        strut(carriage, xa, armY - ha, za + flip * armHalfW, xb, armY - hb, zb - flip * armHalfW, 0.18, palette.steelDark, 'chopstick-lattice-web');
-      }
-      box(carriage, 14.5, 0.48, 0.56, palette.steelDark, -2.2, armY + 0.05, zAt(0.64) - side * (armHalfW + 0.34), 'chopstick-catch-rail');
-      box(carriage, 13.8, 0.12, 0.38, palette.steel, -2.2, armY + 0.33, zAt(0.64) - side * (armHalfW + 0.34), 'chopstick-track-cap');
-      chopstickArms.push(carriage);
-    }
-    group.add(carriage);
-
-    // Lower Ship Quick Disconnect (SQD) umbilical arm.
-    const sqdArm = new THREE.Group();
-    sqdArm.name = 'ship-qd-arm';
-    sqdArm.position.set(0, 46, 0);
-    const qdStart = towerX + towerHalf + 0.9;
-    const qdEnd = -3.8;
-    box(sqdArm, 1.8, 7.2, 2.0, palette.steelRaw, qdStart - 0.35, 0, 0, 'qd-arm-hinge-block');
-    strut(sqdArm, qdStart, 3.2, 0, qdEnd, 0.65, 0, 0.36, palette.steelRaw, 'qd-arm-top-chord');
-    strut(sqdArm, qdStart, -3.2, 0.72, qdEnd, -0.65, 0.72, 0.32, palette.steelRaw, 'qd-arm-bottom-chord');
-    strut(sqdArm, qdStart, -3.2, -0.72, qdEnd, -0.65, -0.72, 0.32, palette.steelRaw, 'qd-arm-bottom-chord');
-    const qdBays = 7;
-    for (let bay = 0; bay <= qdBays; bay += 1) {
-      const t = bay / qdBays;
-      const x = qdStart + (qdEnd - qdStart) * t;
-      const yTop = 3.2 + (0.65 - 3.2) * t;
-      const yBot = -3.2 + (-0.65 + 3.2) * t;
-      for (const zSide of [-0.72, 0.72]) {
-        strut(sqdArm, x, yBot, zSide, x, yTop, 0, 0.20, palette.steelWarm, 'qd-arm-web-post');
-      }
-      strut(sqdArm, x, yBot, -0.72, x, yBot, 0.72, 0.16, palette.steelDark, 'qd-arm-bottom-tie');
-      if (bay < qdBays) {
-        const t1 = (bay + 1) / qdBays;
-        const xb = qdStart + (qdEnd - qdStart) * t1;
-        const yTopB = 3.2 + (0.65 - 3.2) * t1;
-        const yBotB = -3.2 + (-0.65 + 3.2) * t1;
-        const flip = bay % 2 === 0 ? 1 : -1;
-        strut(sqdArm, x, flip > 0 ? yBot : yTop, 0.72, xb, flip > 0 ? yTopB : yBotB, 0, 0.18, palette.steelDark, 'qd-arm-web');
-        strut(sqdArm, x, flip > 0 ? yTop : yBot, 0, xb, flip > 0 ? yBotB : yTopB, -0.72, 0.18, palette.steelDark, 'qd-arm-web');
-      }
-    }
-    const pipeLen = Math.abs(qdEnd - qdStart) - 0.5;
-    for (const zPipe of [-0.24, 0.24]) {
-      const pipe = cyl(sqdArm, 0.16, 0.16, pipeLen, 10, palette.steel, (qdStart + qdEnd) / 2, -0.18, zPipe, 'qd-cryo-pipe');
-      pipe.rotation.z = Math.PI / 2;
-    }
-    box(sqdArm, 1.1, 1.8, 2.2, palette.steelRaw, qdEnd, 0, 0, 'qd-arm-head');
-    box(sqdArm, 0.36, 1.25, 1.35, palette.steelDark, qdEnd - 0.18, 0, 0, 'qd-clamp-hood');
-    group.add(sqdArm);
-
-    // Lightning protection mast & beacon.
-    cyl(group, 0.32, 0.58, 58, 8, palette.steelWarm, 30, 29, 26, 'lightning-mast');
-    sphere(group, 0.5, palette.beacon, 30, 58.4, 26, 'mast-beacon');
-
-    // Real floodlights: 2 OLM pier spots illuminating the flame trench & launch ring + 2 tower
-    // column floodlight banks aimed at the OLM/chopstick arms (2 cast shadows).
-    for (const sx of [-1, 1]) {
-      addSiteFloodlight(group, {
-        x: sx * 13.6, y: 13.2, z: 0,
-        aimX: 0, aimY: 16, aimZ: 0,
-        color: 0xfff1d6, intensity: 460, distance: 130, angle: 0.85,
-        castShadow: false, bulbRadius: 0.48,
-      });
-      addSiteFloodlight(group, {
-        x: towerX + towerHalf + 1.4, y: 44, z: sx * 4.2,
-        aimX: 0, aimY: 20, aimZ: 0,
-        color: 0xfff1d6, intensity: 620, distance: 190, angle: 0.78,
-        castShadow: true, bulbRadius: 0.58,
-      });
-    }
-
-    group.userData = {
-      assetType: 'mechazilla',
-      parts: { olm, tower, carriage, chopstickArms, sqdArm, clamps },
-    };
-    return { group, assetType: 'mechazilla', animation: null };
-  }
-
-  function buildLandingZone(palette) {
-    const group = new THREE.Group();
-    group.name = 'ground-landing-zone';
-
-    // Circular concrete landing pad (r = 26 m).
-    cyl(group, 44, 44, 0.4, 56, palette.concreteDark, 0, -0.2, 0, 'lz-apron');
-    const pad = cyl(group, 26, 26, 0.5, 56, palette.concrete, 0, 0.15, 0, 'lz-pad');
-    const targetRing = latheRing(group, 21.0, 23.4, 0.08, palette.whitePaint, 0, 0.41, 0, 'lz-target-ring');
-    // Hazard perimeter ring: alternating orange / dark paint segments.
-    const hazardSegments = [];
-    const hazardCount = 24;
-    for (let k = 0; k < hazardCount; k += 1) {
-      const a = (TWO_PI * k) / hazardCount;
-      const seg = box(
-        group, 5.4, 0.07, 1.15, k % 2 === 0 ? palette.hazard : palette.hazardDark,
-        Math.cos(a) * 24.7, 0.42, Math.sin(a) * 24.7, 'lz-hazard-ring-segment',
-      );
-      seg.rotation.y = -a - Math.PI / 2;
-      hazardSegments.push(seg);
-    }
-    // Painted ZADS / X bullseye.
-    latheRing(group, 10.2, 12.0, 0.08, palette.whitePaint, 0, 0.44, 0, 'lz-bullseye-ring');
-    const cross = [];
-    for (const angle of [Math.PI / 4, -Math.PI / 4]) {
-      const bar = box(group, 2.3, 0.1, 19.5, palette.whitePaint, 0, 0.47, 0, 'lz-target-cross-bar');
-      bar.rotation.y = angle;
-      cross.push(bar);
-    }
-    // Center painted diamond markers hinting the ZADS wordmark.
-    for (let k = 0; k < 4; k += 1) {
-      const a = Math.PI / 4 + (Math.PI / 2) * k;
-      const mark = box(group, 1.6, 0.06, 3.2, palette.darkPaint, Math.cos(a) * 5.2, 0.45, Math.sin(a) * 5.2, 'lz-mark');
-      mark.rotation.y = -a + Math.PI / 4;
-    }
-
-    // Perimeter floodlight pylons.
-    const floodlights = [];
-    for (let k = 0; k < 4; k += 1) {
-      const angle = Math.PI / 4 + (Math.PI / 2) * k;
-      const x = Math.cos(angle) * 35;
-      const z = Math.sin(angle) * 35;
-      box(group, 1.8, 1.0, 1.8, palette.concreteDark, x, 0.5, z, 'floodlight-plinth');
-      const pole = cyl(group, 0.32, 0.52, 14, 8, palette.steelWarm, x, 7, z, 'floodlight-pylon');
-      const head = box(group, 2.4, 0.9, 0.6, palette.light, x * 0.94, 13.6, z * 0.94, 'floodlight-head');
-      head.rotation.y = -angle;
-      addSiteFloodlight(group, {
-        x: x * 0.94, y: 13.6, z: z * 0.94,
-        aimX: 0, aimY: 0.5, aimZ: 0,
-        color: 0xfff1d6, intensity: 520, distance: 150, angle: 0.8,
-        castShadow: k < 2, bulbRadius: 0.52,
-      });
-      floodlights.push({ x, z, pole, head });
-    }
-
-    // Concrete blast berm arc on the far side of the pad.
-    const bermSegments = [];
-    for (let k = 0; k < 7; k += 1) {
-      const angle = (128 + k * 17.2) * Math.PI / 180;
-      const x = Math.cos(angle) * 39;
-      const z = Math.sin(angle) * 39;
-      const seg = box(group, 9.4, 2.6, 3.2, palette.concreteDark, x, 1.1, z, 'lz-blast-berm');
-      seg.rotation.y = -angle - Math.PI / 2;
-      bermSegments.push(seg);
-    }
-
-    // Small telemetry equipment shelter.
-    const shelter = new THREE.Group();
-    shelter.name = 'lz-telemetry-shelter';
-    shelter.position.set(29, 0, -25);
-    shelter.rotation.y = 0.6;
-    box(shelter, 8.2, 3.2, 5.4, palette.steelDark, 0, 1.6, 0, 'shelter-body');
-    box(shelter, 8.8, 0.35, 6.0, palette.steelRaw, 0, 3.37, 0, 'shelter-roof');
-    box(shelter, 1.5, 2.3, 0.16, palette.trench, -1.6, 1.2, 2.77, 'shelter-door');
-    const windowLight = box(shelter, 2.0, 0.7, 0.14, palette.light, 1.7, 2.2, 2.77, 'shelter-window');
-    cyl(shelter, 0.1, 0.14, 4.4, 6, palette.steelWarm, 3.4, 5.6, -2.2, 'shelter-antenna');
-    sphere(shelter, 0.22, palette.beacon, 3.4, 7.86, -2.2, 'shelter-beacon');
-    group.add(shelter);
-
-    group.userData = {
-      assetType: 'landingZone',
-      parts: { pad, targetRing, cross, hazardSegments, floodlights, bermSegments, shelter, windowLight },
-    };
-    return { group, assetType: 'landingZone', animation: null };
-  }
-
-  function buildDroneship(palette, dynamic, contactAltM = 6.0) {
-    const group = new THREE.Group();
-    group.name = 'ground-droneship';
-
-    // Animated dark Atlantic ocean disc + slow rotating ripple rings.
-    const ocean = new THREE.Group();
-    ocean.name = 'atlantic-ocean';
-    cyl(ocean, 300, 300, 0.5, 64, palette.oceanDeep, 0, -1.35, 0, 'ocean-floor');
-    cyl(ocean, 280, 280, 0.18, 84, palette.ocean, 0, -0.25, 0, 'ocean-surface');
-    latheRing(ocean, 66, 67.6, 0.06, palette.ripple, 0, 0.01, 0, 'ocean-ripple-ring');
-    latheRing(ocean, 82, 84.2, 0.06, palette.ripple, 0, 0.01, 0, 'ocean-ripple-ring');
-    group.add(ocean);
-
-    // Marmac 300/303/304 ASDS: 91 × 52 m cantilevered wing-wall deck over a 32 m lower hull.
-    const barge = new THREE.Group();
-    barge.name = 'asds-barge';
-    const bargeBaseY = 0;
-    barge.position.y = bargeBaseY;
-    const deckLength = 91;
-    const deckWidth = 52;
-    const lowerHullWidth = 32;
-    const deckTop = Math.max(1.8, contactAltM);
-    const deckSlabThickness = 1.1;
-    const lowerHullHeight = Math.max(1.2, deckTop - deckSlabThickness);
-
-    // Lower marine barge hull + rust-red antifouling waterline band (1.2 m).
-    const hull = box(
-      barge, lowerHullWidth, lowerHullHeight, deckLength, palette.hull,
-      0, lowerHullHeight / 2, 0, 'barge-lower-hull',
-    );
-    box(barge, lowerHullWidth + 0.6, 1.2, deckLength + 0.6, palette.antifouling, 0, 0.6, 0, 'barge-antifouling-band');
-
-    // Full-width 52 × 91 m cantilevered deck slab; deck top at y = deckTop (contactAltM).
-    const deckSlab = box(
-      barge, deckWidth, deckSlabThickness, deckLength, palette.deck,
-      0, deckTop - deckSlabThickness / 2, 0, 'barge-deck-slab',
-    );
-    // Outer white/light-grey wing-wall fascia + 12 angled structural gusset ribs per side.
-    const wingRibs = [];
-    for (const sx of [-1, 1]) {
-      box(barge, 0.55, 1.55, deckLength - 0.6, palette.wingWhite, sx * (deckWidth / 2 - 0.28), deckTop - 0.68, 0, 'wing-wall-fascia');
-      for (let i = 0; i < 12; i += 1) {
-        const z = -40.5 + (81 * i) / 11;
-        wingRibs.push(strut(
-          barge,
-          sx * (lowerHullWidth / 2 + 0.1), deckTop - 2.35, z,
-          sx * (deckWidth / 2 - 0.7), deckTop - deckSlabThickness - 0.05, z,
-          0.34, palette.steelDark, 'wing-wall-gusset-rib',
-        ));
-      }
-    }
-
-    // Hazard edge markings + low perimeter safety stanchions.
-    const hazardStrips = [];
-    for (const sx of [-1, 1]) {
-      hazardStrips.push(box(barge, 0.55, 0.2, deckLength - 2.2, palette.hazardDark, sx * (deckWidth / 2 - 1.35), deckTop + 0.08, 0, 'hazard-coaming'));
-      for (let z = -42; z <= 42; z += 7) {
-        box(barge, 0.5, 0.14, 3.0, palette.hazard, sx * (deckWidth / 2 - 1.35), deckTop + 0.1, z, 'hazard-strip');
-        box(barge, 0.16, 1.0, 0.16, palette.steelRaw, sx * (deckWidth / 2 - 0.62), deckTop + 0.5, z, 'deck-stanchion');
-      }
-    }
-    for (const sz of [-1, 1]) {
-      hazardStrips.push(box(barge, deckWidth - 2.2, 0.2, 0.55, palette.hazardDark, 0, deckTop + 0.08, sz * (deckLength / 2 - 1.35), 'hazard-coaming'));
-      for (let x = -19; x <= 19; x += 7) {
-        box(barge, 3.0, 0.14, 0.5, palette.hazard, x, deckTop + 0.1, sz * (deckLength / 2 - 1.35), 'hazard-strip');
-      }
-    }
-
-    // Bold SpaceX white landing target ring + stylized X + central exhaust scorch.
-    const targetRing = latheRing(barge, 14.4, 16.2, 0.08, palette.whitePaint, 0, deckTop + 0.05, 0, 'deck-target-ring-outer');
-    latheRing(barge, 7.4, 8.5, 0.08, palette.whitePaint, 0, deckTop + 0.06, 0, 'deck-target-ring-inner');
-    const scorch = cyl(barge, 4.4, 4.8, 0.04, 28, palette.hazardDark, 0, deckTop + 0.035, 0, 'deck-exhaust-scorch');
-    const cross = [];
-    for (const angle of [Math.PI / 4, -Math.PI / 4]) {
-      const bar = box(barge, 2.6, 0.12, 21, palette.whitePaint, 0, deckTop + 0.1, 0, 'deck-target-x');
-      bar.rotation.y = angle;
-      cross.push(bar);
-    }
-
-    // Heavy 38 m × 4.8 m steel blast walls at BOTH bow (z=-31) and stern (z=+31) with 6 angled braces.
-    const blastWalls = [];
-    for (const sz of [-1, 1]) {
-      const wallZ = sz * 31;
-      const wall = box(barge, 38, 4.8, 1.0, palette.steelDark, 0, deckTop + 2.4, wallZ, 'blast-wall');
-      box(barge, 39.4, 0.32, 1.3, palette.steelRaw, 0, deckTop + 4.86, wallZ, 'blast-wall-cap');
-      blastWalls.push(wall);
-      for (let i = 0; i < 6; i += 1) {
-        const x = -15 + i * 6;
-        strut(barge, x, deckTop + 4.4, wallZ + sz * 0.5, x, deckTop + 0.15, wallZ + sz * 3.2, 0.34, palette.steelDark, 'blast-wall-brace');
-        strut(barge, x, deckTop + 2.2, wallZ + sz * 0.5, x, deckTop + 0.15, wallZ + sz * 2.0, 0.26, palette.steelRaw, 'blast-wall-brace');
-      }
-    }
-
-    // Aft equipment deck (z = +33..+44): Octagrabber garage + robot, twin generator containers,
-    // radar mast & satcom radomes.
-    const garage = new THREE.Group();
-    garage.name = 'octagrabber-blast-garage';
-    garage.position.set(0, deckTop, 39.0);
-    box(garage, 7.4, 3.2, 5.2, palette.steelDark, 0, 1.6, 0, 'garage-body');
-    box(garage, 6.8, 0.5, 4.8, palette.steelRaw, 0, 3.35, 0, 'garage-sloped-roof');
-    box(garage, 4.6, 2.2, 0.18, palette.trench, 0, 1.3, 2.62, 'garage-door');
-    box(garage, 7.5, 0.3, 0.35, palette.hazard, 0, 3.02, 2.62, 'garage-hazard-stripe');
-    barge.add(garage);
-
-    const octagrabber = new THREE.Group();
-    octagrabber.name = 'octagrabber';
-    octagrabber.position.set(0, deckTop, 34.2);
-    cyl(octagrabber, 2.3, 2.3, 1.1, 8, palette.steelDark, 0, 0.55, 0, 'octagrabber-body');
-    cyl(octagrabber, 1.2, 1.5, 0.35, 8, palette.hazard, 0, 1.28, 0, 'octagrabber-top');
-    for (let k = 0; k < 4; k += 1) {
-      const a = Math.PI / 4 + (Math.PI / 2) * k;
-      const arm = box(octagrabber, 1.9, 0.28, 0.42, palette.steelWarm, Math.cos(a) * 2.6, 0.45, Math.sin(a) * 2.6, 'octagrabber-arm');
-      arm.rotation.y = -a;
-    }
-    barge.add(octagrabber);
-
-    const containers = [];
-    // Twin white/light-grey generator & hydraulic containers flanking the aft garage.
-    for (const sx of [-1, 1]) {
-      const container = new THREE.Group();
-      container.name = 'generator-container';
-      container.position.set(sx * 15.5, deckTop, 38.6);
-      box(container, 8, 2.8, 4.4, palette.container, 0, 1.4, 0, 'container-body');
-      box(container, 6.4, 0.18, 3.2, palette.steelDark, 0, 2.88, 0, 'container-roof-vent');
-      box(container, 3.0, 0.4, 0.14, palette.light, 0, 1.7, 2.24, 'container-status-light');
-      barge.add(container);
-      containers.push(container);
-    }
-
-    // Bow equipment deck (z = -33..-44): secondary power & telemetry containers, coiled hydraulic
-    // winch/reel housing and compact deck utility davit crane.
-    for (const sx of [-1, 1]) {
-      const container = new THREE.Group();
-      container.name = 'power-container';
-      container.position.set(sx * 15.5, deckTop, -38.6);
-      box(container, 8, 2.8, 4.4, palette.container, 0, 1.4, 0, 'container-body');
-      box(container, 6.4, 0.18, 3.2, palette.steelDark, 0, 2.88, 0, 'container-roof-vent');
-      box(container, 3.0, 0.4, 0.14, palette.light, 0, 1.7, -2.24, 'container-status-light');
-      barge.add(container);
-      containers.push(container);
-    }
-
-    const winch = new THREE.Group();
-    winch.name = 'hydraulic-winch-housing';
-    winch.position.set(0, deckTop, -38.6);
-    box(winch, 7.2, 1.4, 4.2, palette.steelDark, 0, 0.7, 0, 'winch-skid');
-    const reel = cyl(winch, 1.7, 1.7, 3.4, 16, palette.steelRaw, 0, 2.4, 0, 'winch-reel');
-    reel.rotation.z = Math.PI / 2;
-    barge.add(winch);
-
-    const davit = new THREE.Group();
-    davit.name = 'deck-davit-crane';
-    davit.position.set(20.5, deckTop, -41.0);
-    cyl(davit, 0.32, 0.42, 5.2, 10, palette.steelRaw, 0, 2.6, 0, 'davit-column');
-    strut(davit, 0, 4.8, 0, -5.6, 6.2, 1.2, 0.3, palette.steelWarm, 'davit-boom');
-    cyl(davit, 0.06, 0.06, 2.6, 6, palette.steelDark, -5.2, 4.9, 1.1, 'davit-cable');
-    barge.add(davit);
-
-    // Twin white spherical Starlink / satcom radomes on white steel pedestals + radar/telemetry mast.
-    const radomes = [];
-    for (const sx of [-1, 1]) {
-      const radome = new THREE.Group();
-      radome.name = 'satcom-radome';
-      radome.position.set(sx * 21.0, deckTop, 37.4);
-      cyl(radome, 0.55, 0.75, 2.4, 10, palette.wingWhite, 0, 1.2, 0, 'radome-pedestal');
-      sphere(radome, 1.55, palette.white, 0, 3.9, 0, 'radome-sphere');
-      barge.add(radome);
-      radomes.push(radome);
-    }
-    const radarMast = new THREE.Group();
-    radarMast.name = 'radar-telemetry-mast';
-    radarMast.position.set(8.4, deckTop, 41.4);
-    cyl(radarMast, 0.16, 0.24, 6.2, 8, palette.steelWarm, 0, 3.1, 0, 'radar-mast');
-    box(radarMast, 2.4, 0.22, 0.22, palette.steelRaw, 0, 6.1, 0, 'radar-antenna-bar');
-    sphere(radarMast, 0.3, palette.beacon, 0, 6.5, 0, 'radar-beacon');
-    barge.add(radarMast);
-
-    // 4 iconic corner Thrustmaster portable azimuth thrusters on cantilevered outrigger sponsons.
-    const thrusters = [];
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const pod = new THREE.Group();
-        pod.name = 'azimuth-thruster';
-        pod.position.set(sx * 25.5, 0, sz * 41.5);
-        box(pod, 4.8, 1.0, 6.4, palette.hull, 0, deckTop - 0.55, 0, 'outrigger-sponson');
-        box(pod, 3.8, 2.4, 4.6, palette.hazard, 0, deckTop + 1.2, 0, 'thrustmaster-powerpack');
-        box(pod, 3.2, 0.35, 4.0, palette.steelDark, 0, deckTop + 2.45, 0, 'thrustmaster-powerpack-roof');
-        box(pod, 0.5, 1.1, 1.4, palette.hazardDark, sx * -1.92, deckTop + 1.2, 0, 'thrustmaster-intake');
-        const shaftBottom = -2.6;
-        const shaftHeight = deckTop - shaftBottom;
-        cyl(pod, 0.55, 0.55, shaftHeight, 12, palette.steelDark, 0, (deckTop + shaftBottom) / 2, 0, 'thruster-shaft-column');
-        cyl(pod, 2.0, 1.9, 2.3, 18, palette.steelDark, 0, shaftBottom, 0, 'kort-nozzle');
-        cyl(pod, 1.75, 1.75, 0.28, 18, palette.steelRaw, 0, shaftBottom + 1.1, 0, 'kort-nozzle-cap');
-        box(pod, 2.8, 0.24, 0.5, palette.steelWarm, 0, shaftBottom, 0, 'thruster-blade');
-        barge.add(pod);
-        thrusters.push(pod);
-      }
-    }
-
-    // 4 corner deck floodlight masts (x = ±23.8, z = ±29.5) aimed inward at the landing X.
-    const floodlightMasts = [];
-    const lightCorners = [
-      [-23.8, -29.5], [23.8, -29.5], [-23.8, 29.5], [23.8, 29.5],
-    ];
-    for (let k = 0; k < lightCorners.length; k += 1) {
-      const [lx, lz] = lightCorners[k];
-      cyl(barge, 0.2, 0.32, 8.4, 10, palette.steelWarm, lx, deckTop + 4.2, lz, 'floodlight-mast');
-      box(barge, 0.6, 0.3, 0.6, palette.steelDark, lx, deckTop + 8.35, lz, 'floodlight-mast-head');
-      addSiteFloodlight(barge, {
-        x: lx, y: deckTop + 8.5, z: lz,
-        aimX: 0, aimY: deckTop, aimZ: 0,
-        color: 0xfff1d6, intensity: 520, distance: 150, angle: 0.78,
-        castShadow: k < 2, bulbRadius: 0.52,
-      });
-      floodlightMasts.push({ x: lx, z: lz });
-    }
-    // 2 warm blast-wall work lamps illuminating the Octagrabber bay.
-    for (const sx of [-1, 1]) {
-      addSiteFloodlight(barge, {
-        x: sx * 11.5, y: deckTop + 4.6, z: 32.4,
-        aimX: 0, aimY: deckTop + 1.0, aimZ: 38.2,
-        color: 0xffd9a0, intensity: 260, distance: 90, angle: 0.85,
-        castShadow: false, bulbRadius: 0.4,
-      });
-    }
-
-    // Corner navigation beacon masts.
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const x = sx * 23.6;
-        const z = sz * 43.6;
-        cyl(barge, 0.1, 0.14, 3.4, 6, palette.steelWarm, x, deckTop + 1.7, z, 'nav-mast');
-        sphere(barge, 0.28, sx * sz > 0 ? palette.beacon : palette.amberLight, x, deckTop + 3.6, z, 'nav-beacon');
-      }
-    }
-    group.add(barge);
-
-    // Dynamic-stationing radar ring (active only when positionMode === 'dynamic').
-    let radarGroup = null;
-    let radarMats = null;
-    if (dynamic) {
-      radarGroup = new THREE.Group();
-      radarGroup.name = 'dynamic-stationing-radar';
-      radarGroup.position.set(0, 0.05, 0);
-      latheRing(radarGroup, 50.5, 53.5, 0.18, palette.radar, 0, 0, 0, 'dynamic-stationing-radar-ring');
-      latheRing(radarGroup, 56.5, 59.0, 0.12, palette.radarOuter, 0, 0.02, 0, 'dynamic-stationing-radar-halo');
-      for (let k = 0; k < 24; k += 1) {
-        const a = (TWO_PI * k) / 24;
-        const tick = box(
-          radarGroup, k % 6 === 0 ? 4.2 : 2.0, 0.2, k % 6 === 0 ? 0.62 : 0.34,
-          palette.radarTick, Math.cos(a) * 54.6, 0.2, Math.sin(a) * 54.6, 'dynamic-radar-tick',
-        );
-        tick.rotation.y = -a - Math.PI / 2;
-      }
-      for (let k = 0; k < 4; k += 1) {
-        const a = (Math.PI / 2) * k;
-        const marker = box(radarGroup, 1.2, 0.42, 1.2, palette.cyan, Math.cos(a) * 53.0, 0.34, Math.sin(a) * 53.0, 'dynamic-radar-node');
-        marker.rotation.y = -a;
-      }
-      group.add(radarGroup);
-      radarMats = [palette.radar, palette.radarOuter];
-    }
-
-    group.userData = {
-      assetType: 'droneship',
-      parts: {
-        ocean, barge, hull, deckSlab, hazardStrips, targetRing, cross, scorch,
-        wingRibs, blastWalls, thrusters, garage, octagrabber, containers,
-        winch, davit, radomes, radarMast, floodlightMasts, radarRing: radarGroup,
-      },
-    };
-    return {
-      group,
-      assetType: 'droneship',
-      animation: {
-        ocean,
-        barge,
-        bargeBaseY,
-        radarGroup,
-        radarMats,
-      },
-    };
   }
 
   function buildCompass(radius, headingRad) {
@@ -1640,6 +808,7 @@ export function createPadStage({
   function addContactPlane(group, assetType, contactAltM) {
     const radiusByType = {
       strongback: 10.5,
+      'heavy-strongback': 12.5,
       mechazilla: 8.6,
       landingZone: 13.0,
       droneship: 14.6,
@@ -1848,15 +1017,22 @@ export function createPadStage({
       applySiteLights();
       return resetCamera();
     }
-    const palette = createPalette();
-    buildPalette = palette;
     activeSiteLights = [];
+    const ctx = {
+      THREE,
+      material: (color, extra = {}) => stdMat({ color, ...extra }),
+      trackGeo,
+      addFloodlight: (parent, options) => addSiteFloodlight(parent, options),
+      mountTopY: 4.5,
+      includeStudioOcean: true,
+      includeRadarRing: meta.assetType === 'droneship' && meta.positionMode === 'dynamic',
+    };
     let built;
-    if (meta.assetType === 'mechazilla') built = buildMechazillaPad(palette, meta.contactAltM);
-    else if (meta.assetType === 'landingZone') built = buildLandingZone(palette);
-    else if (meta.assetType === 'droneship') built = buildDroneship(palette, meta.positionMode === 'dynamic', meta.contactAltM);
-    else built = buildStrongbackPad(palette);
-    buildPalette = null;
+    if (meta.assetType === 'mechazilla') built = GROUND_ASSET_BUILDERS.mechazilla(meta, ctx);
+    else if (meta.assetType === 'heavy-strongback') built = GROUND_ASSET_BUILDERS['heavy-strongback'](meta, ctx);
+    else if (meta.assetType === 'landingZone') built = GROUND_ASSET_BUILDERS.landingZone(meta, ctx);
+    else if (meta.assetType === 'droneship') built = GROUND_ASSET_BUILDERS.droneship(meta, ctx);
+    else built = GROUND_ASSET_BUILDERS.strongback(meta, ctx);
 
     const group = built.group;
     const parts = group.userData?.parts ?? {};

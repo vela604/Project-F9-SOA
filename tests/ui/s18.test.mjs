@@ -311,7 +311,7 @@ test('S18 camera focus target selects ground sites, recenters origin and exposes
   try {
     const state = controller.getUiState();
     assert.deepEqual(state.siteTargets.map((site) => site.id), [
-      'launch-f9-fl', 'launch-fh-fl', 'launch-starship-tx',
+      'launch-f9-fl', 'launch-fh-fl', 'launch-f9-ca', 'launch-starship-tx',
       'lz-fl-1', 'lz-fl-2', 'lz-ca-4', 'droneship-atlantic',
     ]);
     assert.ok(state.siteTargets.every((site) => site.id && site.name && site.type), 'siteTargets carry id/name/type');

@@ -15,13 +15,26 @@
     },
     {
       "id": "launch-fh-fl",
-      "name": "Florida launch pad (Falcon Heavy flavour)",
+      "name": "Florida launch pad (LC-39A · Falcon Heavy)",
       "type": "launchPad",
+      "padStyle": "heavy-strongback",
       "lat": 28.608,
       "lon": -80.604,
       "alt": 5,
       "heading": 90,
       "compatibleVehicles": ["fh", "f9b5"],
+      "parts": ["tower", "fssTower", "strongback", "clamps", "flameTrench"]
+    },
+    {
+      "id": "launch-f9-ca",
+      "name": "California launch pad (Vandenberg SLC-4E)",
+      "type": "launchPad",
+      "padStyle": "strongback",
+      "lat": 34.6321,
+      "lon": -120.6107,
+      "alt": 30,
+      "heading": 180,
+      "compatibleVehicles": ["f9b5"],
       "parts": ["tower", "strongback", "clamps", "flameTrench"]
     },
     {
@@ -50,8 +63,8 @@
       "id": "lz-fl-2",
       "name": "Florida landing zone 2",
       "type": "landingZone",
-      "lat": 28.4875,
-      "lon": -80.544,
+      "lat": 28.486,
+      "lon": -80.5408,
       "alt": 3,
       "heading": 0,
       "compatibleVehicles": ["f9b5", "fh"],

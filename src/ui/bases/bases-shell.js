@@ -64,7 +64,8 @@ function defaultContactAltM(entry) {
     const mech = entry.padStyle === 'mechazilla'
       || entry.parts?.includes('catchArms')
       || entry.parts?.includes('catchTower');
-    return mech ? 82.0 : 4.5;
+    if (mech) return 82.0;
+    return 4.5;
   }
   return 0;
 }
@@ -96,7 +97,11 @@ function typeLabel(site) {
     const mech = site.padStyle === 'mechazilla'
       || site.parts?.includes('catchArms')
       || site.parts?.includes('catchTower');
-    return mech ? 'Mechazilla Catch Tower' : 'Falcon Strongback Pad';
+    if (mech) return 'Mechazilla Catch Tower';
+    const heavy = site.padStyle === 'heavy-strongback'
+      || site.parts?.includes('fssTower')
+      || (site.compatibleVehicles?.includes('fh') && !site.parts?.includes('catchTower'));
+    return heavy ? 'LC-39A Heavy Pad' : 'Falcon Strongback Pad';
   }
   if (site.type === 'landingZone') return 'RTLS Landing Zone';
   if (site.type === 'droneship') return 'ASDS Droneship';
@@ -452,6 +457,7 @@ export function mountBasesPage({ root, store, THREE = null, earthTextureUrl = nu
 
     if (activeTab === 'launchPads') {
       quick('+ Falcon Strongback Pad', () => addPreset('strongbackPad'), true);
+      quick('+ LC-39A Heavy Pad', () => addPreset('heavyStrongbackPad'), true);
       quick('+ Mechazilla Catch Tower', () => addPreset('mechazillaPad'), true);
     } else if (activeTab === 'landingZones') {
       quick('+ New Landing Zone', () => addPreset('landingZone'), true);
@@ -627,9 +633,14 @@ export function mountBasesPage({ root, store, THREE = null, earthTextureUrl = nu
         const inferredMech = entry.padStyle === 'mechazilla'
           || entry.parts?.includes('catchArms')
           || entry.parts?.includes('catchTower');
-        const padStyle = entry.padStyle ?? (inferredMech ? 'mechazilla' : 'strongback');
+        const inferredHeavy = !inferredMech && (entry.padStyle === 'heavy-strongback'
+          || entry.parts?.includes('fssTower')
+          || (entry.compatibleVehicles?.includes('fh') && !entry.parts?.includes('catchTower')));
+        const padStyle = entry.padStyle
+          ?? (inferredMech ? 'mechazilla' : (inferredHeavy ? 'heavy-strongback' : 'strongback'));
         inputs.padStyle = addSelectField(form, 'Pad Architecture', [
           { value: 'strongback', label: 'Falcon Strongback' },
+          { value: 'heavy-strongback', label: 'LC-39A Heavy Strongback' },
           { value: 'mechazilla', label: 'Mechazilla Catch Tower' },
         ], padStyle);
       }
@@ -682,6 +693,8 @@ export function mountBasesPage({ root, store, THREE = null, earthTextureUrl = nu
         inputs.padStyle?.addEventListener?.('change', () => {
           if (inputs.padStyle.value === 'mechazilla') {
             setFormParts(inputs.parts, ['launchMount', 'catchTower', 'catchArms']);
+          } else if (inputs.padStyle.value === 'heavy-strongback') {
+            setFormParts(inputs.parts, ['tower', 'fssTower', 'strongback', 'clamps', 'flameTrench']);
           } else {
             setFormParts(inputs.parts, ['tower', 'strongback', 'clamps', 'flameTrench']);
           }
@@ -735,7 +748,7 @@ export function mountBasesPage({ root, store, THREE = null, earthTextureUrl = nu
   function addPreset(key) {
     try {
       const created = store.createSiteFromPreset(key);
-      if (key === 'strongbackPad' || key === 'mechazillaPad') {
+      if (key === 'strongbackPad' || key === 'heavyStrongbackPad' || key === 'mechazillaPad') {
         activeTab = 'launchPads';
         selection.launchPads = created.id;
       } else if (key === 'landingZone') {
@@ -785,9 +798,13 @@ export function mountBasesPage({ root, store, THREE = null, earthTextureUrl = nu
       if (activeTab === 'launchPads') {
         next.padStyle = inputs.padStyle?.value ?? 'strongback';
         next.parts = collectPartChecks(inputs.parts ?? {});
-        if (next.parts.length === 0) next.parts = next.padStyle === 'mechazilla'
-          ? ['launchMount', 'catchTower', 'catchArms']
-          : ['tower', 'strongback', 'clamps', 'flameTrench'];
+        if (next.parts.length === 0) {
+          next.parts = next.padStyle === 'mechazilla'
+            ? ['launchMount', 'catchTower', 'catchArms']
+            : (next.padStyle === 'heavy-strongback'
+              ? ['tower', 'fssTower', 'strongback', 'clamps', 'flameTrench']
+              : ['tower', 'strongback', 'clamps', 'flameTrench']);
+        }
       } else if (activeTab === 'droneships') {
         next.positionMode = inputs.positionMode?.value ?? 'dynamic';
         next.oceanAreaId = inputs.oceanAreaId?.value || null;

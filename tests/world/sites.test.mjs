@@ -15,9 +15,9 @@ import { assert, test } from '../harness.mjs';
 const raw = () => JSON.parse(readFileSync(SITES_FILE, 'utf8'));
 const v3 = () => new Float64Array(3);
 
-test('data/sites.json loads: 3 launch sites, 2-3 landing zones, a droneship spawn, an ocean area', () => {
+test('data/sites.json loads: 4 launch sites, 2-3 landing zones, a droneship spawn, an ocean area', () => {
   const reg = loadSitesRegistryNode();
-  assert.equal(reg.byType('launchPad').length, 3);
+  assert.equal(reg.byType('launchPad').length, 4);
   const lz = reg.byType('landingZone').length;
   assert.ok(lz >= 2 && lz <= 3);
   assert.equal(reg.byType('droneship').length, 1);
@@ -25,13 +25,18 @@ test('data/sites.json loads: 3 launch sites, 2-3 landing zones, a droneship spaw
   assert.ok(reg.sites.every((s) => SITE_TYPES.includes(s.type)));
 });
 
-test('the three launch sites serve F9B5, FH and Starship', () => {
+test('the four launch sites serve F9B5, FH, Starship and Vandenberg SLC-4E', () => {
   const reg = loadSitesRegistryNode();
   for (const vehicle of ['f9b5', 'fh', 'starship']) {
     assert.ok(reg.forVehicle(vehicle, 'launchPad').length >= 1, vehicle);
   }
   assert.deepEqual(reg.forVehicle('starship').map((s) => s.id), ['launch-starship-tx']);
   assert.ok(reg.forVehicle('f9b5', 'landingZone').length >= 2);
+  const ca = reg.get('launch-f9-ca');
+  assert.equal(ca.padStyle, 'strongback');
+  assert.ok(Math.abs(ca.heading - Math.PI) < 1e-12, 'SLC-4E launches south (heading 180 deg)');
+  assert.equal(reg.get('launch-fh-fl').padStyle, 'heavy-strongback');
+  assert.deepEqual([...reg.get('launch-fh-fl').parts], ['tower', 'fssTower', 'strongback', 'clamps', 'flameTrench']);
 });
 
 test('site frames: SI units, round trip back to the degrees in the file', () => {
@@ -51,16 +56,23 @@ test('site frames: SI units, round trip back to the degrees in the file', () => 
   }
 });
 
-test('real-location sanity: Florida pads are ~6 km apart, Texas ~1700 km away, Florida LZ is near its pads', () => {
+test('real-location sanity: Florida pads are ~6 km apart, Texas ~1700 km away, LZ spacing and SLC-4E recovery', () => {
   const reg = loadSitesRegistryNode();
   const f9 = reg.get('launch-f9-fl').frame.ecef;
   const fh = reg.get('launch-fh-fl').frame.ecef;
+  const ca = reg.get('launch-f9-ca').frame.ecef;
   const tx = reg.get('launch-starship-tx').frame.ecef;
   const lz = reg.get('lz-fl-1').frame.ecef;
+  const lz2 = reg.get('lz-fl-2').frame.ecef;
+  const lzCa = reg.get('lz-ca-4').frame.ecef;
   const d = (a, b) => surfaceDistance(a, b);
   assert.ok(d(f9, fh) > 4e3 && d(f9, fh) < 9e3, `${d(f9, fh)}`);
   assert.ok(d(f9, tx) > 1.55e6 && d(f9, tx) < 1.8e6, `${d(f9, tx)}`);
   assert.ok(d(f9, lz) < 15e3);
+  const lzSpacing = d(lz, lz2);
+  assert.ok(lzSpacing > 280 && lzSpacing < 350, `LZ-1 / LZ-2 spacing ${lzSpacing}`);
+  const caRecovery = d(ca, lzCa);
+  assert.ok(caRecovery > 300 && caRecovery < 550, `SLC-4E / LZ-4 spacing ${caRecovery}`);
   assert.ok(reg.get('lz-ca-4').frame.lon < -120 * DEG);
 });
 
