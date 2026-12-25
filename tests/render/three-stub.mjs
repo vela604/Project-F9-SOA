@@ -96,15 +96,29 @@ export class ShaderMaterial extends Material {
 }
 
 export class BufferGeometry {
-  constructor() { this.attributes = {}; this.disposed = false; this.rotateXCalls = []; this.translateCalls = []; }
+  constructor() { this.attributes = {}; this.index = null; this.disposed = false; this.rotateXCalls = []; this.translateCalls = []; }
   setAttribute(name, attribute) { this.attributes[name] = attribute; return this; }
+  // Match Three.js r170: plain Arrays are wrapped, anything else (including raw TypedArrays) is
+  // assigned as-is so `.array` stays undefined and downstream WebGL checks fail like production.
+  setIndex(index) {
+    if (Array.isArray(index)) {
+      const needsUint32 = index.some((value) => value > 65535);
+      this.index = new (needsUint32 ? Uint32BufferAttribute : Uint16BufferAttribute)(index, 1);
+    } else {
+      this.index = index;
+    }
+    return this;
+  }
   rotateX(angle) { this.rotateXCalls.push(angle); return this; }
   translate(x, y, z) { this.translateCalls.push([x, y, z]); return this; }
   dispose() { this.disposed = true; }
 }
-export class Float32BufferAttribute {
+export class BufferAttribute {
   constructor(array, itemSize) { this.array = array; this.itemSize = itemSize; this.count = array.length / itemSize; }
 }
+export class Float32BufferAttribute extends BufferAttribute {}
+export class Uint16BufferAttribute extends BufferAttribute {}
+export class Uint32BufferAttribute extends BufferAttribute {}
 export class CylinderGeometry extends BufferGeometry {
   constructor(radiusTop, radiusBottom, height, radialSegments = 8, heightSegments = 1, openEnded = false, thetaStart = 0, thetaLength = Math.PI * 2) {
     super();
@@ -208,7 +222,10 @@ export const THREE = {
   LineBasicMaterial,
   ShaderMaterial,
   BufferGeometry,
+  BufferAttribute,
   Float32BufferAttribute,
+  Uint16BufferAttribute,
+  Uint32BufferAttribute,
   CylinderGeometry,
   SphereGeometry,
   LatheGeometry,

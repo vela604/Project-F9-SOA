@@ -59,6 +59,10 @@ test('ZADS-5C curved WGS84 ocean cap is spherical and keeps LZ-1 dry', () => {
   assert.ok(custom.attributes.position, 'curved ocean builder must emit positions');
   assert.equal(custom.attributes.position.count, 1 + 8 * 16);
   assert.ok(custom.attributes.normal && custom.attributes.uv, 'curved ocean must carry analytical normals and UVs');
+  assert.ok(
+    custom.index && custom.index.array && custom.index.array.byteLength > 0,
+    'curved ocean index must be wrapped in a BufferAttribute with a live backing array',
+  );
 
   const sc = scenario('pad-ready');
   const engine = makeEngine({ quality: 'high' });
@@ -66,6 +70,10 @@ test('ZADS-5C curved WGS84 ocean cap is spherical and keeps LZ-1 dry', () => {
     engine.sync(sc.sim, sc.session);
     assert.equal(engine.earthSky.groundGroup.visible, true, 'local ground cap is visible below ground altitude');
     assert.equal(engine.earthSky.ocean.geometry.parameters, undefined, 'ocean must use the curved cap, not PlaneGeometry');
+    assert.ok(
+      engine.earthSky.ocean.geometry.index.array.byteLength > 0,
+      'engine curved ocean index must expose a non-empty backing array for WebGL2',
+    );
     const pos = engine.earthSky.ocean.geometry.attributes.position.array;
     assert.ok(pos.length >= 3 * 1000, 'curved cap must have dense near-pad vertices');
 

@@ -137,7 +137,16 @@ export function buildCurvedOceanGeometry(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex?.(indices);
+  // Three.js r170 BufferGeometry.setIndex() only auto-wraps plain Arrays; raw TypedArrays are
+  // assigned as-is and leave geometry.index.array undefined, crashing the WebGL2 backend.
+  const IndexAttr = vertexCount > 65535
+    ? (THREE.Uint32BufferAttribute ?? THREE.BufferAttribute)
+    : (THREE.Uint16BufferAttribute ?? THREE.BufferAttribute);
+  if (IndexAttr) {
+    geometry.setIndex?.(new IndexAttr(indices, 1));
+  } else {
+    geometry.setIndex?.(Array.from(indices));
+  }
   return geometry;
 }
 
