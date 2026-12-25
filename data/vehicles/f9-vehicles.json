@@ -128,8 +128,8 @@
         "aero": false,
         "part": { "structure": "f9b5-payload-adapter" },
         "attachments": [
-          { "point": { "name": "fairing-a", "z": 0, "radius": 0, "azimuthDeg": 0 }, "stack": [ { "id": "$pfairing-a", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half" } } ] },
-          { "point": { "name": "fairing-b", "z": 0, "radius": 0, "azimuthDeg": 180 }, "stack": [ { "id": "$pfairing-b", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half" } } ] }
+          { "point": { "name": "fairing-a", "z": 0, "radius": 0, "azimuthDeg": 0 }, "stack": [ { "id": "$pfairing-a", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half", "separationPusher": { "impulseNs": 1500, "basis": "design_assumption: pneumatic fairing-split pusher (~1.5 kN·s)" } } } ] },
+          { "point": { "name": "fairing-b", "z": 0, "radius": 0, "azimuthDeg": 180 }, "stack": [ { "id": "$pfairing-b", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half", "separationPusher": { "impulseNs": 1500, "basis": "design_assumption: pneumatic fairing-split pusher (~1.5 kN·s)" } } } ] }
         ]
       },
       {
@@ -146,7 +146,7 @@
       {
         "id": "$pnose",
         "name": "Booster nose cone",
-        "part": { "structure": "fh-nose-cone", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" } },
+        "part": { "structure": "fh-nose-cone", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" }, "separationPusher": { "impulseNs": 15000, "basis": "design_assumption: side-booster pneumatic separation pusher (~15 kN·s)" } },
         "attachments": [
           {
             "point": { "name": "gridfin-$k", "zFraction": 0.08, "radius": 1.9, "azimuthDeg": 0 },
@@ -167,7 +167,7 @@
         {
           "id": "interstage",
           "name": "F9 interstage",
-          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" } },
+          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" }, "separationPusher": { "impulseNs": 15000, "basis": "design_assumption: pneumatic stage-separation pusher (~15 kN·s)" } },
           "attachments": [
             {
               "point": { "name": "gridfin-$k", "zFraction": 0.8, "radius": 1.9, "azimuthDeg": 0 },
@@ -204,7 +204,7 @@
         {
           "id": "core-interstage",
           "name": "FH core interstage",
-          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" } },
+          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" }, "separationPusher": { "impulseNs": 15000, "basis": "design_assumption: pneumatic stage-separation pusher (~15 kN·s)" } },
           "attachments": [
             {
               "point": { "name": "gridfin-$k", "zFraction": 0.8, "radius": 1.9, "azimuthDeg": 0 },

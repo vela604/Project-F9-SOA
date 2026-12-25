@@ -687,6 +687,7 @@ export function solveContactPgs(sim, body, registry, options = {}) {
       tilt,
       motion,
       surface: null,
+      oceanContact: false,
     };
   }
 
@@ -735,6 +736,11 @@ export function solveContactPgs(sim, body, registry, options = {}) {
   }
 
   const contacts = [];
+  const oceanHits = [];
+  const oceanForceBody = new Float64Array(3);
+  const oceanTorqueBody = new Float64Array(3);
+  const mShareOcean = body.mass / Math.max(1, o.supportPoints);
+  let oceanContact = false;
   const newPrev = [];
   const activeAnchorKeys = new Set();
   const q = body.q;
@@ -756,7 +762,6 @@ export function solveContactPgs(sim, body, registry, options = {}) {
 
     querySupport(_supportBuf, registry, groundState, s.pointEcef, qp.channel, prev);
     if (_supportBuf.count === 0) continue;
-    if (_supportBuf.count > 0) activeAnchorKeys.add(qp.key);
 
     // Point velocity: v_com + R(q)(w x arm)
     cross3(s.comb, body.w, arm);
@@ -779,6 +784,23 @@ export function solveContactPgs(sim, body, registry, options = {}) {
       const n = Float64Array.from(s.normalBody);
       const nlen = Math.hypot(n[0], n[1], n[2]);
       if (nlen > 0) { n[0] /= nlen; n[1] /= nlen; n[2] /= nlen; }
+      if (hit.kind === 'ocean') {
+        // ZADS-5H (F6): ocean hits are fluid support, not a solid PGS contact constraint.
+        oceanContact = true;
+        oceanHits.push({
+          kind: qp.kind,
+          pointKey: qp.key,
+          siteId: hit.siteId ?? null,
+          primitive: hit.primitive ?? 'ground',
+          penetrationM: hit.penetrationM,
+          arm: Float64Array.from(arm),
+          normalBody: Float64Array.from(n),
+          vRelBody: Float64Array.from(s.vRelBody),
+          normalEcef: Float64Array.from(hit.normalEcef),
+        });
+        continue;
+      }
+      activeAnchorKeys.add(qp.key);
       const t1 = new Float64Array(3);
       const t2 = new Float64Array(3);
       tangentBasis(n, t1, t2);
@@ -921,6 +943,47 @@ export function solveContactPgs(sim, body, registry, options = {}) {
     }
   }
 
+  // ZADS-5H (F6): buoyancy + linear/quadratic water drag for ocean hits (mirrors contactWrench).
+  const oceanOutContacts = [];
+  if (oceanHits.length > 0) {
+    const nActiveOcean = Math.max(1, oceanHits.length);
+    for (const h of oceanHits) {
+      const f = new Float64Array(3);
+      const buoyancyN = Math.max(0, o.buoyancyFraction * mShareOcean * G0) * Math.min(1, h.penetrationM);
+      for (let i = 0; i < 3; i += 1) f[i] += buoyancyN * h.normalBody[i];
+      const speed = Math.hypot(h.vRelBody[0], h.vRelBody[1], h.vRelBody[2]);
+      if (speed > 1e-9) {
+        const ux = h.vRelBody[0] / speed;
+        const uy = h.vRelBody[1] / speed;
+        const uz = h.vRelBody[2] / speed;
+        const tDir = Float64Array.of(ux, uy, uz);
+        const dragMag = o.waterDragLinear * speed + o.waterDragQuad * speed * speed;
+        const mEff = directionalEffectiveMass(body, h.arm, tDir, mShareOcean);
+        const drag = Math.min(
+          (dragMag * mShareOcean) / Math.max(DT, 1e-6),
+          (0.5 * mEff * speed) / (nActiveOcean * DT),
+        );
+        f[0] -= drag * ux;
+        f[1] -= drag * uy;
+        f[2] -= drag * uz;
+      }
+      for (let i = 0; i < 3; i += 1) {
+        oceanForceBody[i] += f[i];
+        oceanTorqueBody[i] += h.arm[(i + 1) % 3] * f[(i + 2) % 3] - h.arm[(i + 2) % 3] * f[(i + 1) % 3];
+      }
+      oceanOutContacts.push({
+        kind: h.kind === 'catchPin' ? 'catchPin' : h.kind,
+        surface: 'ocean',
+        siteId: h.siteId,
+        primitive: h.primitive,
+        penetrationM: h.penetrationM,
+        mu: o.muOcean,
+        pointKey: h.pointKey,
+        normalEcef: h.normalEcef,
+      });
+    }
+  }
+
   // Update swept CCD history and prune anchors for points no longer in contact.
   for (const item of newPrev) bodyState.prevPointsEcef.set(item.key, item.ecef);
   for (const key of [...bodyState.stickAnchors.keys()]) {
@@ -1036,6 +1099,18 @@ export function solveContactPgs(sim, body, registry, options = {}) {
     }
   }
 
+  // ZADS-5H (F6): ocean fluid wrench is summed outside the solid PGS constraint solve.
+  if (oceanHits.length > 0) {
+    for (let i = 0; i < 3; i += 1) {
+      forceBody[i] += oceanForceBody[i];
+      torqueBody[i] += oceanTorqueBody[i];
+      dvBody[i] += (oceanForceBody[i] * DT) / body.mass;
+    }
+    if (!firstSurface) {
+      firstSurface = { kind: 'ocean', siteId: oceanOutContacts[0].siteId, mu: o.muOcean, primitive: oceanOutContacts[0].primitive };
+    }
+  }
+
   const outContacts = contacts.map((c) => ({
     kind: c.kind === 'catchPin' ? 'catchPin' : c.kind,
     surface: c.surface,
@@ -1046,6 +1121,7 @@ export function solveContactPgs(sim, body, registry, options = {}) {
     pointKey: c.pointKey,
     normalEcef: Float64Array.from(c.normalEcef),
   }));
+  for (const oc of oceanOutContacts) outContacts.push(oc);
 
   return {
     forceBody,
@@ -1059,6 +1135,7 @@ export function solveContactPgs(sim, body, registry, options = {}) {
     tilt,
     motion,
     surface: firstSurface,
+    oceanContact,
   };
 }
 

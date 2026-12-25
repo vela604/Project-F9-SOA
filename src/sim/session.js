@@ -606,7 +606,7 @@ export function createFlightSession(sim, options = {}) {
         let impulseNs = command.impulseNs;
         if (impulseNs === undefined) {
           for (const part of target.assembly?.nodes?.values?.() ?? []) {
-            if (part.capabilities?.stage !== stageId && part.kind !== 'interstage' && part.kind !== 'fairing') continue;
+            if (part.capabilities?.stage !== stageId) continue;
             const pusher = part.capabilities?.separationPusher?.impulseNs;
             if (typeof pusher === 'number' && Number.isFinite(pusher)) { impulseNs = pusher; break; }
           }
@@ -1452,10 +1452,7 @@ export function createFlightSession(sim, options = {}) {
         tierB: defaultTierB,
         finsDeployed: options.finsDeployed ?? ((ctx) => hardware?.get(ctx?.body?.id)?.finDeployFraction() ?? 0),
         legsDeployed: options.legsDeployed ?? ((ctx) => hardware?.get(ctx?.body?.id)?.legDeployFraction(ctx.body) ?? 0),
-        srpThrustN: options.srpThrustN ?? ((ctx) => {
-          const f = sim.lastThrustEci?.get(ctx?.body?.id);
-          return f ? Math.hypot(f[0], f[1], f[2]) : 0;
-        }),
+        srpThrustN: options.srpThrustN ?? ((ctx) => (Number.isFinite(ctx?.thrustN) ? ctx.thrustN : 0)),
         aeroScale: options.aeroScale ?? sim.manifest?.dispersions?.aeroScale ?? 1,
         deflections: (ctx) => this.finDeflections(ctx),
         surfaceScales: (context) => {

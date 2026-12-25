@@ -389,6 +389,17 @@ function applySnapshotInternal(session, data, { sites = null, allowTopologyRecon
     const body = sim.state.bodies.get(saved.id);
     const massScale = Number.isFinite(saved.massScale) && saved.massScale > 0 ? saved.massScale : 1;
     body.massScale = massScale;
+    if (body.assembly && Array.isArray(saved.partIds)) {
+      const reordered = new Map();
+      for (const pid of saved.partIds) {
+        const node = body.assembly.nodes.get(pid);
+        if (node) reordered.set(pid, node);
+      }
+      for (const [pid, node] of body.assembly.nodes) {
+        if (!reordered.has(pid)) reordered.set(pid, node);
+      }
+      body.assembly.nodes = reordered;
+    }
     if (body.assembly) refreshMassProperties(body);
     else {
       body.mass = saved.mass;

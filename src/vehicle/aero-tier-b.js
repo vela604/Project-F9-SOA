@@ -63,41 +63,42 @@ const CA_TABLE = [
   [0.90, 0.89, 0.87, 0.83, 0.80, 0.81, 0.86, 0.92, 0.93],
 ];
 
-// Normal force coefficient CN (positive toward lift/body +X for positive alpha).
-const CN_TABLE = [
-  [0, 0.10, 0.28, 0.48, 0.54, 0.44, 0.20, 0.05, 0],
-  [0, 0.10, 0.27, 0.46, 0.52, 0.42, 0.19, 0.05, 0],
-  [0, 0.09, 0.25, 0.43, 0.49, 0.39, 0.18, 0.04, 0],
-  [0, 0.08, 0.23, 0.40, 0.46, 0.36, 0.16, 0.04, 0],
-  [0, 0.08, 0.22, 0.38, 0.44, 0.35, 0.16, 0.04, 0],
-  [0, 0.11, 0.30, 0.50, 0.57, 0.46, 0.21, 0.05, 0],
-  [0, 0.12, 0.33, 0.55, 0.62, 0.50, 0.23, 0.06, 0],
-  [0, 0.11, 0.30, 0.50, 0.57, 0.46, 0.21, 0.05, 0],
-  [0, 0.10, 0.27, 0.45, 0.52, 0.42, 0.19, 0.05, 0],
-  [0, 0.08, 0.22, 0.38, 0.44, 0.35, 0.16, 0.04, 0],
-  [0, 0.08, 0.21, 0.36, 0.42, 0.33, 0.15, 0.04, 0],
-  [0, 0.07, 0.20, 0.34, 0.40, 0.32, 0.14, 0.04, 0],
-  [0, 0.06, 0.18, 0.31, 0.36, 0.29, 0.13, 0.03, 0],
-  [0, 0.06, 0.17, 0.30, 0.35, 0.28, 0.12, 0.03, 0],
-];
+// Jorgensen (NASA TR R-474) slender-body crossflow tables, referenced to the circular base area
+// S_ref = pi * 1.83^2. The planform-to-base area ratio (~14.33) scales crossflow normal force to
+// the slender-cylinder side area (41.2 m long x 3.66 m diameter), matching Tier A's side force.
+const PLANFORM_TO_BASE_RATIO = (41.2 * 3.66) / (Math.PI * 1.83 * 1.83);
+const CROSSFLOW_CD_BY_MACH = Object.freeze([
+  1.15, 1.15, 1.17, 1.25, 1.32, 1.48, 1.52, 1.40, 1.36, 1.33, 1.32, 1.32, 1.33, 1.33,
+]);
+const CROSSFLOW_ETA_BY_MACH = Object.freeze([
+  0.75, 0.75, 0.75, 0.85, 0.90, 0.92, 0.96, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00,
+]);
+const MOMENT_ARM_RATIO = 0.20;
 
-// Pitching moment coefficient about the nose (positive nose-up) at a nominal aerodynamic centre.
-const CM_TABLE = [
-  [0, 0.02, 0.07, 0.12, 0.13, 0.10, 0.04, 0.01, 0],
-  [0, 0.02, 0.07, 0.11, 0.12, 0.10, 0.04, 0.01, 0],
-  [0, 0.02, 0.06, 0.11, 0.12, 0.09, 0.04, 0.01, 0],
-  [0, 0.02, 0.06, 0.10, 0.11, 0.09, 0.04, 0.01, 0],
-  [0, 0.02, 0.05, 0.09, 0.10, 0.08, 0.04, 0.01, 0],
-  [0, 0.03, 0.08, 0.13, 0.14, 0.11, 0.05, 0.01, 0],
-  [0, 0.03, 0.09, 0.14, 0.15, 0.12, 0.06, 0.01, 0],
-  [0, 0.03, 0.08, 0.13, 0.14, 0.11, 0.05, 0.01, 0],
-  [0, 0.02, 0.07, 0.11, 0.12, 0.10, 0.04, 0.01, 0],
-  [0, 0.02, 0.06, 0.10, 0.11, 0.09, 0.04, 0.01, 0],
-  [0, 0.02, 0.05, 0.09, 0.10, 0.08, 0.04, 0.01, 0],
-  [0, 0.02, 0.05, 0.08, 0.09, 0.07, 0.03, 0.01, 0],
-  [0, 0.01, 0.04, 0.07, 0.08, 0.06, 0.03, 0.01, 0],
-  [0, 0.01, 0.04, 0.07, 0.08, 0.06, 0.03, 0.01, 0],
-];
+// Normal force coefficient CN and pitching moment coefficient CM (CM = 0.20 * CN, representing an
+// ~8.2 m forward CP-to-COM arm on the 41.2 m booster) over TIER_B_MACH_GRID x TIER_B_ALPHA_DEG_GRID.
+// CN(M, alpha) = 2 sin(a) |cos(a)| + eta(M) * Cdc(M) * (S_plan / S_ref) * sin^2(a).
+const { CN_TABLE, CM_TABLE } = (() => {
+  const cnTable = [];
+  const cmTable = [];
+  for (let mi = 0; mi < TIER_B_MACH_GRID.length; mi += 1) {
+    const cd = CROSSFLOW_CD_BY_MACH[mi];
+    const eta = CROSSFLOW_ETA_BY_MACH[mi];
+    const cnRow = [];
+    const cmRow = [];
+    for (const alphaDeg of TIER_B_ALPHA_DEG_GRID) {
+      const alpha = alphaDeg * DEG;
+      const sinA = alphaDeg === 0 || alphaDeg === 180 ? 0 : Math.sin(alpha);
+      const cosA = Math.cos(alpha);
+      const cn = 2 * sinA * Math.abs(cosA) + eta * cd * PLANFORM_TO_BASE_RATIO * sinA * sinA;
+      cnRow.push(cn);
+      cmRow.push(MOMENT_ARM_RATIO * cn);
+    }
+    cnTable.push(Object.freeze(cnRow));
+    cmTable.push(Object.freeze(cmRow));
+  }
+  return { CN_TABLE: Object.freeze(cnTable), CM_TABLE: Object.freeze(cmTable) };
+})();
 
 const smoothstep = (x) => {
   const t = x <= 0 ? 0 : x >= 1 ? 1 : x;
@@ -175,8 +176,8 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
     // Deploying legs and grid fins adds drag; deployed forward grid fins shift CP further toward
     // the nose (+Z), increasing tail-first restoring stability (larger positive cm magnitude).
     ca *= 1 + 0.07 * legs + 0.05 * fin;
-    const finStabilizingCm = fin * 0.08 * Math.sin(alpha) * (0.5 - 0.5 * Math.cos(alpha));
-    const legCm = legs * 0.015 * Math.sin(alpha);
+    const finStabilizingCm = fin * 0.45 * Math.sin(alpha) * (0.5 - 0.5 * Math.cos(alpha));
+    const legCm = legs * 0.08 * Math.sin(alpha);
     const cmMag = Math.max(0, cm + finStabilizingCm - legCm);
 
     // SRP drag attenuation is strongest for tail-first flow (alpha near 180°).
@@ -199,16 +200,18 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
         uy = velocityBody[1] / vLat;
       }
     }
-    const sinA = Math.sin(alpha);
     const cosA = Math.cos(alpha);
     const dragAxialN = dynamicPressureArea * ca;
     const normalN = dynamicPressureArea * cn * attenuation;
     const forceBody = new Float64Array(3);
-    // Body-axis convention (matching aero-surfaces.js):
-    //   - Axial force along Z opposes cos(alpha): +Z in tail-first flight (alpha=180), -Z in nose-first (alpha=0).
-    //   - Lateral normal force ALWAYS opposes lateral velocity [vx, vy] along -[ux, uy, 0].
-    forceBody[0] = -(sinA * dragAxialN + normalN) * ux;
-    forceBody[1] = -(sinA * dragAxialN + normalN) * uy;
+    // Pure body-axis decomposition:
+    //   - Axial force along Z opposes cos(alpha): +Z tail-first (180 deg), -Z nose-first (0 deg), 0 at 90 deg.
+    //   - Normal force ALWAYS opposes lateral velocity [vx, vy] along -[ux, uy, 0].
+    // Energy dissipation check: -F . v_hat = q*A*(ca*cos^2(alpha) + cn*attenuation*sin(alpha)) >= 0 always.
+    const fx = -normalN * ux;
+    const fy = -normalN * uy;
+    forceBody[0] = fx === 0 ? 0 : fx;
+    forceBody[1] = fy === 0 ? 0 : fy;
     forceBody[2] = -cosA * dragAxialN;
 
     // Moment about COM: M = (r_cp - r_com) x F = (0, 0, +dz) x (-F_lat*ux, -F_lat*uy, F_z)

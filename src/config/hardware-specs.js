@@ -150,12 +150,42 @@ function mergeNumericOverride(target, defaults, patch) {
 
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+function validateHardwareGroup(patch, defaults, prefix) {
+  if (!isPlainObject(patch)) {
+    throw new RangeError(`hardwareOverrides group "${prefix}" must be a plain object`);
+  }
+  for (const [key, value] of Object.entries(patch)) {
+    const path = `${prefix}.${key}`;
+    if (!Object.hasOwn(defaults, key)) {
+      throw new RangeError(`unknown hardwareOverrides key "${path}"; expected one of ${Object.keys(defaults).join(', ')}`);
+    }
+    const def = defaults[key];
+    if (typeof def === 'number') {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new RangeError(`hardwareOverrides "${path}" must be a finite number`);
+      }
+    } else if (def && typeof def === 'object') {
+      validateHardwareGroup(value, def, path);
+    }
+  }
+}
+
 /**
  * Resolve the full hardware spec set for a given overrides payload without mutating any live
  * object. Returns a deep-frozen snapshot (safe to embed in a run manifest).
+ * With `strict: true`, unknown groups/keys and non-finite numeric leaves throw RangeError.
  */
-export function resolveHardwareSpecs(overrides = null) {
+export function resolveHardwareSpecs(overrides = null, { strict = false } = {}) {
   const snapshot = deepClone(HARDWARE_DEFAULTS);
+  if (strict && overrides !== null && overrides !== undefined) {
+    if (!isPlainObject(overrides)) throw new RangeError('hardwareOverrides must be a plain object');
+    for (const [groupName, patch] of Object.entries(overrides)) {
+      if (!Object.hasOwn(HARDWARE_DEFAULTS, groupName)) {
+        throw new RangeError(`unknown hardwareOverrides group "${groupName}"; expected one of ${Object.keys(HARDWARE_DEFAULTS).join(', ')}`);
+      }
+      validateHardwareGroup(patch, HARDWARE_DEFAULTS[groupName], groupName);
+    }
+  }
   if (isPlainObject(overrides)) {
     for (const [groupName, defGroup] of Object.entries(HARDWARE_DEFAULTS)) {
       if (isPlainObject(overrides[groupName])) mergeNumeric(snapshot[groupName], defGroup, overrides[groupName]);

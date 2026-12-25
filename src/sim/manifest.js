@@ -219,13 +219,17 @@ function normalizeWind(input, inputWindSeed) {
   const profile = wind.profile !== undefined && wind.profile !== null ? normalizeProfile(wind.profile) : null;
   const gust = numericConfig(wind.gust);
   const shear = numericConfig(wind.shear);
+  const baseSpeedMps = typeof wind.baseSpeedMps === 'number' && Number.isFinite(wind.baseSpeedMps)
+    ? wind.baseSpeedMps
+    : (typeof steady.speed === 'number' && Number.isFinite(steady.speed) ? steady.speed : 0);
+  const mode = typeof wind.mode === 'string'
+    ? wind.mode
+    : (profile ? 'profile' : (baseSpeedMps > 0 ? 'steady' : 'calm'));
   return deepFreezeCopy({
-    mode: typeof wind.mode === 'string' ? wind.mode : 'calm',
+    mode,
     seed,
     gustScale: typeof wind.gustScale === 'number' && Number.isFinite(wind.gustScale) ? wind.gustScale : 1,
-    baseSpeedMps: typeof wind.baseSpeedMps === 'number' && Number.isFinite(wind.baseSpeedMps)
-      ? wind.baseSpeedMps
-      : (typeof steady.speed === 'number' && Number.isFinite(steady.speed) ? steady.speed : 0),
+    baseSpeedMps,
     directionRad: typeof wind.directionRad === 'number' && Number.isFinite(wind.directionRad)
       ? wind.directionRad
       : (typeof steady.from === 'number' && Number.isFinite(steady.from) ? steady.from : 0),
@@ -307,7 +311,7 @@ export function createRunManifest(input = {}) {
     j2: source.j2 !== false,
     deltaT: Number.isFinite(source.deltaT) ? source.deltaT : 0,
     wind: normalizeWind(source.wind, source.windSeed),
-    hardwareSpecs: resolveHardwareSpecs(source.hardwareOverrides ?? null),
+    hardwareSpecs: resolveHardwareSpecs(source.hardwareOverrides ?? null, { strict: true }),
     sitesHash: source.sitesHash ?? (source.sites ? hashSitesSummary(source.sites) : null),
     vehicleHash: source.vehicleHash ?? null,
     dispersions: normalizeDispersions(source.dispersions),

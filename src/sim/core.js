@@ -196,6 +196,9 @@ function engineList(body) {
       gimbal: Boolean(engine.gimbalCapable && slotGimbal !== false),
     });
   }
+  // Canonical id order keeps thrust summation bit-identical across snapshot rewind / reattach,
+  // regardless of assembly node iteration order.
+  engines.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   body.cache = { revision: assembly.revision, engines };
   return engines;
 }
@@ -277,6 +280,8 @@ export function assembleForces(sim, body) {
       speedOfSound: atm.a,
       viscosity: atm.mu,
       altitude: env.alt,
+      thrustBody: f.thrustBody,
+      thrustN: Math.hypot(f.thrustBody[0], f.thrustBody[1], f.thrustBody[2]),
     });
     if (!result || !finite3(result.forceBody) || !finite3(result.momentBody)) fail('bad_aero', `aero model for body "${body.id}" must return finite { forceBody, momentBody }`);
     if (result.validity) sim.lastAeroValidity.set(body.id, result.validity);

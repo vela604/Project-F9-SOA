@@ -200,11 +200,17 @@ test('ZADS-5G.4 crashed vehicle rejects engine, RCS and leg commands permanently
 test('ZADS-5G.5 FH side-booster rewind restores same session and matches reference', () => {
   const igniteAndBurn = (sc) => {
     sc.session.releaseClamps();
+    const fhStages = new Set(['core', 'sl-b', 'sr-b']);
+    let ignited = 0;
     for (const [engineId, c] of sc.session.controls) {
-      if (c.stage !== 's1') continue;
+      if (!fhStages.has(c.stage)) continue;
       sc.session.send({ type: 'engine.ignite', source: 'script', bodyId: sc.body.id, engineId, throttle: 1 });
+      ignited += 1;
     }
+    assert.equal(ignited, 27, 'all 27 Falcon Heavy liftoff engines must be ignited');
+    const massBefore = sc.body.mass;
     for (let i = 0; i < TICKS(20); i += 1) stepSimulation(sc.sim);
+    assert.ok(sc.body.mass < massBefore, 'FH propellant mass must drop during the 20 s burn');
   };
   const sc = scenario('pad-ready', { vehicleId: 'fh' });
   const reference = scenario('pad-ready', { vehicleId: 'fh' });
