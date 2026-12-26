@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "note": "Representative spectator viewpoints, approximate and not surveyed. Ranges and bearings are chosen for the view, not measured from the real public sites. bearingDeg is clockwise from true north, from the site to the viewer; heightM is above site ground.",
+  "viewpoints": [
+    { "id": "pad-remote-f9", "name": "Pad remote (Falcon 9 pad)", "siteId": "launch-f9-fl", "rangeM": 180, "bearingDeg": 200, "heightM": 2, "minFovDeg": 45, "maxFovDeg": 55, "fill": 0.8, "style": "pad-remote", "mic": "ground" },
+    { "id": "pad-remote-fh", "name": "Pad remote (LC-39A)", "siteId": "launch-fh-fl", "rangeM": 250, "bearingDeg": 210, "heightM": 2, "minFovDeg": 45, "maxFovDeg": 55, "fill": 0.8, "style": "pad-remote", "mic": "ground" },
+    { "id": "cape-press-f9", "name": "Cape press site (Falcon 9 pad)", "siteId": "launch-f9-fl", "rangeM": 3400, "bearingDeg": 290, "heightM": 8, "minFovDeg": 0.5, "maxFovDeg": 40, "fill": 0.6, "style": "tripod", "mic": "ground" },
+    { "id": "cape-press-fh", "name": "Cape press site (LC-39A)", "siteId": "launch-fh-fl", "rangeM": 5000, "bearingDeg": 235, "heightM": 8, "minFovDeg": 0.5, "maxFovDeg": 40, "fill": 0.6, "style": "tripod", "mic": "ground" },
+    { "id": "lz-return-tracker", "name": "LZ-1 / LZ-2 return tracker", "siteId": "lz-fl-1", "rangeM": 2800, "bearingDeg": 270, "heightM": 8, "minFovDeg": 0.5, "maxFovDeg": 40, "fill": 0.6, "style": "tripod", "mic": "ground" },
+    { "id": "vandenberg-ridge", "name": "Vandenberg ridge", "siteId": "launch-f9-ca", "rangeM": 7000, "bearingDeg": 30, "heightM": 120, "minFovDeg": 0.5, "maxFovDeg": 40, "fill": 0.6, "style": "tripod", "mic": "ground" },
+    { "id": "south-padre", "name": "Starbase from South Padre", "siteId": "launch-starship-tx", "rangeM": 8000, "bearingDeg": 10, "heightM": 10, "minFovDeg": 0.5, "maxFovDeg": 40, "fill": 0.6, "style": "tripod", "mic": "ground" },
+    { "id": "asds-chase-boat", "name": "Droneship chase boat", "siteId": "droneship-atlantic", "rangeM": 1200, "bearingDeg": 180, "heightM": 5, "minFovDeg": 1, "maxFovDeg": 45, "fill": 0.55, "style": "boat", "mic": "ground" }
+  ]
+}
