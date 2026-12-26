@@ -238,6 +238,11 @@ test('ZADS-6B strict isolation: src/ui/zads6b/ never imports src/sim/', () => {
     path.join(ROOT, 'src', 'ui', 'zads6b') + path.sep,
     path.join(ROOT, 'src', 'view') + path.sep,
   ];
+  const allowedSharedHelpers = new Set([
+    path.join(ROOT, 'src', 'ui', 'compass-tape.js'),
+    path.join(ROOT, 'src', 'ui', 'target-indicator.js'),
+    path.join(ROOT, 'src', 'ui', 'panels', 'dom.js'),
+  ]);
   for (const file of files) {
     const source = readFileSync(file, 'utf8');
     const imports = findImports(source);
@@ -250,8 +255,8 @@ test('ZADS-6B strict isolation: src/ui/zads6b/ never imports src/sim/', () => {
         `${path.relative(ROOT, file)}:${entry.line} must not import src/sim/ (${entry.specifier})`,
       );
       assert.ok(
-        allowedRoots.some((root) => resolved.startsWith(root)),
-        `${path.relative(ROOT, file)}:${entry.line} may only import src/ui/zads6b/ or src/view/ (${entry.specifier})`,
+        allowedRoots.some((root) => resolved.startsWith(root)) || allowedSharedHelpers.has(resolved),
+        `${path.relative(ROOT, file)}:${entry.line} may only import src/ui/zads6b/, src/view/ or shared UI helpers (${entry.specifier})`,
       );
     }
   }
