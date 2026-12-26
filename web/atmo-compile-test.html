@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atmosphere shader compile test</title>
+<style>
+  body { margin: 0; padding: 12px; background: #0b0f14; color: #e6edf3; font: 14px system-ui, sans-serif; }
+  table { border-collapse: collapse; width: 100%; max-width: 640px; }
+  th, td { border: 1px solid #2d3743; padding: 4px; text-align: center; font-size: 12px; }
+  .ok { color: #3fb950; } .bad { color: #f85149; }
+  canvas.p { width: 100%; max-width: 640px; image-rendering: pixelated; display: block; margin: 4px 0 12px; }
+  pre { white-space: pre-wrap; font-size: 11px; color: #f85149; }
+</style>
+</head>
+<body>
+<h3 id="status">Compiling…</h3>
+<table id="table"><tr><th>tier / mode</th><th>trans</th><th>multi</th><th>irr</th><th>sky</th><th>bake</th><th>bg</th></tr></table>
+<p>Transmittance</p><canvas class="p" id="pT" width="256" height="64"></canvas>
+<p>Sky-View (sun 5°)</p><canvas class="p" id="pS" width="192" height="108"></canvas>
+<p>Background (camera 2 m, sun 5°)</p><canvas class="p" id="pB" width="256" height="144"></canvas>
+<pre id="log"></pre>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+  }
+}
+</script>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const fail = (msg) => { $('log').textContent += `${msg}\n`; $('status').textContent = 'FAIL'; $('status').className = 'bad'; };
+  try {
+    const THREE = await import('three');
+    const P = await import('../src/render/atmosphere/params.js');
+    const G = await import('../src/render/atmosphere/glsl.js');
+    const { createAtmosphereLuts } = await import('../src/render/atmosphere/luts.js');
+    const { ellipsoidCameraParams } = await import('../src/render/atmosphere/math.js');
+    const { EARTH } = await import('../src/config/constants.js');
+
+    const renderer = new THREE.WebGLRenderer({ logarithmicDepthBuffer: true, preserveDrawingBuffer: true });
+    renderer.setSize(256, 144, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    let errors = [];
+    renderer.debug.onShaderError = (gl, program, vs, fs) => {
+      errors.push([gl.getProgramInfoLog(program), gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs)].join('\n'));
+    };
+
+    const blank = new THREE.DataTexture(new Uint8Array([10, 30, 70, 0]), 1, 1);
+    blank.needsUpdate = true;
+    const tri = new THREE.BufferGeometry();
+    tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const drawScreen = (material) => {
+      const mesh = new THREE.Mesh(tri, material);
+      mesh.frustumCulled = false;
+      const scene = new THREE.Scene().add(mesh);
+      renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+    };
+    const small = new THREE.WebGLRenderTarget(4, 4);
+    const compile = (fragmentShader) => {
+      const material = new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3, vertexShader: G.FULLSCREEN_TRI_VERT_GLSL, fragmentShader, depthTest: false,
+      });
+      const scene = new THREE.Scene().add(new THREE.Mesh(tri, material));
+      scene.children[0].frustumCulled = false;
+      renderer.setRenderTarget(small);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      material.dispose();
+    };
+    const copy = (id) => {
+      const c = $(id);
+      c.getContext('2d').drawImage(renderer.domElement, 0, 0, c.width, c.height);
+    };
+
+    const sunEl = 5 * Math.PI / 180;
+    const sun = [Math.cos(sunEl), Math.sin(sunEl), 0];
+    const up = [0, 1, 0];
+    const cam = ellipsoidCameraParams([0, EARTH.b + 2, 0]);
+    const vec = (...a) => ({ value: a.length === 2 ? new THREE.Vector2(...a) : new THREE.Vector3(...a) });
+    const num = (value) => ({ value });
+
+    function background(tier, textures) {
+      return new THREE.ShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        vertexShader: G.FULLSCREEN_TRI_VERT_GLSL,
+        fragmentShader: G.buildBackgroundFrag({ ...P.ATMO_TIERS[tier], rgba8Fallback: textures.rgba8Fallback }),
+        uniforms: {
+          uTransTex: num(textures.transmittance), uMsTex: num(textures.multiScatter),
+          uIrrTex: num(textures.irradiance), uSkyTex: num(textures.skyView),
+          uDayMap: num(blank), uNightMap: num(blank), uCloudMap: num(blank),
+          uHasDayMap: num(1), uHasNightMap: num(0), uHasCloudMap: num(0), uCloudOffset: num(0),
+          uO: vec(...cam.o), uC: num(cam.uC), uCCloud: num(cam.uCCloud), uYScale: num(P.ELLIPSOID_Y_SCALE),
+          uCamForward: vec(1, 0, 0), uCamRight: vec(0, 0, 1), uCamUp: vec(0, 1, 0),
+          uUp: vec(...up), uSunDir: vec(...sun), uEast: vec(0, 0, 1), uNorth: vec(1, 0, 0),
+          uTanHalfFov: vec(1, 0.5625), uSkySize: vec(...textures.skyViewSize),
+          uCamRKm: num(P.ATMO_RG_KM + 0.002), uSunE: num(P.SUN_IRRADIANCE_HDR),
+          uLogDepthFC: num(2 / Math.log2(1e9)), uWaveOriginM: vec(0, 0), uTime: num(0),
+        },
+        depthTest: false,
+      });
+    }
+
+    function preview(textures) {
+      const show = (tex, id, scale) => {
+        const material = new THREE.ShaderMaterial({
+          glslVersion: THREE.GLSL3,
+          vertexShader: G.FULLSCREEN_TRI_VERT_GLSL,
+          fragmentShader: `layout(location = 0) out highp vec4 outColor;
+            in vec2 vUv;
+            uniform sampler2D uTex;
+            void main() { vec3 c = texture(uTex, vUv).rgb * ${scale.toFixed(2)}; outColor = vec4(pow(c / (1.0 + c * ${scale > 1 ? '1.0' : '0.0'}), vec3(0.4545)), 1.0); }`,
+          uniforms: { uTex: { value: tex } },
+        });
+        drawScreen(material);
+        copy(id);
+        material.dispose();
+      };
+      show(textures.transmittance, 'pT', 1);
+      show(textures.skyView, 'pS', 4);
+      const bg = background('medium', textures);
+      drawScreen(bg);
+      copy('pB');
+      bg.dispose();
+    }
+
+    let failures = 0;
+    for (const tier of Object.keys(P.ATMO_TIERS)) {
+      for (const forceRgba8Fallback of [false, true]) {
+        await new Promise((r) => setTimeout(r, 0));
+        const luts = createAtmosphereLuts(THREE, { tier, forceRgba8Fallback });
+        const results = [];
+        const step = (name, fn) => {
+          errors = [];
+          try { fn(); } catch (e) { errors.push(String(e)); }
+          const code = renderer.getContext().getError();
+          if (code) errors.push(`GL error ${code}`);
+          results.push(errors.length === 0);
+          if (errors.length) { failures += 1; fail(`${tier} ${forceRgba8Fallback ? 'RGBA8' : 'auto'} ${name}:\n${errors.join('\n')}`); }
+        };
+        const opts = { ...P.ATMO_TIERS[tier], rgba8Fallback: forceRgba8Fallback };
+        step('trans', () => compile(G.buildTransmittanceFrag(opts)));
+        step('multi', () => compile(G.buildMultiScatterFrag(opts)));
+        step('irr', () => compile(G.buildIrradianceFrag(opts)));
+        step('sky', () => compile(G.buildSkyViewFrag(opts)));
+        step('bake', () => {
+          luts.bakeStatic(renderer);
+          luts.updateSkyView(renderer, { sunDir: sun, up, altM: 2 });
+        });
+        let textures;
+        step('background', () => {
+          textures = luts.getTextures();
+          const material = background(tier, textures);
+          drawScreen(material);
+          material.dispose();
+        });
+        const mode = textures?.rgba8Fallback ? 'RGBA8' : 'RGBA16F';
+        const row = $('table').insertRow();
+        row.insertCell().textContent = `${tier} / ${mode}`;
+        for (const ok of results) {
+          const cell = row.insertCell();
+          cell.textContent = ok ? 'PASS' : 'FAIL';
+          cell.className = ok ? 'ok' : 'bad';
+        }
+        if (tier === 'medium' && !forceRgba8Fallback) preview(textures);
+        luts.dispose();
+      }
+    }
+    if (!failures) { $('status').textContent = 'ALL PASS'; $('status').className = 'ok'; }
+  } catch (error) {
+    fail(error?.stack ?? String(error));
+  }
+</script>
+</body>
+</html>
