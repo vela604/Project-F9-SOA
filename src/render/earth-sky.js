@@ -724,6 +724,7 @@ export function createEarthSky({
       if (THREE.AlwaysDepth !== undefined) bg.material.depthFunc = THREE.AlwaysDepth;
     }
     scene.add?.(bg.mesh);
+    ocean.visible = false;
     if (renderer) {
       try {
         luts.bakeStatic(renderer);
@@ -884,6 +885,7 @@ export function createEarthSky({
     }
     earth.receiveShadow = q.shadows;
     ocean.receiveShadow = q.shadows;
+    ocean.visible = !hillaireActive;
     pad.receiveShadow = q.shadows;
     if (!q.ocean) groundGroup.visible = false;
     return { ...q };
@@ -1234,6 +1236,7 @@ export function createEarthSky({
       }
     } else {
       groundGroup.visible = Boolean(q.ocean && altitude < GROUND_ALTITUDE_M);
+      ocean.visible = !hillaireActive;
 
       // Local geodetic horizon basis in render space (pole is render +Y).
       const ux = _up[0], uy = _up[1], uz = _up[2];

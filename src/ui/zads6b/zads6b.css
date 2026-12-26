@@ -881,7 +881,7 @@ button { font: inherit; color: inherit; }
 .z6b-action-bar {
   position: absolute;
   left: 50%;
-  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 180px);
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 118px);
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -1009,7 +1009,7 @@ button { font: inherit; color: inherit; }
 .z6b-timeline {
   position: absolute;
   left: 50%;
-  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 74px);
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 64px);
   z-index: 46;
   width: min(560px, calc(100vw - 20px));
   transform: translateX(-50%);
@@ -1175,7 +1175,7 @@ button { font: inherit; color: inherit; }
 }
 
 .z6b-deck[data-state="closed"] { height: 48px; }
-.z6b-deck[data-state="peek"] { height: 96px; }
+.z6b-deck[data-state="peek"] { height: 58px; }
 .z6b-deck[data-state="half"] { height: 44vh; }
 .z6b-deck[data-state="full"] { height: 72vh; }
 
@@ -1537,12 +1537,12 @@ button { font: inherit; color: inherit; }
 /* ── ZADS-6B-3 layout integration ────────────────────────────────────── */
 
 .z6b-roster-zone {
-  top: calc(max(8px, env(safe-area-inset-top)) + 96px);
+  top: calc(max(8px, env(safe-area-inset-top)) + 110px);
   bottom: auto;
 }
 
 .z6b-hero-zone {
-  top: calc(max(8px, env(safe-area-inset-top)) + 106px);
+  top: calc(max(8px, env(safe-area-inset-top)) + 166px);
   bottom: auto;
 }
 
@@ -1553,17 +1553,18 @@ button { font: inherit; color: inherit; }
 
 @media (max-width: 899px) {
   .z6b-roster-zone {
-    top: calc(max(8px, env(safe-area-inset-top)) + 96px);
+    top: calc(max(8px, env(safe-area-inset-top)) + 110px);
     bottom: auto;
   }
   .z6b-hero-zone {
-    top: calc(max(8px, env(safe-area-inset-top)) + 106px);
+    top: calc(max(8px, env(safe-area-inset-top)) + 166px);
     bottom: auto;
   }
-  .z6b-engineer-zone {
-    top: calc(max(8px, env(safe-area-inset-top)) + 156px);
+  .z6b-engineer-zone,
+  .z6b-shell[data-density="engineer"] .z6b-engineer-zone {
+    top: calc(max(8px, env(safe-area-inset-top)) + 232px);
     bottom: auto;
-    max-height: calc(100vh - 380px);
+    max-height: calc(100vh - 420px);
   }
   .z6b-controls-zone .z6b-throttle {
     bottom: calc(max(8px, env(safe-area-inset-bottom)) + 188px);
@@ -1572,9 +1573,9 @@ button { font: inherit; color: inherit; }
     bottom: calc(max(8px, env(safe-area-inset-bottom)) + 188px);
   }
   .z6b-action-bar {
-    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 124px);
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 118px);
   }
-  .z6b-deck[data-state="peek"] { height: 96px; }
+  .z6b-deck[data-state="peek"] { height: 58px; }
 }
 
 @media (max-width: 420px) {
@@ -1610,10 +1611,10 @@ button { font: inherit; color: inherit; }
   .z6b-stickpad { width: 96px; height: 96px; }
   .z6b-stick-knob { width: 36px; height: 36px; margin-left: -18px; margin-top: -18px; }
   .z6b-action-bar {
-    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 124px);
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 118px);
     width: min(200px, 34vw);
   }
-  .z6b-timeline { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 62px); width: min(440px, 64vw); }
+  .z6b-timeline { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 64px); width: min(440px, 64vw); }
   .z6b-deck[data-state="peek"] { height: 58px; }
   .z6b-deck[data-state="half"] { height: 56vh; }
   .z6b-deck[data-state="full"] { height: 78vh; }

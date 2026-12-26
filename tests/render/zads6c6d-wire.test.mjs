@@ -212,6 +212,7 @@ class VolumetricRenderer extends WebGLRenderer {
   }
   getRenderTarget() { return this._target; }
   setRenderTarget(target) { this._target = target; return this; }
+  getPixelRatio() { return this.pixelRatio; }
   clear() { this.clearCalls += 1; }
   getClearColor(target) {
     if (target) {
@@ -356,6 +357,8 @@ test('volumetric plumes, HDR post-fx and ground FX wire into the render pipeline
     const sc = scenario('pad-ready');
     engine.setLocalSolarHour(12);
     engine.sync(sc.sim, sc.session, { dtS: 1 / 60 });
+    assert.equal(engine.earthSky.ocean.visible, false, 'Hillaire mode hides the legacy ocean patch');
+    assert.equal(engine.earthSky.pad.visible, true, 'Local coastal pad patch stays visible');
 
     const bodyId = sc.body.id;
     const record = engine.volumetricFx.clusters.get(bodyId);
@@ -396,7 +399,12 @@ test('volumetric plumes, HDR post-fx and ground FX wire into the render pipeline
       return original.endAndPresent(r, options);
     };
     renderer.render = (targetScene, camera) => {
-      timeline.push({ type: 'render', scene: targetScene, target: renderer.getRenderTarget() });
+      timeline.push({
+        type: 'render',
+        scene: targetScene,
+        target: renderer.getRenderTarget(),
+        autoClear: renderer.autoClear,
+      });
       return original.render(targetScene, camera);
     };
     renderer.events.length = 0;
@@ -410,11 +418,14 @@ test('volumetric plumes, HDR post-fx and ground FX wire into the render pipeline
     assert.equal(timeline[1].target, mainTarget);
     assert.equal(timeline[3].scene, fxScene, 'second pass renders the dedicated fxScene');
     assert.equal(timeline[3].target, fxTarget);
+    assert.equal(timeline[3].autoClear, false, 'fxScene pass cannot auto-clear alpha back to 1.0');
     assert.ok(fxTarget && fxTarget !== mainTarget);
     assert.equal(fxTarget.depthTexture ?? null, null, 'fx target never owns the sampled depth texture');
     assert.ok(presentOptions);
     assert.equal(presentOptions.exposure, renderer.toneMappingExposure);
     assert.equal(presentOptions.bloomStrength, 0.35);
+    assert.equal(presentOptions.heatHazeStrength, 0, 'engines-off pad keeps heat haze at 0');
+    assert.equal(renderer.autoClear, true, 'autoClear restored after the frame');
     assert.equal(renderer.getRenderTarget(), null, 'endAndPresent presents to the default framebuffer');
     assert.equal(timeline.at(-1).target, null);
 
@@ -441,19 +452,22 @@ test('volumetric plumes, HDR post-fx and ground FX wire into the render pipeline
     assert.ok(isDescendantOf(record.rcsMesh, scene), 'RCS puffs stay in the main scene for hull depth test');
     assert.ok(!isDescendantOf(record.rcsMesh, fxScene));
 
-    // Resize rebinds the new depth texture + res-scaled FX size onto cluster and groundFx.
+    // Resize sizes postFx by drawing-buffer pixels (CSS width * DPR) and rebinds depth/fxSize.
     const oldDepth = postFx.getDepthTexture();
+    renderer.setPixelRatio(2);
     engine.resize(800, 600);
     const resizedDepth = postFx.getDepthTexture();
     assert.ok(resizedDepth && resizedDepth !== oldDepth, 'resize allocates a new depth texture');
-    assert.deepEqual(postFx.getFxSize(), { width: 320, height: 240 });
+    assert.equal(postFx.getSceneTarget().width, 1600, 'postFx main target uses DPR-scaled pixels');
+    assert.equal(postFx.getSceneTarget().height, 1200);
+    assert.deepEqual(postFx.getFxSize(), { width: 640, height: 480 });
     assert.equal(record.cluster.uniforms.uDepth.value, resizedDepth);
     assert.equal(record.cluster.uniforms.uHasDepth.value, 1);
-    assert.equal(record.cluster.uniforms.uResolution.value.x, 320);
-    assert.equal(record.cluster.uniforms.uResolution.value.y, 240);
+    assert.equal(record.cluster.uniforms.uResolution.value.x, 640);
+    assert.equal(record.cluster.uniforms.uResolution.value.y, 480);
     assert.equal(groundFx.uniforms.uDepthTex.value, resizedDepth);
     assert.equal(groundFx.uniforms.uHasDepthTex.value, 1);
-    assert.deepEqual(groundFx.uniforms.uDepthRes.value, [320, 240]);
+    assert.deepEqual(groundFx.uniforms.uDepthRes.value, [640, 480]);
 
     // Tier switch to high rebuilds the cluster mesh and rebinds again.
     engine.setQuality('high');
@@ -532,6 +546,9 @@ test('volumetric plumes, HDR post-fx and ground FX wire into the render pipeline
     assert.ok(stateAt10.heightAboveSurfaceM < 1);
     assert.ok(activeRecord.cluster.uniforms.uTeaTeb.value > 0, 'TEA-TEB flash is active during startup');
     assert.ok(Number.isFinite(activeRecord.cluster.uniforms.uRe.value));
+    assert.ok(presentOptions.heatHazeStrength > 0, 'active firing thrust gates heat haze on');
+    assert.ok(presentOptions.heatHazeStrength <= 0.35);
+    assert.ok(presentOptions.heatHazeCenter[1] >= 0 && presentOptions.heatHazeCenter[1] <= 1);
 
     // Rewind: advance to tick 30 (flash expires), then jump backwards to tick 0.
     for (let i = 0; i < 20; i += 1) {

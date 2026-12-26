@@ -95,6 +95,7 @@ export function createPostFx(THREE, {
   let main = null;
   let fx = null;
   let fxUsed = false;
+  let savedAutoClear = null;
   let disposed = false;
   const mipTargets = [];
   const type = forceRgba8Fallback ? THREE.UnsignedByteType : THREE.HalfFloatType;
@@ -181,6 +182,10 @@ export function createPostFx(THREE, {
     getSceneTarget: () => main,
     getFxSize: fxSize,
     beginScene(renderer) {
+      if (savedAutoClear !== null) {
+        renderer.autoClear = savedAutoClear;
+        savedAutoClear = null;
+      }
       fxUsed = false;
       renderer.setRenderTarget(main);
       renderer.clear();
@@ -193,12 +198,14 @@ export function createPostFx(THREE, {
     beginFx(renderer) {
       if (!main?.depthTexture) return null;
       fx ??= target(fxSize().width, fxSize().height);
+      if (savedAutoClear === null) savedAutoClear = renderer.autoClear;
       renderer.getClearColor(savedClear);
       const alpha = renderer.getClearAlpha();
       renderer.setRenderTarget(fx);
       renderer.setClearColor(0x000000, 0);
       renderer.clear();
       renderer.setClearColor(savedClear, alpha);
+      renderer.autoClear = false;
       fxUsed = true;
       return fx;
     },
@@ -206,31 +213,35 @@ export function createPostFx(THREE, {
       bloomStrength = 0.35, exposure = 1.0, heatHazeCenter = null, heatHazeStrength = 0, timeS = 0,
     } = {}) {
       if (!main) return;
-      const autoClear = renderer.autoClear;
+      const restoreAutoClear = savedAutoClear !== null ? savedAutoClear : renderer.autoClear;
+      savedAutoClear = null;
       renderer.autoClear = false;
-      draw(renderer, materials.prefilter, mipTargets[0], main.texture, w, h);
-      for (let i = 1; i < mipTargets.length; i += 1) {
-        const from = mipTargets[i - 1];
-        draw(renderer, materials.downsample, mipTargets[i], from.texture, from.width, from.height);
+      try {
+        draw(renderer, materials.prefilter, mipTargets[0], main.texture, w, h);
+        for (let i = 1; i < mipTargets.length; i += 1) {
+          const from = mipTargets[i - 1];
+          draw(renderer, materials.downsample, mipTargets[i], from.texture, from.width, from.height);
+        }
+        for (let i = mipTargets.length - 2; i >= 0; i -= 1) {
+          const from = mipTargets[i + 1];
+          draw(renderer, materials.upsample, mipTargets[i], from.texture, from.width, from.height);
+        }
+        const u = materials.composite.uniforms;
+        u.tSrc.value = main.texture;
+        u.tBloom.value = mipTargets[0].texture;
+        u.tFx.value = fxUsed ? fx.texture : null;
+        u.uHasFx.value = fxUsed ? 1 : 0;
+        u.uBloom.value = bloomStrength / mipTargets.length;
+        u.uExposure.value = exposure;
+        u.uAspect.value = w / h;
+        u.uTimeS.value = timeS % 1000;
+        const haze = CINEMATIC_FX_TIERS[tierName].heatHaze && heatHazeCenter;
+        u.uHaze.value = haze ? heatHazeStrength : 0;
+        if (haze) u.uHazeCenter.value.set(heatHazeCenter[0], heatHazeCenter[1]);
+        draw(renderer, materials.composite, null);
+      } finally {
+        renderer.autoClear = restoreAutoClear;
       }
-      for (let i = mipTargets.length - 2; i >= 0; i -= 1) {
-        const from = mipTargets[i + 1];
-        draw(renderer, materials.upsample, mipTargets[i], from.texture, from.width, from.height);
-      }
-      const u = materials.composite.uniforms;
-      u.tSrc.value = main.texture;
-      u.tBloom.value = mipTargets[0].texture;
-      u.tFx.value = fxUsed ? fx.texture : null;
-      u.uHasFx.value = fxUsed ? 1 : 0;
-      u.uBloom.value = bloomStrength / mipTargets.length;
-      u.uExposure.value = exposure;
-      u.uAspect.value = w / h;
-      u.uTimeS.value = timeS % 1000;
-      const haze = CINEMATIC_FX_TIERS[tierName].heatHaze && heatHazeCenter;
-      u.uHaze.value = haze ? heatHazeStrength : 0;
-      if (haze) u.uHazeCenter.value.set(heatHazeCenter[0], heatHazeCenter[1]);
-      draw(renderer, materials.composite, null);
-      renderer.autoClear = autoClear;
     },
     // Depth texture identity changes on resize, tier change and context restore: rebind it.
     setSize(nextW, nextH) {

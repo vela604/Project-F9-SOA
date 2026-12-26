@@ -26,6 +26,7 @@ import { createPlanetView } from './planet-view.js';
 import { createSceneryManager } from './scenery.js';
 import { createPostFx } from './post-fx.js';
 import { createVolumetricFx } from './volumetric-fx.js';
+import { detectHalfFloatRenderSupport } from './atmosphere/luts.js';
 
 const CAMERA_FOV_DEG = 55;
 const CAMERA_NEAR_M = 0.2;
@@ -188,13 +189,25 @@ export function createRenderEngine({
   let postFx = null;
   let volumetricFx = null;
   let groundFx = null;
+  const drawingBufferSize = () => {
+    const dpr = renderer.getPixelRatio
+      ? renderer.getPixelRatio()
+      : Math.min(pixelRatio(), qualityState.pixelRatioCap);
+    return {
+      width: Math.max(1, Math.round(width * dpr)),
+      height: Math.max(1, Math.round(height * dpr)),
+    };
+  };
   if (useVolumetricFx) {
     fxScene = new THREE.Scene();
+    const bufferSize = drawingBufferSize();
     postFx = createPostFx(THREE, {
       tier: qualityState.preset,
-      width,
-      height,
-      forceRgba8Fallback,
+      width: bufferSize.width,
+      height: bufferSize.height,
+      forceRgba8Fallback: forceRgba8Fallback
+        || (typeof renderer.getContext === 'function'
+          && !detectHalfFloatRenderSupport(renderer, { forceRgba8Fallback })),
       useMsaa: false,
     });
     volumetricFx = createVolumetricFx({
@@ -323,7 +336,15 @@ export function createRenderEngine({
     if (volumetricFx && postFx && !planetMode && !postFx.isBypassed()) {
       postFx.beginScene(renderer);
       renderer.render(scene, camera);
-      if (postFx.beginFx(renderer)) renderer.render(fxScene, camera);
+      if (postFx.beginFx(renderer)) {
+        const autoClear = renderer.autoClear;
+        renderer.autoClear = false;
+        try {
+          renderer.render(fxScene, camera);
+        } finally {
+          renderer.autoClear = autoClear;
+        }
+      }
       postFx.endAndPresent(renderer, {
         exposure: renderer.toneMappingExposure,
         bloomStrength: 0.35,
@@ -497,11 +518,21 @@ export function createRenderEngine({
         focusBodyId,
       });
     }
+    let firingThrust = 0;
+    if (volumetricFx && focusBodyId) {
+      const clusterState = volumetricFx.getClusterState?.(focusBodyId);
+      if (clusterState && clusterState.activeEngines > 0 && isNumber(clusterState.maxThrottle)) {
+        firingThrust = Math.max(0, clusterState.maxThrottle);
+      }
+    }
     const projected = focusBodyId ? projectBodyToScreen(sim, focusBodyId) : null;
     if (projected) {
+      const screenY = projected.onScreen ? projected.ny : projected.edgeNy;
       lastHeatHazeCenter[0] = projected.onScreen ? projected.nx : projected.edgeNx;
-      lastHeatHazeCenter[1] = projected.onScreen ? projected.ny : projected.edgeNy;
-      lastHeatHazeStrength = projected.onScreen ? 0.35 : 0;
+      lastHeatHazeCenter[1] = 1 - screenY;
+      lastHeatHazeStrength = (projected.onScreen && firingThrust > 0.01)
+        ? 0.35 * Math.min(1, firingThrust)
+        : 0;
     } else {
       lastHeatHazeCenter[0] = 0.5;
       lastHeatHazeCenter[1] = 0.5;
@@ -537,7 +568,11 @@ export function createRenderEngine({
     vehicles.setWireframe(Boolean(overlaysMgr.flags.wireframe));
     vehicles.setDetailLevel(qualityState);
     vehicles.setShadows(Boolean(qualityState.shadows));
-    if (postFx) postFx.setTier(qualityState.preset);
+    if (postFx) {
+      postFx.setTier(qualityState.preset);
+      const bufferSize = drawingBufferSize();
+      postFx.setSize(bufferSize.width, bufferSize.height);
+    }
     if (volumetricFx) volumetricFx.setTier(qualityState.preset);
     lastPatchedMeshCount = -1;
     rebindFxDepth();
@@ -558,7 +593,10 @@ export function createRenderEngine({
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix?.();
-    if (postFx) postFx.setSize(w, h);
+    if (postFx) {
+      const bufferSize = drawingBufferSize();
+      postFx.setSize(bufferSize.width, bufferSize.height);
+    }
     rebindFxDepth();
     return { width: w, height: h };
   }

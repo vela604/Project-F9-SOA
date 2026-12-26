@@ -132,6 +132,24 @@ test('low post tier is bypassed with no passes', () => {
   fx.dispose();
 });
 
+test('beginFx disables autoClear so fx cannot be wiped opaque; endAndPresent restores it', () => {
+  const fx = createPostFx(THREE, { tier: 'medium' });
+  const renderer = makeRenderer();
+  fx.beginScene(renderer);
+  const fxTarget = fx.beginFx(renderer);
+  assert.ok(fxTarget);
+  assert.equal(renderer.autoClear, false, 'fx scene render must not auto-clear alpha back to 1.0');
+  fx.endAndPresent(renderer);
+  assert.equal(renderer.autoClear, true, 'autoClear restored after presenting');
+  // beginScene defensively restores autoClear if a prior beginFx was never presented.
+  fx.beginScene(renderer);
+  fx.beginFx(renderer);
+  assert.equal(renderer.autoClear, false);
+  fx.beginScene(renderer);
+  assert.equal(renderer.autoClear, true);
+  fx.dispose();
+});
+
 test('mip chain passes, depth safety, resize, fallback and dispose', () => {
   live.clear();
   for (const [tier, mips] of [['medium', 3], ['high', 5], ['ultra', 6]]) {
