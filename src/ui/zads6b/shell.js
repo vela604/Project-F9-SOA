@@ -13,6 +13,10 @@ import { createCommandTracker } from './commands.js';
 import { selectDisplayModel } from './select.js';
 import { createRosterWidget } from './widgets/roster.js';
 import { createReadoutsWidget, setText } from './widgets/readouts.js';
+import { createControlsWidget } from './widgets/controls.js';
+import { createTimelineWidget } from './widgets/timeline.js';
+import { createDeckWidget } from './widgets/deck.js';
+import { attachFlightKeyboard } from './input/keyboard.js';
 
 const WARP_STEPS = Object.freeze([1, 2, 5]);
 const DENSITY_LABELS = Object.freeze({ cinema: 'Cinema', fly: 'Fly', engineer: 'Engineer' });
@@ -104,6 +108,20 @@ export function mountFlightShell({
   const rosterWidget = createRosterWidget(ownerDoc, { port, store });
   const readoutsWidget = createReadoutsWidget(ownerDoc);
 
+  // ── Flight controls, unified deck, timeline & keyboard (ZADS-6B-3) ───
+  const controlsWidget = createControlsWidget(ownerDoc, { port, commands, store });
+  const deckWidget = createDeckWidget(ownerDoc, { port, commands, store });
+  const timelineWidget = createTimelineWidget(ownerDoc, {
+    port,
+    onReplayModeChange: (active) => {
+      shellEl.classList.toggle('is-replay-select', Boolean(active));
+    },
+  });
+  statusPill.setAttribute('role', 'button');
+  statusPill.setAttribute('tabindex', '0');
+  statusPill.setAttribute('aria-label', 'Open Honest Spec Plate');
+  statusPill.addEventListener('click', () => { deckWidget.openSpecPlate(); });
+
   // ── Engineer inspector ────────────────────────────────────────────────
   const engineerZone = el(host, 'aside', { class: 'z6b-engineer-zone', 'aria-label': 'Engineer inspector' });
   const engineerTitle = el(host, 'div', { class: 'z6b-eng-title', text: 'Engineer' });
@@ -151,9 +169,18 @@ export function mountFlightShell({
     rosterWidget.element,
     readoutsWidget.element,
     engineerZone,
+    controlsWidget.element,
+    timelineWidget.element,
+    deckWidget.element,
     targetIndicator.element,
   );
   root.append(shellEl);
+  root.addEventListener?.('keydown', (event) => {
+    if (event?.key === 'Enter' && event.target === statusPill) {
+      event.preventDefault?.();
+      deckWidget.openSpecPlate();
+    }
+  });
 
   // ── State / rendering ────────────────────────────────────────────────
   let lastSnapshot = null;
@@ -215,7 +242,12 @@ export function mountFlightShell({
       commands.onEpochChange(reason);
       lastEpoch = epoch;
       lastEpochReason = reason;
-      if (reason === 'init' || reason === 'restore') recentEvents.length = 0;
+      if (reason === 'init' || reason === 'restore') {
+        recentEvents.length = 0;
+        controlsWidget.zeroHeldInputs();
+        if (reason === 'init') timelineWidget.reset();
+        timelineWidget.onEpochRestore(snapshot?.time?.tick ?? 0);
+      }
     }
 
     const acks = snapshot?.logs?.commandAcks;
@@ -231,6 +263,7 @@ export function mountFlightShell({
         recentEvents.push(event);
         while (recentEvents.length > MAX_ENGINEER_EVENTS) recentEvents.shift();
       }
+      timelineWidget.ingestEvents(events);
     }
 
     const state = store.getState();
@@ -242,6 +275,8 @@ export function mountFlightShell({
     lastSnapshot = snapshot;
     lastModel = model;
     applyModel(model, snapshot);
+    controlsWidget.update(model, snapshot, nowMs);
+    deckWidget.update(model, snapshot, nowMs);
     return model;
   }
 
@@ -334,6 +369,14 @@ export function mountFlightShell({
   }
   if (typeof ownerDoc?.addEventListener === 'function') ownerDoc.addEventListener('keydown', onKeyDown);
 
+  const keyboard = attachFlightKeyboard({
+    doc: ownerDoc,
+    win: windowObj,
+    controlsWidget,
+    shell: shellEl,
+    port,
+  });
+
   // ── Boot ─────────────────────────────────────────────────────────────
   processSnapshot(initialTelemetry, Date.now());
   applyDensityMode(store.getState().density);
@@ -343,6 +386,10 @@ export function mountFlightShell({
   function dispose() {
     unsubscribePort?.();
     if (typeof ownerDoc?.removeEventListener === 'function') ownerDoc.removeEventListener('keydown', onKeyDown);
+    keyboard?.dispose?.();
+    controlsWidget.dispose?.();
+    timelineWidget.dispose?.();
+    deckWidget.dispose?.();
     compass.dispose?.();
     targetIndicator.dispose?.();
     rosterWidget.dispose?.();
@@ -357,6 +404,9 @@ export function mountFlightShell({
     setDensity,
     updateFrame,
     refreshTelemetry,
+    controlsWidget,
+    timelineWidget,
+    deckWidget,
     dispose,
     canvas,
     renderEngine,
