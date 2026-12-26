@@ -15,11 +15,127 @@ import { createPanelRegistry, UiError } from '../../src/ui/panel-registry.js';
 import { createLayoutManager, WORKSPACE_PRESETS, LAYOUT_VERSION } from '../../src/ui/layouts.js';
 import { registerDefaultPanels } from '../../src/ui/panels/index.js';
 import { createMissionController } from '../../src/ui/controller.js';
+import { mountControlRoom } from '../../src/ui/dom-shell.js';
 import { earthRotationAngle, siteToEci } from '../../src/frames/frames.js';
 import { THREE } from '../render/three-stub.mjs';
 
 const DATA = loadVehicleData();
 const SITES = loadSitesFile();
+
+// Minimal fake DOM for the DOM control room mount regression (same pattern as s21/s22).
+function createFakeDocument() {
+  class FakeElement {
+    constructor(doc, tagName) {
+      this.ownerDocument = doc;
+      this.tagName = String(tagName).toUpperCase();
+      this.children = [];
+      this.parentNode = null;
+      this.className = '';
+      this.dataset = {};
+      this.style = {};
+      this.handlers = {};
+      this._text = null;
+      this.value = '';
+      this.checked = false;
+      this.hidden = false;
+      const read = () => new Set(String(this.className).split(/\s+/).filter(Boolean));
+      const write = (set) => { this.className = [...set].join(' '); };
+      this.classList = {
+        contains: (name) => read().has(name),
+        add: (...names) => { const set = read(); names.forEach((name) => set.add(name)); write(set); },
+        remove: (...names) => { const set = read(); names.forEach((name) => set.delete(name)); write(set); },
+        toggle: (name, force) => {
+          const set = read();
+          const want = force === undefined ? !set.has(name) : Boolean(force);
+          if (want) set.add(name); else set.delete(name);
+          write(set);
+          return want;
+        },
+      };
+    }
+
+    get lastChild() { return this.children[this.children.length - 1] ?? null; }
+    get textContent() {
+      return this._text !== null ? this._text : this.children.map((child) => child.textContent).join('');
+    }
+    set textContent(value) {
+      this._text = String(value);
+      this.children.forEach((child) => { child.parentNode = null; });
+      this.children = [];
+    }
+    append(...nodes) {
+      for (const node of nodes) {
+        const child = typeof node === 'string' ? this.ownerDocument.createTextNode(node) : node;
+        if (child.parentNode) child.remove();
+        child.parentNode = this;
+        this.children.push(child);
+      }
+    }
+    replaceChildren(...nodes) {
+      this.children.forEach((child) => { child.parentNode = null; });
+      this.children = [];
+      this.append(...nodes);
+    }
+    remove() {
+      if (!this.parentNode) return;
+      const index = this.parentNode.children.indexOf(this);
+      if (index >= 0) this.parentNode.children.splice(index, 1);
+      this.parentNode = null;
+    }
+    addEventListener(type, handler) { (this.handlers[type] ??= []).push(handler); }
+    click() { this.dispatch('click'); }
+    dispatch(type) { for (const handler of this.handlers[type] ?? []) handler({ target: this }); }
+    setAttribute(name, value) { this[name] = value; }
+    matchesSimple(node, sel) {
+      if (sel.startsWith('.')) return !!node.classList && node.classList.contains(sel.slice(1));
+      return node.tagName === sel.toUpperCase();
+    }
+    matchesSelector(node, selector) {
+      const parts = selector.trim().split(/\s+/);
+      if (parts.length === 1) return this.matchesSimple(node, parts[0]);
+      if (!this.matchesSimple(node, parts[parts.length - 1])) return false;
+      let ancestor = node.parentNode;
+      for (let i = parts.length - 2; i >= 0; i -= 1) {
+        let found = false;
+        while (ancestor) {
+          if (this.matchesSimple(ancestor, parts[i])) {
+            found = true;
+            ancestor = ancestor.parentNode;
+            break;
+          }
+          ancestor = ancestor.parentNode;
+        }
+        if (!found) return false;
+      }
+      return true;
+    }
+    querySelectorAll(selector) {
+      const found = [];
+      const walk = (node) => {
+        for (const child of node.children) {
+          if (child.tagName === '#TEXT') continue;
+          found.push(child);
+          walk(child);
+        }
+      };
+      walk(this);
+      const selectors = selector.split(',').map((part) => part.trim()).filter(Boolean);
+      return found.filter((node) => selectors.some((sel) => this.matchesSelector(node, sel)));
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+  }
+
+  const doc = {};
+  doc.createElement = (tag) => new FakeElement(doc, tag);
+  doc.createTextNode = (text) => {
+    const node = new FakeElement(doc, '#text');
+    node._text = String(text);
+    return node;
+  };
+  doc.body = doc.createElement('body');
+  doc.defaultView = { devicePixelRatio: 1, prompt: () => null };
+  return doc;
+}
 
 const scenario = (id, extra = {}) => createScenario(id, { data: DATA, sites: SITES, ...extra });
 const norm = (v) => Math.hypot(v[0], v[1], v[2]);
@@ -383,4 +499,57 @@ test('S18 setFocusBody emits a focus notification so HUD overlays resync to the 
     unsubscribe();
     controller.dispose();
   }
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 7. ZADS-5J crash diagnostics, rejected command acks and DOM shell crash status.
+
+test('S18 ZADS-5J crash diagnostics expose fields and show CRASHED + rejected ack toast in DOM shell', () => {
+  const controller = makeController('landing-approach', { data: DATA, sites: SITES });
+  const registry = makeRegistry();
+  const layout = createLayoutManager(registry);
+  layout.applyPreset('debug');
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const shell = mountControlRoom({ root, controller, registry, layoutManager: layout });
+  try {
+    const initial = controller.getUiState();
+    assert.equal(typeof initial.crashed, 'boolean', 'getUiState exposes crashed');
+    assert.ok('crashReason' in initial, 'getUiState exposes crashReason');
+    assert.equal(typeof initial.pendingCommands, 'number', 'getUiState exposes pendingCommands');
+    assert.ok('lastRejectedAck' in initial, 'getUiState exposes lastRejectedAck');
+    assert.equal(initial.lastRejectedAck, null, 'no rejected ack at start');
+    assert.equal(initial.rejectedAckCount, 0, 'rejectedAckCount starts at 0');
+
+    let crashed = false;
+    for (let i = 0; i < TICKS(12); i += 1) {
+      controller.stepOnce();
+      if (controller.getUiState().crashed) { crashed = true; break; }
+    }
+    assert.ok(crashed, 'landing-approach must crash on impact');
+    const crashedState = controller.getUiState();
+    assert.equal(crashedState.crashed, true, 'crashed flag is true after impact');
+    assert.ok(crashedState.crashReason, `crashReason exposed (${crashedState.crashReason})`);
+    assert.equal(root.querySelectorAll('.cr-status-label')[0].textContent, 'CRASHED', 'status label shows CRASHED');
+    assert.equal(root.querySelectorAll('.cr-ignite-btn')[0].textContent, '✕ CRASHED', 'ignite button shows ✕ CRASHED');
+    assert.ok(root.querySelectorAll('.cr-ignite-btn')[0].classList.contains('crashed'), 'ignite button has crashed class');
+    assert.ok(root.querySelectorAll('.cr-status-dot')[0].classList.contains('crashed'), 'status dot has crashed class');
+
+    const pending = controller.ignite({ throttle: 1 });
+    assert.ok(pending.length > 0, 'ignite command enqueued');
+    assert.equal(controller.getUiState().pendingCommands, pending.length, 'pendingCommands reflects queued ignite commands');
+    controller.stepOnce();
+    const after = controller.getUiState();
+    assert.equal(after.lastRejectedAck?.reason, 'vehicle_crashed', 'crashed vehicle rejects ignite with vehicle_crashed');
+    assert.ok(after.rejectedAckCount >= 1, 'rejectedAckCount increments on rejected commands');
+    const toast = root.querySelectorAll('.cr-toast')[0];
+    assert.ok(toast.classList.contains('show'), 'rejected command surfaces toast');
+    assert.ok(toast.textContent.includes('rejected'), `toast mentions rejection: ${toast.textContent}`);
+    assert.ok(toast.textContent.includes('vehicle crashed'), `toast explains vehicle crashed: ${toast.textContent}`);
+  } finally {
+    shell.destroy();
+    controller.dispose();
+  }
+  assert.equal(root.children.length, 0, 'control room destroy clears the page');
 });

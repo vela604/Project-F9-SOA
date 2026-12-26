@@ -451,7 +451,7 @@ test('ZADS-5C focus target ground sites recenter origin and switch cleanly back 
 // ---------------------------------------------------------------------------------------------------
 // 8. ZADS-5I FH black attach hardware, ENU handedness, heading and body screen projection.
 
-test('ZADS-5I FH builds black collar/upper band/lower strut and sl-b separation detaches its attach band', () => {
+test('ZADS-5J FH builds external black tubular connector and sl-b separation detaches its attach bar', () => {
   const sc = scenario('pad-ready', { vehicleId: 'fh' });
   const count = (rig) => {
     const counts = new Map();
@@ -465,10 +465,14 @@ test('ZADS-5I FH builds black collar/upper band/lower strut and sl-b separation 
   try {
     const before = count(stackRig);
     assert.equal(before.get('multi-core-attachments'), 1, 'FH builds one multi-core attachment assembly');
-    assert.equal(before.get('fh-upper-attach-band'), 2, 'two black upper inter-core attachment bands');
+    assert.equal(before.get('fh-center-attach-yoke'), 1, 'FH builds one center-core mounting yoke');
+    assert.equal(before.get('fh-upper-attach-band'), 2, 'two black upper inter-core attachment linkages');
+    assert.equal(before.get('fh-upper-attach-bar'), 4, 'front/back horizontal cross-tubes span both side boosters');
+    assert.equal(before.get('fh-upper-attach-elbow'), 4, 'front/back 90-degree elbow knuckles above the grid fins');
+    assert.equal(before.get('fh-upper-attach-drop'), 4, 'front/back vertical drop actuator columns between grid fins');
     assert.equal(before.get('fh-lower-attach-strut'), 2, 'two black lower Octaweb tie struts');
-    assert.ok((before.get('nosecone-carbon-collar') ?? 0) >= 2, 'FH nosecones get full-360 carbon collars');
-    assert.equal(before.get('nosecone-collar-rim'), before.get('nosecone-carbon-collar'), 'each collar carries its dark rim');
+    assert.equal(before.get('nosecone-carbon-collar') ?? 0, 0, 'side-booster nosecones stay crisp white (no black collar)');
+    assert.equal(before.get('nosecone-collar-rim') ?? 0, 0, 'no nosecone collar rim');
   } finally {
     stackRig.dispose?.();
   }
@@ -482,17 +486,20 @@ test('ZADS-5I FH builds black collar/upper band/lower strut and sl-b separation 
   const booster = bodies.find((body) => body !== stack);
   assert.ok(booster, 'detached side-booster body exists');
 
-  for (const [label, body, upperBands, lowerStruts] of [
-    ['core stack', stack, 1, 1],
-    ['detached side booster', booster, 0, 0],
+  for (const [label, body, upperBands, bars, drops, lowerStruts] of [
+    ['core stack', stack, 1, 2, 2, 1],
+    ['detached side booster', booster, 0, 0, 0, 0],
   ]) {
     const rig = buildVehicleMesh(body.assembly, { THREE, segments: 8, detailLevel: 'low' });
     try {
       const counts = count(rig);
       assert.equal(counts.get('fh-upper-attach-band') ?? 0, upperBands, `${label} upper attach bands`);
+      assert.equal(counts.get('fh-upper-attach-bar') ?? 0, bars, `${label} horizontal attach bars`);
+      assert.equal(counts.get('fh-upper-attach-drop') ?? 0, drops, `${label} vertical drop columns`);
       assert.equal(counts.get('fh-lower-attach-strut') ?? 0, lowerStruts, `${label} lower attach struts`);
-      if (label === 'detached side booster') {
-        assert.ok((counts.get('nosecone-carbon-collar') ?? 0) >= 1, 'detached side booster keeps its own carbon collar');
+      assert.equal(counts.get('nosecone-carbon-collar') ?? 0, 0, `${label} nosecone has no black collar`);
+      if (label === 'core stack') {
+        assert.equal(counts.get('fh-center-attach-yoke') ?? 0, 1, 'core stack keeps its center mounting yoke');
       }
     } finally {
       rig.dispose?.();

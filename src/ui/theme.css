@@ -1944,3 +1944,8 @@ textarea.ui-json { resize: vertical; min-height: 70px; }
   .zads-target-pill { font-size: 8px; padding: 2px 7px; }
   .zads-target-box { width: 40px; height: 40px; }
 }
+
+/* ZADS-5J crash diagnostics styling */
+.cr-status-dot.crashed { background: #ff4d5a; box-shadow: 0 0 8px rgba(255, 77, 90, 0.85); }
+.cr-status-label.crashed { color: #ff7b86; }
+.cr-deck-ignite.crashed { border-color: rgba(255, 77, 90, 0.7); background: rgba(140, 22, 34, 0.45); color: #ffb3ba; }

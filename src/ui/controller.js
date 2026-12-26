@@ -102,6 +102,8 @@ export function createMissionController({
   let ffCancelRequested = false;
   let ffProgress = null;
   let lastFrameError = null;
+  let lastRejectedAck = null;
+  let rejectedAckCount = 0;
   let windConfig = { mode: 'none', speedMps: 0, azimuthDeg: 0 };
   let atmoTempOffsetK = 0;
   let sloshEnabled = false;
@@ -443,10 +445,25 @@ export function createMissionController({
     return scale;
   }
 
+  function captureRejectedAcks() {
+    const acks = session.lastCommandAcks;
+    if (!Array.isArray(acks) || acks.length === 0) return false;
+    let sawRejection = false;
+    for (const ack of acks) {
+      if (ack && ack.accepted === false) {
+        lastRejectedAck = { ...ack };
+        rejectedAckCount += 1;
+        sawRejection = true;
+      }
+    }
+    return sawRejection;
+  }
+
   function stepOnce() {
     frameAccumulatorS = 0;
     effectiveSimRate = 0;
     stepSimulation(sim);
+    captureRejectedAcks();
     syncRender();
     notify('step');
     return sim.state.tick;
@@ -467,6 +484,7 @@ export function createMissionController({
     try {
       while (frameAccumulatorS + 1e-12 >= DT && ticks < MAX_FRAME_TICKS) {
         stepSimulation(sim);
+        captureRejectedAcks();
         ticks += 1;
         frameAccumulatorS = Math.max(0, frameAccumulatorS - DT);
         if (maxBudgetMs > 0 && ticks >= 1 && (nowMs() - startMs) >= maxBudgetMs) {
@@ -580,6 +598,8 @@ export function createMissionController({
     const snapshot = deserializeSnapshot(jsonStr);
     frameAccumulatorS = 0;
     effectiveSimRate = 0;
+    lastRejectedAck = null;
+    rejectedAckCount = 0;
     const restored = restoreSnapshot(session, snapshot, { sites: siteRegistry });
     engine?.planetView?.clearTrails?.();
     syncRender();
@@ -739,6 +759,8 @@ export function createMissionController({
     frameAccumulatorS = 0;
     effectiveSimRate = 0;
     cheated = false;
+    lastRejectedAck = null;
+    rejectedAckCount = 0;
     windConfig = { mode: 'none', speedMps: 0, azimuthDeg: 0 };
     atmoTempOffsetK = 0;
     sloshEnabled = false;
@@ -781,6 +803,19 @@ export function createMissionController({
       : 0;
     let totalMassKg = 0;
     for (const candidate of sim.state.bodies.values()) totalMassKg += candidate.mass;
+    const contactStat = body && typeof session.contactStatus === 'function' ? session.contactStatus(body.id) : null;
+    const crashed = Boolean(contactStat?.crashLogged);
+    let crashReason = null;
+    if (crashed && body) {
+      const evList = session.events?.log?.list?.() ?? [];
+      for (let i = evList.length - 1; i >= 0; i -= 1) {
+        const ev = evList[i];
+        if (ev?.type === 'crash' && (!ev.data?.bodyId || ev.data.bodyId === body.id)) {
+          crashReason = ev.data?.reason ?? ev.message ?? 'crash';
+          break;
+        }
+      }
+    }
     return {
       tick: sim.state.tick,
       timeS: SECONDS(sim.state.tick),
@@ -808,6 +843,11 @@ export function createMissionController({
       enginesRunning: running,
       totalMassKg,
       propellantMassKg,
+      crashed,
+      crashReason,
+      pendingCommands: session.bus?.pendingCount ?? 0,
+      lastRejectedAck: lastRejectedAck ? { ...lastRejectedAck } : null,
+      rejectedAckCount,
       cameraMode: engine?.getCameraMode?.() ?? null,
       viewMode: engine?.getViewMode?.() ?? null,
       orbitKind: elements?.valid ? elements.kind : (elements?.kind ?? null),

@@ -79,17 +79,33 @@ export const commandDeckPanel = {
   defaultOrder: 10,
   render(container, ctx) {
     const controller = ctx.controller;
-    const targets = engineTargets(controller);
+    let targets = engineTargets(controller);
     let target = targets.stages.length > 0 ? `stage:${targets.stages[0]}` : 'all';
     const duties = rcsDuties(RCS_LAYOUT_ID);
 
     const focusBadge = badge(container, '');
+    let engineSelect = null;
+    let stageSelect = null;
+    let targetSig = '';
     const update = (state) => {
-      focusBadge.textContent = `Body: ${state.focusBodyId ?? state.activeBodyId ?? '—'} · Target: ${target}`;
+      const nextSig = `${state.vehicleId}|${state.scenarioId}|${(state.bodyIds ?? []).join(',')}`;
+      if (nextSig !== targetSig) {
+        targetSig = nextSig;
+        targets = engineTargets(controller);
+        const validValues = new Set(targets.options.map((option) => option.value));
+        if (!validValues.has(target)) {
+          target = targets.stages.length > 0 ? `stage:${targets.stages[0]}` : 'all';
+        }
+        engineSelect?.setOptions(targets.options, target);
+        const stageValues = targets.stages.length ? targets.stages : ['s1'];
+        const prevStage = stageSelect?.select.value;
+        const nextStage = stageValues.includes(prevStage) ? prevStage : stageValues[0];
+        stageSelect?.setOptions(stageValues, nextStage);
+      }
+      focusBadge.textContent = `Body: ${state.focusBodyId ?? state.activeBodyId ?? '—'} · Target: ${target}${state.crashed ? ' · CRASHED' : ''}`;
     };
-    update(controller.getUiState());
 
-    const engineSelect = select(container, {
+    engineSelect = select(container, {
       label: 'Target',
       options: targets.options,
       value: target,
@@ -147,9 +163,10 @@ export const commandDeckPanel = {
     const armInput = el(container, 'input', { type: 'checkbox' });
     armInput.addEventListener('change', () => { armed = armInput.checked; });
     arm.append(armInput, el(container, 'span', { text: 'Safety arm' }));
-    const stageSelect = select(container, {
+    stageSelect = select(container, {
       label: 'Stage', options: targets.stages.length ? targets.stages : ['s1'], value: targets.stages[0] ?? 's1',
     });
+    update(controller.getUiState());
     const stagingButtons = row(container, 'ui-strip');
     stagingButtons.append(
       button(container, 'STAGE SEPARATE', () => {

@@ -72,7 +72,7 @@ export const DEFAULT_MISSIONS = Object.freeze([
     name: 'Falcon Heavy GTO',
     vehicleId: 'fh',
     payloadId: 'geo-comsat',
-    siteId: 'launch-f9-fl',
+    siteId: 'launch-fh-fl',
     recoverySiteId: 'droneship-atlantic',
     scenarioId: 'pad-ready',
     targetOrbit: { altitudeKm: 35786, inclinationDeg: 28.5, eccentricity: 0.73 },

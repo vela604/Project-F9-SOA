@@ -6,6 +6,7 @@
 import { test, assert } from '../harness.mjs';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { TICKS } from '../../src/config/constants.js';
 import { createScenario } from '../../src/sim/scenarios.js';
 import { loadSitesFile } from '../../src/sim/runner-node.js';
 import { loadVehicleData } from '../vehicle/vehicle-data.mjs';
@@ -477,4 +478,30 @@ test('S21 governance: scenery injects THREE, never imports ui, and the minimal p
   // Scenery is read-only on sim.state: it only touches groups, never bodies.
   assert.ok(!/state\.bodies/.test(scenerySource), 'scenery must not touch sim.state.bodies');
   assert.ok(!/\.r\s*=/.test(scenerySource), 'scenery must not write body positions');
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 6. ZADS-5J minimal broadcast crash phase.
+
+test('S21 ZADS-5J minimal shell shows CRASHED in .minimal-phase when vehicle crashes', () => {
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const controller = makeController('landing-approach');
+  const shell = mountMinimalShell({ root, controller });
+  try {
+    let crashed = false;
+    for (let i = 0; i < TICKS(12); i += 1) {
+      controller.stepOnce();
+      if (controller.getUiState().crashed) { crashed = true; break; }
+    }
+    assert.ok(crashed, 'landing-approach must crash on impact');
+    const snapshot = shell.refresh();
+    assert.equal(root.querySelectorAll('.minimal-phase')[0].textContent, 'CRASHED', 'phase pill shows CRASHED');
+    assert.equal(snapshot.phase, 'CRASHED', 'refresh snapshot reports CRASHED phase');
+  } finally {
+    shell.destroy();
+    controller.dispose();
+  }
+  assert.equal(root.children.length, 0, 'minimal shell destroy clears the page');
 });

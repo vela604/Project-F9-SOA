@@ -139,6 +139,18 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     return mesh;
   };
 
+  const tubeX = (parent, rTop, rBot, length, material, x = 0, y = 0, z = 0, name = '', seg = 12) => {
+    const geometry = new THREE.CylinderGeometry(rTop, rBot, length, seg);
+    if (geometry.rotateZ) geometry.rotateZ(HALF_TURN / 2);
+    geometries.push(geometry);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    if (name) mesh.name = name;
+    meshCount += 1;
+    parent.add(mesh);
+    return mesh;
+  };
+
   const latheZ = (points, zOffset, options = {}) => {
     const { phiStart = 0, phiLength = FULL_TURN, material = materials.metal, seg = radialSegments } = options;
     const geometry = new THREE.LatheGeometry(points, seg, phiStart, phiLength);
@@ -491,28 +503,6 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       barrel.position.z = barrelZ0;
       barrel.userData.shadowCaster = true;
       node.add(barrel);
-
-      if (!half && barrelLen > 0.6) {
-        const collarLen = Math.min(1.85, barrelLen * 0.45);
-        const collar = cylinderZ(radius * 1.008, radius * 1.008, collarLen, {
-          material: materials.carbon,
-          openEnded: true,
-          thetaLength,
-        });
-        collar.position.z = barrelZ0;
-        collar.name = 'nosecone-carbon-collar';
-        collar.userData.shadowCaster = true;
-        node.add(collar);
-
-        const collarRim = cylinderZ(radius * 1.012, radius * 1.012, 0.08, {
-          material: materials.darkMetal,
-          openEnded: true,
-          thetaLength,
-        });
-        collarRim.position.z = barrelZ0 + collarLen;
-        collarRim.name = 'nosecone-collar-rim';
-        node.add(collarRim);
-      }
 
       if (rawOgiveLen > 0) {
         const ogiveZ0 = barrelZ0 + barrelLen;
@@ -1009,26 +999,89 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
   if (hasCenterInterstage && sideBoosters.size > 0) {
     const attachGroup = new THREE.Group();
     attachGroup.name = 'multi-core-attachments';
+
+    // Reference Z for the upper connector bar: right above the grid fins (~+1.05 m above interstage/nosecone seam).
+    let upperRefZ = interstageAftZ ?? 39.2;
+    for (const side of sideBoosters.values()) {
+      if (isNumber(side.upperZ)) { upperRefZ = side.upperZ; break; }
+    }
+    const zBar = upperRefZ + 1.05;
+    const yCenter = centerCoreRadius + 0.16;
+
+    // Center-core front (+Y) & back (-Y) central mounting yoke receiving the horizontal cross-tubes.
+    const centerYokeGroup = new THREE.Group();
+    centerYokeGroup.name = 'fh-center-attach-yoke';
+    for (const face of [-1, 1]) {
+      const yf = face * yCenter;
+      const yoke = boxMesh(centerYokeGroup, 0.72, 0.34, 0.44, materials.carbon, 0, yf - face * 0.03, zBar, 'fh-center-yoke-body');
+      yoke.userData.shadowCaster = true;
+      // Vertical center tie spine hugging the interstage face between the two front/back grid fins.
+      boxMesh(centerYokeGroup, 0.30, 0.24, 1.05, materials.carbonMatte, 0, yf - face * 0.06, zBar - 0.32, 'fh-center-yoke-spine');
+      // Top/bottom flange plates & dark-gunmetal coupling collars on left/right sockets.
+      boxMesh(centerYokeGroup, 0.80, 0.38, 0.08, materials.darkMetal, 0, yf - face * 0.03, zBar + 0.22, 'fh-center-yoke-cap');
+      for (const sx of [-0.36, 0.36]) {
+        tubeX(centerYokeGroup, 0.19, 0.19, 0.14, materials.darkMetal, sx, yf, zBar, 'fh-center-yoke-collar', 12);
+      }
+    }
+    attachGroup.add(centerYokeGroup);
+
     for (const side of sideBoosters.values()) {
       const absX = Math.abs(side.x);
+      const sign = Math.sign(side.x) || 1;
       const xMid = side.x * 0.5;
       const gap = Math.max(0.25, absX - centerCoreRadius - side.radius);
-      const bridgeW = gap + 0.42; // overlaps ~21 cm into both cores' black collars -> zero air gap
-      const zUpper = (isNumber(side.upperZ) ? side.upperZ : (interstageAftZ ?? 39.2)) + 1.02;
+      const bridgeW = gap + 0.42;
+      const zSideBar = (isNumber(side.upperZ) ? side.upperZ : upperRefZ) + 1.05;
+      const yBar = Math.max(centerCoreRadius, side.radius) + 0.16;
 
-      // 1. Signature black horizontal upper alignment/attachment band & aero shroud above grid fins.
+      // 1. Photo-accurate external black tubular upper connector linkage (front +Y & back -Y faces).
       const upperBand = new THREE.Group();
       upperBand.name = 'fh-upper-attach-band';
-      upperBand.position.set(xMid, 0, zUpper);
-      // Main matte-black aerodynamic tie-shroud bridging the interstage and side-booster collar.
-      const shroud = boxMesh(upperBand, bridgeW, 1.52, 1.38, materials.carbon, 0, 0, 0, 'fh-upper-attach-shroud');
-      shroud.userData.shadowCaster = true;
-      // Recessed twin front/back structural yoke straps + dark-metal release latch ribs.
-      for (const sy of [-0.74, 0.74]) {
-        boxMesh(upperBand, bridgeW + 0.14, 0.18, 1.18, materials.carbonMatte, 0, sy, 0, 'fh-upper-attach-yoke');
-      }
-      for (const sz of [-0.52, 0.52]) {
-        boxMesh(upperBand, bridgeW + 0.08, 1.66, 0.12, materials.darkMetal, 0, 0, sz, 'fh-upper-attach-trim');
+      const xInner = sign * 0.34;
+      const xOuter = side.x;
+      const barLen = Math.abs(xOuter - xInner);
+      const barMidX = (xInner + xOuter) * 0.5;
+
+      for (const face of [-1, 1]) {
+        const yf = face * yBar;
+        // Main horizontal tubular linkage bar spanning from side-booster elbow across gap to center yoke.
+        const bar = tubeX(upperBand, 0.145, 0.145, barLen, materials.carbon, barMidX, yf, zSideBar, 'fh-upper-attach-bar', 12);
+        bar.userData.shadowCaster = true;
+
+        // Stepped dark-gunmetal coupling collars along the horizontal tube (gap + elbow joints).
+        const collarXs = [
+          sign * (centerCoreRadius + 0.12),
+          sign * (absX - side.radius - 0.12),
+          xOuter - sign * 0.42,
+        ];
+        for (const cx of collarXs) {
+          tubeX(upperBand, 0.185, 0.185, 0.16, materials.darkMetal, cx, yf, zSideBar, 'fh-upper-attach-collar', 12);
+        }
+
+        // 90-degree rounded elbow knuckle on the side-booster face above the grid fins.
+        const elbow = boxMesh(upperBand, 0.44, 0.36, 0.44, materials.carbon, xOuter, yf - face * 0.02, zSideBar, 'fh-upper-attach-elbow');
+        elbow.userData.shadowCaster = true;
+        boxMesh(upperBand, 0.48, 0.40, 0.10, materials.darkMetal, xOuter, yf - face * 0.02, zSideBar - 0.24, 'fh-upper-elbow-flange');
+
+        // Vertical drop actuator column/fairing running down between the side booster's two front/back grid fins.
+        const colLen = 2.35;
+        const col = cylinderZ(0.155, 0.145, colLen, { material: materials.carbon, seg: 12 });
+        col.position.set(xOuter, yf - face * 0.04, zSideBar - colLen);
+        col.name = 'fh-upper-attach-drop';
+        col.userData.shadowCaster = true;
+        upperBand.add(col);
+
+        // Tapered aerodynamic lower fairing boot + mid-column latch housing boss (seen on side boosters in photo).
+        const boot = cylinderZ(0.145, 0.04, 0.55, { material: materials.carbonMatte, seg: 10 });
+        boot.position.set(xOuter, yf - face * 0.06, zSideBar - colLen - 0.55);
+        boot.name = 'fh-upper-attach-boot';
+        upperBand.add(boot);
+
+        boxMesh(upperBand, 0.42, 0.26, 0.58, materials.carbonMatte, xOuter - sign * 0.14, yf - face * 0.05, zSideBar - 1.15, 'fh-upper-attach-housing');
+
+        // Short inboard shoulder saddle clamp anchoring the horizontal tube onto the side-booster inner rim.
+        const shoulderX = xOuter - sign * (side.radius * 0.62);
+        boxMesh(upperBand, 0.26, 0.28, 0.46, materials.carbonMatte, shoulderX, yf - face * 0.06, zSideBar - 0.22, 'fh-upper-attach-saddle');
       }
       attachGroup.add(upperBand);
 

@@ -330,6 +330,8 @@ export function mountMinimalShell({
   });
 
   launchBtn.addEventListener('click', () => {
+    const st = controller.getUiState();
+    if (st.crashed) { status('⚠ vehicle crashed — reload to launch'); return; }
     try {
       controller.ignite({ throttle: 1 });
       controller.releaseClamps();
@@ -342,9 +344,11 @@ export function mountMinimalShell({
   });
 
   stageBtn.addEventListener('click', () => {
+    const st = controller.getUiState();
+    if (st.crashed) { status('⚠ vehicle crashed — reload to launch'); return; }
     try {
       controller.separateStage('s1');
-      status('stage separation queued');
+      status(st.paused ? 'stage separation queued — press ▶ Play' : 'stage separation queued');
       refresh();
     } catch (error) {
       status(`stage separation failed: ${error.message}`);
@@ -352,9 +356,11 @@ export function mountMinimalShell({
   });
 
   legsBtn.addEventListener('click', () => {
+    const st = controller.getUiState();
+    if (st.crashed) { status('⚠ vehicle crashed — reload to launch'); return; }
     try {
       controller.setLegsDeploy(true);
-      status('landing legs deploy queued');
+      status(st.paused ? 'landing legs deploy queued — press ▶ Play' : 'deploying landing legs');
       refresh();
     } catch (error) {
       status(`leg deploy failed: ${error.message}`);
@@ -530,6 +536,7 @@ export function mountMinimalShell({
   /* ── refresh ─────────────────────────────────────────────────────── */
 
   function phaseOf(state, latest, events) {
+    if (state.crashed) return 'CRASHED';
     const types = new Set(events.map((event) => event.type));
     const perigeeM = state.perigeeM;
     if (state.orbitKind === 'elliptic' && Number.isFinite(perigeeM) && perigeeM > 150000) return 'ORBIT';
@@ -543,6 +550,7 @@ export function mountMinimalShell({
   }
 
   let focusSignature = '';
+  let lastSeenRejectedCount = 0;
   function syncHudOverlays(state) {
     const engine = renderEngine ?? controller.renderEngine;
     const showCompass = state.viewMode !== 'planet' && Boolean(engine?.getCameraHeadingDeg);
@@ -559,6 +567,12 @@ export function mountMinimalShell({
   function refresh() {
     const state = controller.getUiState();
     syncHudOverlays(state);
+    if ((state.rejectedAckCount ?? 0) < lastSeenRejectedCount) lastSeenRejectedCount = 0;
+    if ((state.rejectedAckCount ?? 0) > lastSeenRejectedCount && state.lastRejectedAck) {
+      lastSeenRejectedCount = state.rejectedAckCount;
+      const ack = state.lastRejectedAck;
+      status(`⚠ ${ack.type} rejected: ${ack.reason}`);
+    }
     const latest = controller.getTelemetryLatest?.() ?? {};
     const events = controller.getEvents?.() ?? [];
 

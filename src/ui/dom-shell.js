@@ -549,8 +549,14 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
   });
   const legsToggleBtn = hardwareBtn('Deploy Legs', 'cr-legs-toggle', () => {
     const state = controller.getUiState();
+    if (state.crashed) { flash('⚠ vehicle crashed — click ↺ Reset'); dirty = true; flush(); return; }
     const deploy = !(state.legsDeploy > 0.5);
-    try { controller.setLegsDeploy(deploy); flash(deploy ? 'landing legs deploy queued' : 'landing legs stow queued'); } catch (error) { flash(`legs failed: ${error.message}`); }
+    try {
+      controller.setLegsDeploy(deploy);
+      flash(state.paused
+        ? (deploy ? 'legs deploy queued — press ▶ Start' : 'legs stow queued — press ▶ Start')
+        : (deploy ? 'deploying landing legs' : 'stowing landing legs'));
+    } catch (error) { flash(`legs failed: ${error.message}`); }
     dirty = true;
     flush();
   });
@@ -798,7 +804,13 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
   const clampBtn = make(propSide, 'button', {
     class: 'cr-deck-btn cr-deck-clamp cr-clamp-btn', type: 'button', text: '🔓 CLAMPS · LOCKED', title: 'Release launch clamps',
     onClick: () => {
-      try { controller.releaseClamps(); flash('clamps released'); } catch (error) { flash(`clamps failed: ${error.message}`); }
+      const state = controller.getUiState();
+      if (state.crashed) { flash('⚠ vehicle crashed — click ↺ Reset'); dirty = true; flush(); return; }
+      if (!state.clampsEngaged) { flash('clamps already free'); dirty = true; flush(); return; }
+      try {
+        controller.releaseClamps();
+        flash(state.paused ? 'clamp release queued — press ▶ Start' : 'clamps released');
+      } catch (error) { flash(`clamps failed: ${error.message}`); }
       dirty = true;
       flush();
     },
@@ -838,6 +850,12 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
 
   function toggleIgniteDeck() {
     const state = controller.getUiState();
+    if (state.crashed) {
+      flash('⚠ vehicle crashed — click ↺ Reset to fly again');
+      dirty = true;
+      flush();
+      return;
+    }
     try {
       if (state.enginesRunning > 0 || (state.throttleAvg ?? 0) > 0.01) {
         controller.shutdown();
@@ -845,7 +863,7 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
       } else {
         if (throttlePct <= 0) setThrottlePct(100, false);
         controller.ignite({ throttle: clampNum(throttlePct / 100, 0.01, 1) });
-        flash('ignite queued');
+        flash(state.paused ? 'ignite queued — press ▶ Start to run' : 'igniting engines…');
       }
     } catch (error) {
       flash(`ignite failed: ${error.message}`);
@@ -1366,7 +1384,20 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     if (wanted && followSelect.children.length > 0) followSelect.value = wanted;
   }
 
+  function humanAckReason(reason) {
+    switch (reason) {
+      case 'vehicle_crashed': return 'vehicle crashed (click ↺ Reset)';
+      case 'engine_failed': return 'engine failed (click ↺ Reset)';
+      case 'inflight_refuel_forbidden': return 'refuel only allowed while clamped on pad';
+      case 'ownership_mismatch': return 'engine belongs to another stage/body';
+      case 'unknown_engine': return 'engine not found on controlled body';
+      case 'source_forbidden': return 'command forbidden from this source';
+      default: return String(reason || 'rejected');
+    }
+  }
+
   function phaseLabel(state, events) {
+    if (state.crashed) return 'CRASHED';
     const types = new Set(events.map((event) => event.type));
     if (types.has('landed') || types.has('splashdown')) return 'LANDED';
     const onPad = !types.has('liftoff') && state.timeS <= 0.001;
@@ -1392,11 +1423,17 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
 
   let dirty = true;
   let timer = 0;
+  let lastSeenRejectedCount = 0;
   function flush() {
     if (!dirty) return;
     dirty = false;
     const state = controller.getUiState();
     syncHudOverlays(state);
+    if ((state.rejectedAckCount ?? 0) > lastSeenRejectedCount && state.lastRejectedAck) {
+      lastSeenRejectedCount = state.rejectedAckCount;
+      const ack = state.lastRejectedAck;
+      flash(`⚠ ${ack.type} rejected: ${humanAckReason(ack.reason)}`);
+    }
     const latest = controller.getTelemetryLatest?.() ?? {};
     let events = [];
     try { events = controller.getEvents?.() ?? []; } catch { events = []; }
@@ -1412,6 +1449,11 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     statusDot.classList.toggle('running', phase === 'FLYING');
     statusDot.classList.toggle('paused', phase === 'PAUSED' || phase === 'PAD');
     statusDot.classList.toggle('landed', phase === 'LANDED');
+    statusDot.classList.toggle('crashed', phase === 'CRASHED');
+    statusLabel.classList.toggle('crashed', phase === 'CRASHED');
+    statusWrap.title = state.crashed
+      ? `Vehicle crashed (${state.crashReason ?? 'impact'}) — click ↺ Reset`
+      : '';
     cheatBadge.style.display = state.cheated ? 'inline-flex' : 'none';
 
     resSelect.value = controller.renderEngine?.quality?.preset ?? resSelect.value ?? 'medium';
@@ -1491,8 +1533,11 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     finsStation.classList.toggle('station-disabled', !hasFins);
     tvcModeBtn.textContent = tvcAutoReturn ? 'AUTO' : 'FIXED';
     tvcModeBtn.classList.toggle('active', tvcAutoReturn);
-    igniteBtn.textContent = state.enginesRunning > 0 || (state.throttleAvg ?? 0) > 0.01 ? '⏹ CUT' : '🔥 IGNITE';
-    igniteBtn.classList.toggle('active', state.enginesRunning > 0 || (state.throttleAvg ?? 0) > 0.01);
+    const crashed = Boolean(state.crashed);
+    const enginesActive = state.enginesRunning > 0 || (state.throttleAvg ?? 0) > 0.01;
+    igniteBtn.textContent = crashed ? '✕ CRASHED' : (enginesActive ? '⏹ CUT' : '🔥 IGNITE');
+    igniteBtn.classList.toggle('active', !crashed && enginesActive);
+    igniteBtn.classList.toggle('crashed', crashed);
     const clampsLocked = Boolean(state.clampsEngaged);
     clampBtn.textContent = `🔓 CLAMPS · ${clampsLocked ? 'LOCKED' : 'FREE'}`;
     clampBtn.classList.toggle('locked', clampsLocked);
@@ -1565,6 +1610,7 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
   const unsubscribeController = controller.subscribe(({ reason } = {}) => {
     if (reason === 'scenario') bodyWatcher.reset(controller.sim);
     else bodyWatcher.sync(controller.sim);
+    if (reason === 'scenario' || reason === 'quickload') lastSeenRejectedCount = 0;
     dirty = true;
     flush();
   });
