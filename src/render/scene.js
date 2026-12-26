@@ -24,6 +24,8 @@ import { createDebugOverlays } from './debug-overlays.js';
 import { createCameraRig } from './cameras.js';
 import { createPlanetView } from './planet-view.js';
 import { createSceneryManager } from './scenery.js';
+import { createPostFx } from './post-fx.js';
+import { createVolumetricFx } from './volumetric-fx.js';
 
 const CAMERA_FOV_DEG = 55;
 const CAMERA_NEAR_M = 0.2;
@@ -46,6 +48,20 @@ function pixelRatio() {
   return typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1;
 }
 
+function supportsVolumetricFx(THREE) {
+  return Boolean(THREE)
+    && typeof THREE.ShaderMaterial === 'function'
+    && typeof THREE.InstancedMesh === 'function'
+    && typeof THREE.InstancedBufferGeometry === 'function'
+    && typeof THREE.InstancedBufferAttribute === 'function'
+    && typeof THREE.WebGLRenderTarget === 'function'
+    && typeof THREE.DepthTexture === 'function'
+    && typeof THREE.OrthographicCamera === 'function'
+    && typeof THREE.Vector2 === 'function'
+    && typeof THREE.Vector4 === 'function'
+    && typeof THREE.Matrix4 === 'function';
+}
+
 /**
  * @param {object} options
  * @param {object} options.THREE       injected Three.js namespace
@@ -57,6 +73,7 @@ function pixelRatio() {
  * @param {string|null} [options.earthTextureUrl]
  * @param {string|null} [options.earthNightUrl] optional night-lights texture for the planet
  * @param {object} [options.sceneryOptions] S21 scenery toggles (pads/landingZones/droneships/showoffVehicles/cullAltitudeM)
+ * @param {'volumetric'|'legacy'} [options.cinematicFxMode='volumetric'] ZADS-6C/6D + HDR post-fx pipeline
  */
 export function createRenderEngine({
   THREE,
@@ -72,18 +89,21 @@ export function createRenderEngine({
   atmosphereMode = 'hillaire',
   isMobile = false,
   forceRgba8Fallback = false,
+  cinematicFxMode = 'volumetric',
 } = {}) {
   if (!THREE) throw new TypeError('createRenderEngine: THREE must be injected');
   if (typeof THREE.WebGLRenderer !== 'function') throw new TypeError('createRenderEngine: the injected THREE has no WebGLRenderer');
 
+  const useVolumetricFx = cinematicFxMode !== 'legacy' && supportsVolumetricFx(THREE);
+  const effectiveCinematicFxMode = useVolumetricFx ? 'volumetric' : 'legacy';
   let qualityState = resolveQuality(quality);
   const scene = new THREE.Scene();
   if (THREE.Color) scene.background = new THREE.Color(BACKGROUND);
   const camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, CAMERA_NEAR_M, CAMERA_FAR_M);
   const origin = createFloatingOrigin();
 
-  const width = canvas?.clientWidth || canvas?.width || 1;
-  const height = canvas?.clientHeight || canvas?.height || 1;
+  let width = canvas?.clientWidth || canvas?.width || 1;
+  let height = canvas?.clientHeight || canvas?.height || 1;
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: qualityState.antialias,
@@ -139,6 +159,7 @@ export function createRenderEngine({
     segments: qualityState.rocketSegments,
     machDiamonds: qualityState.machDiamonds,
   });
+  if (useVolumetricFx) plumes.setQuality({ ...qualityState, plumes: false });
   const resolvedEphemeris = ephemeris ?? createEphemeris();
   const earthSky = createEarthSky({
     THREE,
@@ -163,6 +184,30 @@ export function createRenderEngine({
   // Patch every opaque PBR material already in the scene (scenery, overlays, vehicle layer). New
   // vehicle rigs are patched lazily when they are first built in sync().
   earthSky.patchAtmosphereMaterials?.();
+  let fxScene = null;
+  let postFx = null;
+  let volumetricFx = null;
+  let groundFx = null;
+  if (useVolumetricFx) {
+    fxScene = new THREE.Scene();
+    postFx = createPostFx(THREE, {
+      tier: qualityState.preset,
+      width,
+      height,
+      forceRgba8Fallback,
+      useMsaa: false,
+    });
+    volumetricFx = createVolumetricFx({
+      THREE,
+      scene,
+      fxScene,
+      tier: qualityState.preset,
+      sites,
+      atmoUniforms: earthSky.atmoUniforms ?? null,
+    });
+    groundFx = volumetricFx.groundFx;
+    rebindFxDepth();
+  }
   const cameraState = cameraRig.state;
   let focusBodyId = null;
   let focusSiteId = null;
@@ -170,6 +215,9 @@ export function createRenderEngine({
   let lastPatchedMeshCount = 0;
   let lastSyncMs = null;
   let contextLost = false;
+  let lastTimeS = 0;
+  let lastHeatHazeStrength = 0;
+  const lastHeatHazeCenter = [0.5, 0.5];
   const _focusSiteEci = new Float64Array(3);
   const _focusSiteEnu = new Float64Array(3);
   const _focusSiteVelocity = new Float64Array(3);
@@ -240,10 +288,20 @@ export function createRenderEngine({
     event?.preventDefault?.();
     contextLost = true;
   };
+  function rebindFxDepth() {
+    if (!postFx || !volumetricFx) return;
+    const fxSize = postFx.getFxSize();
+    const depthTex = postFx.getDepthTexture();
+    volumetricFx.rebindDepth(depthTex, fxSize.width, fxSize.height);
+    volumetricFx.setFxSceneActive(!postFx.isBypassed() && depthTex !== null);
+  }
+
   const onContextRestored = () => {
     contextLost = false;
     applyRendererQuality();
     earthSky.onContextRestored?.(renderer);
+    postFx?.onContextRestored?.();
+    rebindFxDepth();
   };
   if (canvas?.addEventListener) {
     canvas.addEventListener('webglcontextlost', onContextLost, false);
@@ -261,6 +319,20 @@ export function createRenderEngine({
 
   function renderFrame() {
     if (contextLost) return;
+    const planetMode = planetView.viewMode === 'planet';
+    if (volumetricFx && postFx && !planetMode && !postFx.isBypassed()) {
+      postFx.beginScene(renderer);
+      renderer.render(scene, camera);
+      if (postFx.beginFx(renderer)) renderer.render(fxScene, camera);
+      postFx.endAndPresent(renderer, {
+        exposure: renderer.toneMappingExposure,
+        bloomStrength: 0.35,
+        heatHazeCenter: lastHeatHazeCenter,
+        heatHazeStrength: lastHeatHazeStrength,
+        timeS: lastTimeS,
+      });
+      return;
+    }
     renderer.render(scene, camera);
   }
 
@@ -299,7 +371,12 @@ export function createRenderEngine({
   function applyLayerVisibility(planetMode) {
     const visible = !planetMode;
     setLayerVisible(vehicles, visible);
-    setLayerVisible(plumes, visible);
+    if (volumetricFx) {
+      plumes.setLayerVisible(false);
+      volumetricFx.setLayerVisible(visible);
+    } else {
+      setLayerVisible(plumes, visible);
+    }
     setLayerVisible(scenery, visible);
     setLayerVisible(overlaysMgr, visible);
     if (renderer.shadowMap) renderer.shadowMap.enabled = visible && Boolean(qualityState.shadows);
@@ -386,7 +463,8 @@ export function createRenderEngine({
       earthSky.patchAtmosphereMaterials?.();
       lastPatchedMeshCount = lastStats.meshCount;
     }
-    plumes.sync(sim, session, vehicles);
+    if (volumetricFx) plumes.setLayerVisible(false);
+    else plumes.sync(sim, session, vehicles);
     cameraRig.update(sim, body, cameraOptions);
     const cameraAltitudeM = currentCameraAltitudeM();
     const skyState = earthSky.update(sim, focusAnchor, origin, {
@@ -404,6 +482,31 @@ export function createRenderEngine({
     scenery.update(sim, focusAnchor, origin, { dayFactor: skyState?.dayFactor });
     overlaysMgr.update({ sim, body, session, origin });
     planetView.update(sim, body, origin, cameraRig.distance);
+    lastTimeS = timeS;
+    if (volumetricFx) {
+      volumetricFx.update({
+        sim,
+        session,
+        origin,
+        vehicles,
+        camera,
+        renderer,
+        theta,
+        dtS,
+        interpAccS,
+        focusBodyId,
+      });
+    }
+    const projected = focusBodyId ? projectBodyToScreen(sim, focusBodyId) : null;
+    if (projected) {
+      lastHeatHazeCenter[0] = projected.onScreen ? projected.nx : projected.edgeNx;
+      lastHeatHazeCenter[1] = projected.onScreen ? projected.ny : projected.edgeNy;
+      lastHeatHazeStrength = projected.onScreen ? 0.35 : 0;
+    } else {
+      lastHeatHazeCenter[0] = 0.5;
+      lastHeatHazeCenter[1] = 0.5;
+      lastHeatHazeStrength = 0;
+    }
     renderFrame();
     return getStats();
   }
@@ -429,12 +532,15 @@ export function createRenderEngine({
     applyRendererQuality();
     if (renderer.shadowMap) renderer.shadowMap.enabled = Boolean(qualityState.shadows) && planetView.viewMode !== 'planet';
     earthSky.setQuality(qualityState);
-    plumes.setQuality(qualityState);
+    plumes.setQuality(volumetricFx ? { ...qualityState, plumes: false } : qualityState);
     scenery.setQuality(qualityState);
     vehicles.setWireframe(Boolean(overlaysMgr.flags.wireframe));
     vehicles.setDetailLevel(qualityState);
     vehicles.setShadows(Boolean(qualityState.shadows));
+    if (postFx) postFx.setTier(qualityState.preset);
+    if (volumetricFx) volumetricFx.setTier(qualityState.preset);
     lastPatchedMeshCount = -1;
+    rebindFxDepth();
     return qualityState;
   }
 
@@ -447,9 +553,13 @@ export function createRenderEngine({
   function resize(newWidth, newHeight) {
     const w = Math.max(1, Math.floor(isNumber(newWidth) ? newWidth : width));
     const h = Math.max(1, Math.floor(isNumber(newHeight) ? newHeight : height));
+    width = w;
+    height = h;
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix?.();
+    if (postFx) postFx.setSize(w, h);
+    rebindFxDepth();
     return { width: w, height: h };
   }
 
@@ -622,6 +732,8 @@ export function createRenderEngine({
     planetView.dispose();
     scenery.dispose();
     overlaysMgr.dispose();
+    volumetricFx?.dispose?.();
+    postFx?.dispose?.();
     plumes.dispose();
     vehicles.disposeAll();
     earthSky.dispose();
@@ -636,6 +748,11 @@ export function createRenderEngine({
     origin,
     vehicles,
     plumes,
+    postFx,
+    groundFx,
+    fxScene,
+    cinematicFxMode: effectiveCinematicFxMode,
+    volumetricFx,
     earthSky,
     atmoUniforms: earthSky?.atmoUniforms ?? null,
     atmosphereMode: earthSky?.atmosphereMode ?? atmosphereMode,
