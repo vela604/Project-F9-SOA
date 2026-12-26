@@ -27,8 +27,9 @@ export const ALLOWED = Object.freeze({
   data: ['data'],
   ...Object.fromEntries(ORDER.map((layer, i) => [layer, [...SHARED, ...ORDER.slice(0, i + 1)]])),
   gnc: ['gnc', 'sensors', 'math', 'config'],
-  render: [...VIEW_BASE, 'render'],
-  ui: [...VIEW_BASE, ...VIEW],
+  view: [...VIEW_BASE, 'view'],
+  render: [...VIEW_BASE, 'view', 'render'],
+  ui: [...VIEW_BASE, 'view', ...VIEW],
 });
 
 /** layer -> single files (under src/) it may import in addition. */

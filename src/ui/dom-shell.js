@@ -797,9 +797,14 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     class: 'cr-deck-btn cr-vthr-zero', type: 'button', text: '0%', title: 'Throttle 0%',
     onClick: () => setThrottlePct(0, true),
   });
-  const igniteBtn = make(propSide, 'button', {
-    class: 'cr-deck-btn cr-deck-ignite cr-ignite-btn', type: 'button', text: '🔥 IGNITE', title: 'Ignite or cut engines',
-    onClick: () => toggleIgniteDeck(),
+  const fireRow = make(propSide, 'div', { class: 'cr-deck-row cr-fire-row' });
+  const igniteBtn = make(fireRow, 'button', {
+    class: 'cr-deck-btn cr-deck-ignite cr-ignite-btn', type: 'button', text: '🔥 IGNITE', title: 'Ignite controlled primary engines',
+    onClick: () => igniteDeck(),
+  });
+  const cutBtn = make(fireRow, 'button', {
+    class: 'cr-deck-btn cr-deck-cut cr-cut-btn', type: 'button', text: '⏹ CUT', title: 'Cut controlled primary engines',
+    onClick: () => cutDeck(),
   });
   const clampBtn = make(propSide, 'button', {
     class: 'cr-deck-btn cr-deck-clamp cr-clamp-btn', type: 'button', text: '🔓 CLAMPS · LOCKED', title: 'Release launch clamps',
@@ -848,7 +853,7 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
   vthrTrack.addEventListener('pointercancel', releaseThrottle);
   setThrottlePct(0, false);
 
-  function toggleIgniteDeck() {
+  function igniteDeck() {
     const state = controller.getUiState();
     if (state.crashed) {
       flash('⚠ vehicle crashed — click ↺ Reset to fly again');
@@ -857,16 +862,23 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
       return;
     }
     try {
-      if (state.enginesRunning > 0 || (state.throttleAvg ?? 0) > 0.01) {
-        controller.shutdown();
-        flash('engines cut');
-      } else {
-        if (throttlePct <= 0) setThrottlePct(100, false);
-        controller.ignite({ throttle: clampNum(throttlePct / 100, 0.01, 1) });
-        flash(state.paused ? 'ignite queued — press ▶ Start to run' : 'igniting engines…');
-      }
+      if (throttlePct <= 0) setThrottlePct(100, false);
+      const targetThrottle = clampNum(throttlePct / 100, 0.01, 1);
+      controller.ignite({ throttle: targetThrottle });
+      flash(state.paused ? 'ignite queued — press ▶ Start to run' : `igniting engines (${Math.round(targetThrottle * 100)}%)`);
     } catch (error) {
       flash(`ignite failed: ${error.message}`);
+    }
+    dirty = true;
+    flush();
+  }
+
+  function cutDeck() {
+    try {
+      controller.shutdown();
+      flash('engines cut');
+    } catch (error) {
+      flash(`cutoff failed: ${error.message}`);
     }
     dirty = true;
     flush();
@@ -1534,10 +1546,11 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     tvcModeBtn.textContent = tvcAutoReturn ? 'AUTO' : 'FIXED';
     tvcModeBtn.classList.toggle('active', tvcAutoReturn);
     const crashed = Boolean(state.crashed);
-    const enginesActive = state.enginesRunning > 0 || (state.throttleAvg ?? 0) > 0.01;
-    igniteBtn.textContent = crashed ? '✕ CRASHED' : (enginesActive ? '⏹ CUT' : '🔥 IGNITE');
+    const enginesActive = (state.enginesRunning ?? 0) > 0 || (state.enginesCommandedRunning ?? 0) > 0;
+    igniteBtn.textContent = crashed ? '✕ CRASHED' : (enginesActive ? '🔥 LIT' : '🔥 IGNITE');
     igniteBtn.classList.toggle('active', !crashed && enginesActive);
     igniteBtn.classList.toggle('crashed', crashed);
+    cutBtn.classList.toggle('active', !crashed && enginesActive);
     const clampsLocked = Boolean(state.clampsEngaged);
     clampBtn.textContent = `🔓 CLAMPS · ${clampsLocked ? 'LOCKED' : 'FREE'}`;
     clampBtn.classList.toggle('locked', clampsLocked);

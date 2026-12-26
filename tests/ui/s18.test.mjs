@@ -504,6 +504,64 @@ test('S18 setFocusBody emits a focus notification so HUD overlays resync to the 
 // ---------------------------------------------------------------------------------------------------
 // 7. ZADS-5J crash diagnostics, rejected command acks and DOM shell crash status.
 
+test('S18 ZADS-6A bottom ignite always ignites, cut cuts, and enginesRunning excludes stopping', () => {
+  const controller = makeController();
+  const registry = makeRegistry();
+  const layout = createLayoutManager(registry);
+  layout.applyPreset('debug');
+  const doc = createFakeDocument();
+  const root = doc.createElement('div');
+  doc.body.append(root);
+  const shell = mountControlRoom({ root, controller, registry, layoutManager: layout });
+  try {
+    const igniteBtn = root.querySelectorAll('.cr-ignite-btn')[0];
+    const cutBtn = root.querySelectorAll('.cr-cut-btn')[0];
+    assert.ok(igniteBtn, 'dedicated .cr-ignite-btn exists');
+    assert.ok(cutBtn, 'dedicated .cr-cut-btn exists');
+    assert.equal(igniteBtn.textContent, '🔥 IGNITE');
+    assert.equal(cutBtn.textContent, '⏹ CUT');
+    assert.ok(igniteBtn.parentNode?.classList.contains('cr-fire-row'), 'dedicated fire action row exists');
+
+    igniteBtn.click();
+    igniteBtn.click();
+    const pendingAfterDouble = controller.session.bus.pending.map((c) => c.type);
+    assert.ok(pendingAfterDouble.includes('engine.ignite'), 'ignite click enqueues engine.ignite');
+    assert.ok(!pendingAfterDouble.includes('engine.shutdown'), 'double-clicking ignite never cuts engines');
+
+    cutBtn.click();
+    const pendingAfterCut = controller.session.bus.pending.map((c) => c.type);
+    assert.ok(pendingAfterCut.includes('engine.shutdown'), 'cut click enqueues engine.shutdown');
+  } finally {
+    shell.destroy();
+    controller.dispose();
+  }
+
+  const flight = makeController();
+  try {
+    flight.ignite({ stage: 's1' });
+    flight.stepOnce();
+    const lit = flight.getUiState();
+    assert.ok(lit.enginesRunning > 0, 'starting/running engines are counted');
+    assert.ok(lit.enginesCommandedRunning > 0, 'commanded running engines are counted');
+    let guard = 0;
+    while (flight.session.engineState('skirt-eng-centre-01').phase !== 'running' && guard < 400) {
+      flight.stepOnce();
+      guard += 1;
+    }
+    assert.equal(flight.session.engineState('skirt-eng-centre-01').phase, 'running', 'engine reaches running phase');
+
+    flight.shutdown({ stage: 's1' });
+    flight.stepOnce();
+    const enginePhase = flight.session.engineState('skirt-eng-centre-01').phase;
+    assert.equal(enginePhase, 'stopping', 'shutdown moves the engine into its wind-down phase');
+    const stopping = flight.getUiState();
+    assert.equal(stopping.enginesRunning, 0, 'stopping engines are excluded from enginesRunning');
+    assert.equal(stopping.enginesCommandedRunning, 0, 'shutdown clears enginesCommandedRunning');
+  } finally {
+    flight.dispose();
+  }
+});
+
 test('S18 ZADS-5J crash diagnostics expose fields and show CRASHED + rejected ack toast in DOM shell', () => {
   const controller = makeController('landing-approach', { data: DATA, sites: SITES });
   const registry = makeRegistry();

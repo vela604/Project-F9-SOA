@@ -64,6 +64,7 @@
     import { loadLaunchHandoff, createControllerFromHandoff } from '../src/ui/fleet/mission-store.js';
     import { loadHardwareOverrides } from '../src/config/hardware-specs.js';
     import { loadZadsFont } from '../src/ui/zads-font.js';
+    import { createSimTransport } from '../src/view/transport.js';
 
     const canvas = document.getElementById('view');
     const root = document.getElementById('ui');
@@ -135,6 +136,21 @@
       shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });
     }
 
+    const viewTransport = createSimTransport({
+      mode: 'auto',
+      workerUrl: new URL('../src/view/worker-host.js', import.meta.url),
+      data,
+      sites: loadSitesData(sitesFile, safeStorage),
+      doc: document,
+    });
+    const viewReady = viewTransport.init({
+      scenarioId: controller.scenarioId ?? 'pad-ready',
+      vehicleId: controller.vehicleId ?? 'f9b5',
+    }).catch((err) => {
+      console.warn('[zads-6a] viewTransport init warning:', err);
+      return null;
+    });
+
     const resize = () => {
       layout.setViewportWidth(window.innerWidth);
       engine.resize(canvas.clientWidth || window.innerWidth, canvas.clientHeight || window.innerHeight);
@@ -145,6 +161,9 @@
     let lastFrameMs = performance.now();
     document.addEventListener('visibilitychange', () => {
       lastFrameMs = performance.now();
+      if (document.hidden && !controller.paused) {
+        controller.pause();
+      }
     });
     function frame(now) {
       if (document.hidden) {
@@ -166,7 +185,7 @@
     }
     requestAnimationFrame(frame);
 
-    window.simFull = { THREE, engine, controller, registry, layout, shell, scenario };
+    window.simFull = { THREE, engine, controller, registry, layout, shell, scenario, viewTransport, viewReady };
   </script>
 </body>
 </html>

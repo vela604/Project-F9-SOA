@@ -1605,6 +1605,15 @@ textarea.ui-json { resize: vertical; min-height: 70px; }
 }
 .cr-deck-ignite:hover { border-color: #ffb37a; box-shadow: 0 0 16px rgba(255, 146, 72, 0.4); }
 .cr-deck-ignite.active { border-color: var(--danger); color: #ffd0d8; background: rgba(255, 95, 126, 0.2); }
+.cr-fire-row .cr-deck-btn { flex: 1 1 0; }
+.cr-deck-cut {
+  border-color: rgba(255, 95, 126, 0.55);
+  color: #ffb0b8;
+  background: rgba(255, 95, 126, 0.08);
+  font-weight: 600;
+}
+.cr-deck-cut:hover { border-color: #ff8b96; box-shadow: 0 0 12px rgba(255, 95, 126, 0.32); }
+.cr-deck-cut.active { border-color: var(--danger); color: #ffd0d8; background: rgba(255, 95, 126, 0.2); box-shadow: 0 0 12px rgba(255, 95, 126, 0.3); }
 .cr-deck-clamp {
   border-color: rgba(255, 190, 60, 0.55);
   color: #ffe08a;

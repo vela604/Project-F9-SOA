@@ -49,6 +49,27 @@ test('render and ui may read sim and use packages; render may not import ui', ()
   bad('ui/a.js', '../gnc/a.js');
 });
 
+test('view sits between core and render/ui, never importing packages or node builtins', () => {
+  for (const layer of ['config', 'math', 'frames', 'world', 'parts', 'vehicle', 'sim', 'sensors', 'gnc', 'prism', 'data']) {
+    bad(`${layer}/a.js`, '../view/transport.js');
+  }
+  ok('view/snapshot-layout.js', './interpolate.js');
+  ok('view/transport.js', '../sim/core.js');
+  ok('view/transport.js', '../world/sites.js');
+  ok('view/transport.js', '../config/constants.js');
+  ok('view/worker-host.js', './snapshot-layout.js');
+  bad('view/transport.js', '../render/scene.js');
+  bad('view/transport.js', '../ui/controller.js');
+  bad('view/transport.js', '../gnc/noop.js');
+  bad('view/transport.js', 'three');
+  bad('view/transport.js', 'node:fs');
+  bad('view/transport.js', null);
+  ok('render/scene.js', '../view/interpolate.js');
+  ok('render/scene.js', '../view/transport.js');
+  ok('ui/controller.js', '../view/interpolate.js');
+  ok('ui/controller.js', '../view/transport.js');
+});
+
 test('core may not import packages, URLs, absolute paths or files outside src', () => {
   bad('sim/core.js', 'three');
   bad('math/a.js', 'https://example.invalid/x.js');

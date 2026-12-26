@@ -60,7 +60,8 @@ function moduleScripts(html) {
 function assertInlineModuleParses(source, label) {
   const stripped = source
     .replace(/^\s*import\s+[^;\n]*?\s+from\s*['"][^'"]+['"];?\s*$/gm, '')
-    .replace(/^\s*import\s*['"][^'"]+['"];?\s*$/gm, '');
+    .replace(/^\s*import\s*['"][^'"]+['"];?\s*$/gm, '')
+    .replace(/\bimport\.meta\b/g, "({ url: 'about:blank' })");
   try {
     // eslint-disable-next-line no-new-func
     new Function(`return (async () => {\n${stripped}\n})`);

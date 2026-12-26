@@ -786,15 +786,19 @@ export function createMissionController({
     const bodyEngines = primaryStageEngines(body);
     let flowSum = 0;
     let running = 0;
+    let commandedRunning = 0;
     let cmdThrottleSum = 0;
     for (const row of bodyEngines) {
       const state = session.engineState(row.id);
       if (state) {
         flowSum += state.massFlowFraction ?? 0;
-        if (state.phase && state.phase !== 'off') running += 1;
+        if (state.phase === 'starting' || state.phase === 'running') running += 1;
       }
       const c = session.controls?.get?.(row.id);
-      if (c?.command?.run) cmdThrottleSum += c.command.throttle ?? 0;
+      if (c?.command?.run) {
+        commandedRunning += 1;
+        cmdThrottleSum += c.command.throttle ?? 0;
+      }
     }
     const elements = body ? computeOsculatingOrbit(body.r, body.v) : null;
     const hardware = session.hardware?.get?.(body?.id ?? '');
@@ -841,6 +845,7 @@ export function createMissionController({
       legsDeploy: hardware && typeof hardware.legDeployFraction === 'function' ? hardware.legDeployFraction(body) : 0,
       finsDeployed: Boolean(session.finsDeployed),
       enginesRunning: running,
+      enginesCommandedRunning: commandedRunning,
       totalMassKg,
       propellantMassKg,
       crashed,
