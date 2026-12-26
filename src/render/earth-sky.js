@@ -8,7 +8,7 @@
  * safe stars and physically grounded sun/eclipse/hemisphere lighting.
  */
 
-import { EARTH } from '../config/constants.js';
+import { EARTH, SECONDS } from '../config/constants.js';
 import { createPrng } from '../math/prng.js';
 import {
   earthRotationAngle,
@@ -22,6 +22,17 @@ import { moonDirection, sunDirection } from '../world/ephemeris.js';
 import { measureBody } from '../sim/events.js';
 import { resolveQuality, QUALITY_PRESETS } from './quality.js';
 import { createEarthTextures, createCloudTexture } from './textures.js';
+import { createAtmosphereLuts } from './atmosphere/luts.js';
+import { createAtmosphereLights } from './atmosphere/lights.js';
+import { createAtmosphereEnv } from './atmosphere/env.js';
+import { createAtmosphereBackground } from './atmosphere/background.js';
+import { createAtmosphereShadows } from './atmosphere/shadows.js';
+import {
+  createAtmosphereUniforms,
+  updateAtmosphereUniforms,
+  patchAtmosphereTree,
+} from './atmosphere/aerial.js';
+import * as ATMO from './atmosphere/params.js';
 
 const STAR_DISTANCE = 3e8;
 const SUN_DISTANCE = 2.5e8;
@@ -50,6 +61,35 @@ const TWO_PI = Math.PI * 2;
 
 const isFiniteNumber = (x) => typeof x === 'number' && Number.isFinite(x);
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const nowMs = () => (
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now()
+);
+
+function atmoTierForQuality(q) {
+  const name = q?.preset ?? q?.detailLevel;
+  return ATMO.ATMO_TIERS[name] ? name : 'medium';
+}
+
+function canCreateHillaire(THREE, renderer) {
+  if (!THREE) return false;
+  const required = [
+    'WebGLRenderTarget', 'BufferGeometry', 'BufferAttribute', 'OrthographicCamera', 'Scene',
+    'ShaderMaterial', 'Mesh', 'Vector2', 'Vector3', 'DirectionalLight', 'SphereGeometry',
+    'WebGLCubeRenderTarget', 'CubeCamera', 'PMREMGenerator', 'DataTexture', 'Matrix4',
+    'Matrix3', 'PlaneGeometry',
+  ];
+  for (const name of required) {
+    if (typeof THREE[name] !== 'function') return false;
+  }
+  if (renderer && (
+    typeof renderer.getRenderTarget !== 'function'
+    || typeof renderer.setRenderTarget !== 'function'
+    || typeof renderer.render !== 'function'
+  )) return false;
+  return true;
+}
 
 /**
  * Pure zero-dependency curved ocean cap builder. A disc of `maxRadiusM` whose vertices follow the
@@ -322,12 +362,39 @@ function loadExternalTexture(THREE, url) {
   }
 }
 
-export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = null, sites = null, earthTextureUrl = null, earthNightUrl = null, cloudsTextureUrl = null } = {}) {
+export function createEarthSky({
+  THREE,
+  scene,
+  quality = 'medium',
+  ephemeris = null,
+  sites = null,
+  earthTextureUrl = null,
+  earthNightUrl = null,
+  cloudsTextureUrl = null,
+  atmosphereMode = 'hillaire',
+  renderer = null,
+  forceRgba8Fallback = false,
+  isMobile = false,
+} = {}) {
   if (!THREE) throw new TypeError('createEarthSky: THREE must be injected');
   if (!scene) throw new TypeError('createEarthSky: pass a Three.js scene');
   let q = typeof quality === 'string' ? resolveQuality(quality) : { ...QUALITY_PRESETS.medium, ...quality };
   const eph = ephemeris;
   let localSolarHour = null;
+  const requestedMode = atmosphereMode === 'legacy' ? 'legacy' : 'hillaire';
+  let hillaireActive = false;
+  let hillaireRenderer = renderer;
+  let atmoTier = atmoTierForQuality(q);
+  let luts = null;
+  let lights = null;
+  let env = null;
+  let bg = null;
+  let shadows = null;
+  let atmoUniforms = null;
+  let hillaireBaked = false;
+  let hillaireHasState = false;
+  let lastTheta = 0;
+  let activeOrigin = null;
 
   const earthGroup = new THREE.Group();
   earthGroup.name = 'earth';
@@ -458,7 +525,7 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   scene.add(stars);
 
   // Lights: warm sunlight key + crisp sky/ground bounce + subtle rim fill.
-  const sunLight = new THREE.DirectionalLight(0xfff6e8, SUN_LIGHT_INTENSITY);
+  let sunLight = new THREE.DirectionalLight(0xfff6e8, SUN_LIGHT_INTENSITY);
   sunLight.name = 'sun-light';
   sunLight.castShadow = q.shadows;
   if (sunLight.shadow?.mapSize?.set) sunLight.shadow.mapSize.set(q.shadowMapSize, q.shadowMapSize);
@@ -477,7 +544,9 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   const hemisphere = new THREE.HemisphereLight(0xb8d9fa, 0x4f564c, 1.05);
   hemisphere.name = 'hemisphere-fill';
   scene.add(hemisphere);
-  scene.add(new THREE.AmbientLight(0xdce8f8, 0.22));
+  const ambient = new THREE.AmbientLight(0xdce8f8, 0.22);
+  ambient.name = 'ambient-fill';
+  scene.add(ambient);
 
   // Sun and moon discs.
   const sun = new THREE.Mesh(
@@ -559,6 +628,136 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   const _threeEast = THREE.Vector3 ? new THREE.Vector3(1, 0, 0) : null;
   const _threeNorth = THREE.Vector3 ? new THREE.Vector3(0, 0, 1) : null;
   const _basisMatrix = typeof THREE.Matrix4 === 'function' ? new THREE.Matrix4() : null;
+  const _camEci = new Float64Array(3);
+  const _camEcef = new Float64Array(3);
+  const _camLla = new Float64Array(3);
+  const _camFromEarthCenter = new Float64Array(3);
+  const _bodyRender = new Float64Array(3);
+  const _padPosRender = new Float64Array(3);
+  const _padUpRender = new Float64Array(3);
+  const _waveEnu = new Float64Array(2);
+  const _waveUp = new Float64Array(3);
+  const _sunDirEcef = new Float64Array(3);
+  const _ecefIn = new Float64Array(3);
+  const _eciOut = new Float64Array(3);
+  const lastHillaire = {
+    sunDir: new Float64Array(3),
+    up: new Float64Array(3),
+    camFromEarthCenterM: new Float64Array(3),
+    waveEnuM: new Float64Array(2),
+    bodyPosRender: new Float64Array(3),
+    padPosRender: new Float64Array(3),
+    padUp: new Float64Array(3),
+    hasPad: false,
+    altM: 0,
+    sunE: ATMO.SUN_IRRADIANCE_HDR,
+    camera: null,
+    theta: 0,
+    timeS: 0,
+    cityGain: 1,
+    vis: 0,
+    elevRad: 0,
+    vehicleHeightM: 70,
+    planetMode: false,
+  };
+
+  const fallbackLuts = {
+    getTextures: () => ({
+      transmittance: null,
+      multiScatter: null,
+      irradiance: null,
+      skyView: null,
+      rgba8Fallback: true,
+      skyViewSize: ATMO.ATMO_TIERS[atmoTier].skyViewSize,
+    }),
+  };
+
+  if (THREE.Vector2 && THREE.Vector3) {
+    atmoUniforms = createAtmosphereUniforms(THREE, fallbackLuts);
+  }
+
+  if (requestedMode === 'hillaire' && canCreateHillaire(THREE, renderer)) {
+    try {
+      luts = createAtmosphereLuts(THREE, { tier: atmoTier, forceRgba8Fallback });
+      lights = createAtmosphereLights(THREE);
+      env = createAtmosphereEnv(THREE, { luts, tier: atmoTier });
+      bg = createAtmosphereBackground(THREE, {
+        luts,
+        tier: atmoTier,
+        textures: {
+          dayMap: texture ?? null,
+          nightMap: nightMap ?? null,
+          cloudMap: cloudMap ?? null,
+          roughnessMap: earthTextures.roughnessMap ?? null,
+        },
+      });
+      shadows = createAtmosphereShadows(THREE, { tier: atmoTier, isMobile });
+      if (THREE.Vector2 && THREE.Vector3) atmoUniforms = createAtmosphereUniforms(THREE, luts);
+      hillaireActive = true;
+    } catch {
+      luts?.dispose?.();
+      env?.dispose?.();
+      bg?.dispose?.();
+      shadows?.dispose?.();
+      lights?.dispose?.();
+      luts = null;
+      lights = null;
+      env = null;
+      bg = null;
+      shadows = null;
+      hillaireActive = false;
+    }
+  }
+
+  if (hillaireActive) {
+    lights.attachTo(scene);
+    scene.remove?.(sunLight);
+    sunLight.dispose?.();
+    sunLight = lights.sunLight;
+    shadows.configureLight(sunLight, { tier: atmoTier, isMobile, enabled: Boolean(q.shadows) });
+    scene.add?.(shadows.getBlobMesh());
+    bg.mesh.renderOrder = -1000;
+    bg.mesh.frustumCulled = false;
+    if (bg.material) {
+      bg.material.depthTest = true;
+      bg.material.depthWrite = true;
+      if (THREE.AlwaysDepth !== undefined) bg.material.depthFunc = THREE.AlwaysDepth;
+    }
+    scene.add?.(bg.mesh);
+    if (renderer) {
+      try {
+        luts.bakeStatic(renderer);
+        hillaireBaked = true;
+      } catch {
+        hillaireBaked = false;
+      }
+    }
+    if (atmoUniforms) {
+      patchAtmosphereTree(scene, atmoUniforms, {
+        rgba8Fallback: Boolean(luts.getTextures().rgba8Fallback),
+      });
+    }
+  }
+
+  if (requestedMode === 'hillaire') {
+    skyDome.visible = false;
+    atmosphere.visible = false;
+    sun.visible = false;
+    scene.fog = null;
+    if (hillaireActive) {
+      earth.visible = false;
+      hemisphere.visible = false;
+      ambient.visible = false;
+    }
+  }
+
+  function ecefToRenderDir(v, out) {
+    _ecefIn[0] = v.x ?? v[0];
+    _ecefIn[1] = v.y ?? v[1];
+    _ecefIn[2] = v.z ?? v[2];
+    ecefToEci(_eciOut, _ecefIn, lastTheta);
+    return activeOrigin ? activeOrigin.eciDirToRenderDir(out, _eciOut) : out;
+  }
 
   function setLocalSolarHour(hour) {
     if (hour === null || hour === undefined) {
@@ -655,12 +854,34 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
 
   function setQuality(next = {}) {
     q = { ...q, ...next };
-    atmosphere.visible = q.atmosphere;
     clouds.visible = q.clouds !== false;
     if (earthUniforms.uCloudsEnabled?.value !== undefined) {
       earthUniforms.uCloudsEnabled.value = clouds.visible ? 1 : 0;
     }
-    sunLight.castShadow = q.shadows;
+    if (requestedMode === 'hillaire') {
+      atmosphere.visible = false;
+      skyDome.visible = false;
+      sun.visible = false;
+      if (hillaireActive) {
+        earth.visible = false;
+        hemisphere.visible = false;
+        ambient.visible = false;
+        const nextTier = atmoTierForQuality(q);
+        if (nextTier !== atmoTier) {
+          atmoTier = nextTier;
+          luts?.setTier?.(atmoTier);
+          env?.setTier?.(atmoTier);
+          bg?.setTier?.(atmoTier);
+          shadows?.setTier?.(atmoTier, { isMobile });
+        }
+        shadows?.setEnabled?.(Boolean(q.shadows));
+      } else {
+        sunLight.castShadow = q.shadows;
+      }
+    } else {
+      atmosphere.visible = q.atmosphere;
+      sunLight.castShadow = q.shadows;
+    }
     earth.receiveShadow = q.shadows;
     ocean.receiveShadow = q.shadows;
     pad.receiveShadow = q.shadows;
@@ -669,8 +890,10 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
   }
 
   function update(sim, focusBody, origin, options = {}) {
+    activeOrigin = origin;
     const tick = sim?.state?.tick ?? 0;
     const theta = earthRotationAngle(tick, sim?.state?.theta0 ?? 0);
+    lastTheta = theta;
     origin.eciToRenderPos(_earthRender, ZERO_ECI);
     earthGroup.position.set(_earthRender[0], _earthRender[1], _earthRender[2]);
     earthGroup.rotation.y = theta;
@@ -700,13 +923,21 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     }
     if (!solarOverrideActive) origin.eciDirToRenderDir(sunDirectionRender, _sunEci);
     origin.eciDirToRenderDir(moonDirectionRender, _moonEci);
+    {
+      const sunLen = Math.hypot(sunDirectionRender[0], sunDirectionRender[1], sunDirectionRender[2]) || 1;
+      sunDirectionRender[0] /= sunLen;
+      sunDirectionRender[1] /= sunLen;
+      sunDirectionRender[2] /= sunLen;
+    }
 
-    sunLight.position.set(
-      sunDirectionRender[0] * SUN_LIGHT_DISTANCE,
-      sunDirectionRender[1] * SUN_LIGHT_DISTANCE,
-      sunDirectionRender[2] * SUN_LIGHT_DISTANCE,
-    );
-    sunLight.target?.position?.set?.(0, 0, 0);
+    if (!hillaireActive) {
+      sunLight.position.set(
+        sunDirectionRender[0] * SUN_LIGHT_DISTANCE,
+        sunDirectionRender[1] * SUN_LIGHT_DISTANCE,
+        sunDirectionRender[2] * SUN_LIGHT_DISTANCE,
+      );
+      sunLight.target?.position?.set?.(0, 0, 0);
+    }
     sun.position.set(sunDirectionRender[0] * SUN_DISTANCE, sunDirectionRender[1] * SUN_DISTANCE, sunDirectionRender[2] * SUN_DISTANCE);
     moon.position.set(moonDirectionRender[0] * MOON_DISTANCE, moonDirectionRender[1] * MOON_DISTANCE, moonDirectionRender[2] * MOON_DISTANCE);
     if (atmosphereUniforms.uSunDir.value?.set) {
@@ -720,7 +951,7 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     const planetMode = Boolean(options.planetMode);
     const camAlt = isFiniteNumber(options.cameraAltitudeM) ? options.cameraAltitudeM : altitude;
     const effAlt = Math.max(0, isFiniteNumber(camAlt) ? camAlt : (isFiniteNumber(altitude) ? altitude : Infinity));
-    atmosphere.visible = q.atmosphere;
+    atmosphere.visible = requestedMode === 'hillaire' ? false : q.atmosphere;
 
     if (focusBody) origin.localUpRender(_up, focusBody.r, theta);
     else { _up[0] = 0; _up[1] = 1; _up[2] = 0; }
@@ -765,6 +996,228 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
       }
     } else if (!planetMode && focusBody) {
       pad.visible = false;
+    }
+
+    const sunE = isFiniteNumber(options.sunE) ? options.sunE : ATMO.SUN_IRRADIANCE_HDR;
+    const dtS = isFiniteNumber(options.dtS) ? options.dtS : 1 / 60;
+    const timeScale = isFiniteNumber(options.timeScale) ? options.timeScale : 1;
+    const now = isFiniteNumber(options.nowMs) ? options.nowMs : nowMs();
+    const timeS = isFiniteNumber(options.timeS) ? options.timeS : SECONDS(tick);
+    const cityGain = isFiniteNumber(options.cityGain) ? options.cityGain : 1;
+    const vehicleHeightM = isFiniteNumber(options.vehicleHeightM) ? options.vehicleHeightM : 70;
+
+    if (options.camFromEarthCenterM) {
+      _camFromEarthCenter[0] = options.camFromEarthCenterM[0] ?? 0;
+      _camFromEarthCenter[1] = options.camFromEarthCenterM[1] ?? 0;
+      _camFromEarthCenter[2] = options.camFromEarthCenterM[2] ?? 0;
+    } else if (options.camera?.position && origin?.origin) {
+      const o = origin.origin;
+      const p = options.camera.position;
+      const camEciX = o[0] + p.x;
+      const camEciY = o[1] - p.z;
+      const camEciZ = o[2] + p.y;
+      _camFromEarthCenter[0] = camEciX;
+      _camFromEarthCenter[1] = camEciZ;
+      _camFromEarthCenter[2] = -camEciY;
+    } else if (focusBody?.r) {
+      _camFromEarthCenter[0] = focusBody.r[0];
+      _camFromEarthCenter[1] = focusBody.r[2];
+      _camFromEarthCenter[2] = -focusBody.r[1];
+    } else {
+      _camFromEarthCenter[0] = 0;
+      _camFromEarthCenter[1] = EARTH.a;
+      _camFromEarthCenter[2] = 0;
+    }
+
+    // WGS84 geodetic camera altitude for the Hillaire LUTs/lights/shadows. When a camera (or
+    // explicit Earth-center vector) is supplied, always derive it from the actual camera position
+    // instead of the spherical radius-minus-a shortcut in cameraAltitudeM.
+    let altM = camAlt;
+    if (options.camera?.position || options.camFromEarthCenterM || !isFiniteNumber(altM)) {
+      _camEci[0] = _camFromEarthCenter[0];
+      _camEci[1] = -_camFromEarthCenter[2];
+      _camEci[2] = _camFromEarthCenter[1];
+      eciToEcef(_camEcef, _camEci, theta);
+      ecefToGeodetic(_camLla, _camEcef);
+      altM = _camLla[2];
+    }
+    if (!isFiniteNumber(altM)) altM = 0;
+
+    if (focusBody) origin.eciToRenderPos(_bodyRender, focusBody.r);
+    else { _bodyRender[0] = 0; _bodyRender[1] = 0; _bodyRender[2] = 0; }
+    if (options.bodyPosRender) {
+      _bodyRender[0] = options.bodyPosRender[0] ?? 0;
+      _bodyRender[1] = options.bodyPosRender[1] ?? 0;
+      _bodyRender[2] = options.bodyPosRender[2] ?? 0;
+    }
+
+    let padPos = null;
+    if (options.padPosRender) {
+      _padPosRender[0] = options.padPosRender[0] ?? 0;
+      _padPosRender[1] = options.padPosRender[1] ?? 0;
+      _padPosRender[2] = options.padPosRender[2] ?? 0;
+      padPos = _padPosRender;
+    } else if (!planetMode && pad.visible) {
+      _padPosRender[0] = pad.position.x;
+      _padPosRender[1] = pad.position.y;
+      _padPosRender[2] = pad.position.z;
+      padPos = _padPosRender;
+    }
+    if (options.padUp) {
+      _padUpRender[0] = options.padUp[0] ?? 0;
+      _padUpRender[1] = options.padUp[1] ?? 0;
+      _padUpRender[2] = options.padUp[2] ?? 0;
+    } else if (!planetMode && pad.visible) {
+      _padUpRender[0] = _siteUp[0];
+      _padUpRender[1] = _siteUp[1];
+      _padUpRender[2] = _siteUp[2];
+    } else {
+      _padUpRender[0] = _up[0];
+      _padUpRender[1] = _up[1];
+      _padUpRender[2] = _up[2];
+    }
+
+    if (options.waveEnuM) {
+      _waveEnu[0] = options.waveEnuM[0] ?? 0;
+      _waveEnu[1] = options.waveEnuM[1] ?? 0;
+    } else if (options.camera?.position && focusBody) {
+      origin.localEnuRender(_eastRender, _northRender, _waveUp, focusBody.r, theta);
+      const p = options.camera.position;
+      _waveEnu[0] = p.x * _eastRender[0] + p.y * _eastRender[1] + p.z * _eastRender[2];
+      _waveEnu[1] = p.x * _northRender[0] + p.y * _northRender[1] + p.z * _northRender[2];
+    } else {
+      _waveEnu[0] = 0;
+      _waveEnu[1] = 0;
+    }
+
+    eciToEcef(_sunDirEcef, _sunEci, theta);
+    const sunEcefLen = Math.hypot(_sunDirEcef[0], _sunDirEcef[1], _sunDirEcef[2]) || 1;
+    _sunDirEcef[0] /= sunEcefLen;
+    _sunDirEcef[1] /= sunEcefLen;
+    _sunDirEcef[2] /= sunEcefLen;
+
+    if (hillaireActive) {
+      const activeRenderer = options.renderer ?? hillaireRenderer;
+      if (activeRenderer) hillaireRenderer = activeRenderer;
+      const activeCamera = options.camera ?? null;
+      if (activeRenderer && luts && lights && env && bg && shadows) {
+        if (!hillaireBaked) {
+          luts.bakeStatic(activeRenderer);
+          hillaireBaked = true;
+        }
+        luts.updateSkyView(activeRenderer, {
+          sunDir: sunDirectionRender,
+          up: _up,
+          altM,
+          sunE,
+        });
+        const lightsOut = lights.update({
+          altM,
+          sunDir: sunDirectionRender,
+          up: _up,
+          dtS,
+          sunE,
+          renderer: activeRenderer,
+        });
+        env.update(activeRenderer, scene, {
+          sunDir: sunDirectionRender,
+          up: _up,
+          altM,
+          sunE,
+          nowMs: now,
+          force: timeScale > 1,
+        });
+        if (activeCamera) {
+          bg.update({
+            camera: activeCamera,
+            camFromEarthCenterM: _camFromEarthCenter,
+            theta,
+            sunDir: sunDirectionRender,
+            up: _up,
+            sunE,
+            waveEnuM: _waveEnu,
+            timeS,
+            cityGain,
+          });
+        }
+        shadows.update({
+          sunLight: lights.sunLight,
+          altM,
+          bodyPosRender: _bodyRender,
+          padPosRender: padPos,
+          padUp: _padUpRender,
+          sunDirRender: sunDirectionRender,
+          sunDirEcef: _sunDirEcef,
+          ecefToRender: ecefToRenderDir,
+          vis: lightsOut.vis,
+          elevRad: lightsOut.elevRad,
+          vehicleHeightM,
+        });
+        if (atmoUniforms) {
+          updateAtmosphereUniforms(atmoUniforms, {
+            luts,
+            sunDir: sunDirectionRender,
+            up: _up,
+            altM,
+            sunE,
+            sunT: lightsOut.sunT,
+            skyIrr: lightsOut.skyIrr,
+            enabled: !planetMode,
+          });
+        }
+        lastHillaire.sunDir[0] = sunDirectionRender[0];
+        lastHillaire.sunDir[1] = sunDirectionRender[1];
+        lastHillaire.sunDir[2] = sunDirectionRender[2];
+        lastHillaire.up[0] = _up[0];
+        lastHillaire.up[1] = _up[1];
+        lastHillaire.up[2] = _up[2];
+        lastHillaire.camFromEarthCenterM[0] = _camFromEarthCenter[0];
+        lastHillaire.camFromEarthCenterM[1] = _camFromEarthCenter[1];
+        lastHillaire.camFromEarthCenterM[2] = _camFromEarthCenter[2];
+        lastHillaire.waveEnuM[0] = _waveEnu[0];
+        lastHillaire.waveEnuM[1] = _waveEnu[1];
+        lastHillaire.bodyPosRender[0] = _bodyRender[0];
+        lastHillaire.bodyPosRender[1] = _bodyRender[1];
+        lastHillaire.bodyPosRender[2] = _bodyRender[2];
+        lastHillaire.hasPad = Boolean(padPos);
+        if (padPos) {
+          lastHillaire.padPosRender[0] = _padPosRender[0];
+          lastHillaire.padPosRender[1] = _padPosRender[1];
+          lastHillaire.padPosRender[2] = _padPosRender[2];
+        }
+        lastHillaire.padUp[0] = _padUpRender[0];
+        lastHillaire.padUp[1] = _padUpRender[1];
+        lastHillaire.padUp[2] = _padUpRender[2];
+        lastHillaire.altM = altM;
+        lastHillaire.sunE = sunE;
+        lastHillaire.camera = activeCamera;
+        lastHillaire.theta = theta;
+        lastHillaire.timeS = timeS;
+        lastHillaire.cityGain = cityGain;
+        lastHillaire.vis = lightsOut.vis;
+        lastHillaire.elevRad = lightsOut.elevRad;
+        lastHillaire.vehicleHeightM = vehicleHeightM;
+        lastHillaire.planetMode = planetMode;
+        hillaireHasState = true;
+      } else if (atmoUniforms) {
+        updateAtmosphereUniforms(atmoUniforms, {
+          luts: luts ?? fallbackLuts,
+          sunDir: sunDirectionRender,
+          up: _up,
+          altM,
+          sunE,
+          enabled: !planetMode,
+        });
+      }
+    } else if (atmoUniforms) {
+      updateAtmosphereUniforms(atmoUniforms, {
+        luts: luts ?? fallbackLuts,
+        sunDir: sunDirectionRender,
+        up: _up,
+        altM,
+        sunE,
+        enabled: !planetMode,
+      });
     }
 
     if (planetMode) {
@@ -820,12 +1273,17 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
         skyDomeUniforms.uSunLocal.value.set(sunLocalX / sunLocalLen, sunLocalY / sunLocalLen, sunLocalZ / sunLocalLen);
       }
 
-      skyDome.visible = Boolean(q.atmosphere && skyBlend > 0.04);
+      skyDome.visible = requestedMode === 'hillaire'
+        ? false
+        : Boolean(q.atmosphere && skyBlend > 0.04);
       skyDomeUniforms.uOpacity.value = skyBlend;
       starsMaterial.opacity = clamp01(1 - skyBlend * 1.6);
       stars.visible = starsMaterial.opacity > 0.02;
 
-      if (fog) {
+      if (requestedMode === 'hillaire') {
+        if (fog) fog.density = 0;
+        scene.fog = null;
+      } else if (fog) {
         const hazeDensity = skyBlend > 0.05 ? HAZE_DENSITY * skyBlend : 0;
         fog.density = hazeDensity;
         scene.fog = hazeDensity > 0 ? fog : null;
@@ -861,9 +1319,11 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     const sunLit = altitude < HORIZON_FADE_ALTITUDE_M
       ? Math.min(eclipseLit, horizonLit)
       : eclipseLit;
-    sunLight.intensity = SUN_LIGHT_INTENSITY * sunLit;
-    hemisphere.position.set(_up[0], _up[1], _up[2]);
-    hemisphere.intensity = planetMode ? 0.35 : (0.18 + 0.87 * dayFactor);
+    if (!hillaireActive) {
+      sunLight.intensity = SUN_LIGHT_INTENSITY * sunLit;
+      hemisphere.position.set(_up[0], _up[1], _up[2]);
+      hemisphere.intensity = planetMode ? 0.35 : (0.18 + 0.87 * dayFactor);
+    }
 
     return {
       theta,
@@ -877,6 +1337,51 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     };
   }
 
+  function patchAtmosphereMaterials() {
+    if (!hillaireActive || !atmoUniforms) return 0;
+    return patchAtmosphereTree(scene, atmoUniforms, {
+      rgba8Fallback: Boolean(luts.getTextures().rgba8Fallback),
+    });
+  }
+
+  function onContextRestored(activeRenderer) {
+    const r = activeRenderer ?? hillaireRenderer;
+    if (r) hillaireRenderer = r;
+    if (!hillaireActive || !r) return false;
+    luts.onContextRestored?.(r);
+    env.onContextRestored?.();
+    hillaireBaked = false;
+    try {
+      luts.bakeStatic(r);
+      hillaireBaked = true;
+    } catch {
+      hillaireBaked = false;
+    }
+    if (hillaireHasState) {
+      try {
+        env.update(r, scene, {
+          sunDir: lastHillaire.sunDir,
+          up: lastHillaire.up,
+          altM: lastHillaire.altM,
+          sunE: lastHillaire.sunE,
+          nowMs: nowMs(),
+          force: true,
+        });
+      } catch {
+        // Next frame will retry once the new GL context is ready.
+      }
+    }
+    if (shadows) {
+      shadows.configureLight(sunLight, {
+        tier: atmoTier,
+        isMobile,
+        enabled: Boolean(q.shadows),
+      });
+    }
+    patchAtmosphereMaterials();
+    return true;
+  }
+
   function dispose() {
     scene.remove?.(earthGroup);
     scene.remove?.(skyDome);
@@ -886,7 +1391,13 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     scene.remove?.(moon);
     scene.remove?.(sunLight);
     scene.remove?.(hemisphere);
+    scene.remove?.(ambient);
     scene.fog = null;
+    bg?.dispose?.();
+    shadows?.dispose?.();
+    env?.dispose?.();
+    luts?.dispose?.();
+    lights?.dispose?.();
     earthGeometry.dispose?.();
     atmosphereGeometry.dispose?.();
     skyDomeGeometry.dispose?.();
@@ -921,6 +1432,11 @@ export function createEarthSky({ THREE, scene, quality = 'medium', ephemeris = n
     sunDirectionRender,
     moonDirectionRender,
     earthNightUrl,
+    atmoUniforms,
+    atmosphereMode: requestedMode,
+    hillaireActive,
+    patchAtmosphereMaterials,
+    onContextRestored,
     setLocalSolarHour,
     getLocalSolarHour,
     setQuality,

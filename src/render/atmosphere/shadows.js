@@ -76,6 +76,7 @@ export function createAtmosphereShadows(THREE, { tier = 'medium', isMobile = fal
   let mobile = !!isMobile;
   let light = null;
   let disposed = false;
+  let enabled = true;
 
   const geometry = new THREE.PlaneGeometry(1, 1);
   const material = new THREE.ShaderMaterial({
@@ -136,17 +137,21 @@ export function createAtmosphereShadows(THREE, { tier = 'medium', isMobile = fal
   function configureLight(sunLight, opts = {}) {
     if (P.ATMO_TIERS[opts.tier]) tierName = opts.tier;
     if (opts.isMobile !== undefined) mobile = !!opts.isMobile;
+    if (opts.enabled !== undefined) enabled = !!opts.enabled;
     light = sunLight;
     const cfg = P.ATMO_TIERS[tierName];
-    sunLight.castShadow = !cfg.useBlobShadow;
+    sunLight.castShadow = enabled && !cfg.useBlobShadow;
     sunLight.shadow.bias = -0.0001;
     setMapSize(sunLight.shadow, mapSizeFor(tierName, mobile));
     applyFrustum(sunLight, cfg.padShadowHalfExtentM, PAD_FAR_M);
     if (!cfg.useBlobShadow) blobMesh.visible = false;
   }
 
+  const blobParams = { lengthM: 0, opacity: 0 };
+
   function updateBlob(altM, hasPad, vis, elevRad, vehicleHeightM) {
-    const { lengthM, opacity } = blobShadowParams(altM, elevRad, vis, vehicleHeightM);
+    blobShadowParams(altM, elevRad, vis, vehicleHeightM, blobParams);
+    const { lengthM, opacity } = blobParams;
     const height = hasPad
       ? (body[0] - pad[0]) * groundUp[0] + (body[1] - pad[1]) * groundUp[1] + (body[2] - pad[2]) * groundUp[2]
       : altM;
@@ -205,12 +210,14 @@ export function createAtmosphereShadows(THREE, { tier = 'medium', isMobile = fal
     copy(bodyPosRender, body);
     if (padPosRender) copy(padPosRender, pad);
 
-    sunLight.castShadow = !cfg.useBlobShadow;
+    sunLight.castShadow = enabled && !cfg.useBlobShadow;
     if (cfg.useBlobShadow) {
       // The light still needs its direction.
       for (let i = 0; i < 3; i += 1) centre[i] = body[i];
     } else {
       blobMesh.visible = false;
+      // On the pad the snapping anchor is the static pad (not the jittering vehicle or a
+      // camera-offset floating-origin point), so panning never moves the shadow texel grid.
       copy(onPad && padPosRender ? pad : body, anchor);
       copy(groundUp, ref);
       if (Math.abs(dot(ref, quant)) > 0.99) {
@@ -239,6 +246,11 @@ export function createAtmosphereShadows(THREE, { tier = 'medium', isMobile = fal
   return {
     configureLight,
     update,
+    setEnabled(next) {
+      enabled = !!next;
+      if (light) light.castShadow = enabled && !P.ATMO_TIERS[tierName].useBlobShadow;
+      return enabled;
+    },
     setTier(next, opts = {}) {
       if (disposed || !P.ATMO_TIERS[next]) return false;
       tierName = next;

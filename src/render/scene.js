@@ -33,6 +33,14 @@ const CAMERA_FAR_M = 5e8;
 const BACKGROUND = 0x04070d;
 
 const isNumber = (x) => typeof x === 'number' && Number.isFinite(x);
+const DEFAULT_FRAME_DT_S = 1 / 60;
+const MAX_FRAME_DT_S = 0.1;
+
+function nowMs() {
+  return typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+}
 
 function pixelRatio() {
   return typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1;
@@ -50,7 +58,20 @@ function pixelRatio() {
  * @param {string|null} [options.earthNightUrl] optional night-lights texture for the planet
  * @param {object} [options.sceneryOptions] S21 scenery toggles (pads/landingZones/droneships/showoffVehicles/cullAltitudeM)
  */
-export function createRenderEngine({ THREE, canvas = null, quality = 'medium', overlays = {}, ephemeris = null, sites = null, earthTextureUrl = null, earthNightUrl = null, sceneryOptions = {} } = {}) {
+export function createRenderEngine({
+  THREE,
+  canvas = null,
+  quality = 'medium',
+  overlays = {},
+  ephemeris = null,
+  sites = null,
+  earthTextureUrl = null,
+  earthNightUrl = null,
+  sceneryOptions = {},
+  atmosphereMode = 'hillaire',
+  isMobile = false,
+  forceRgba8Fallback = false,
+} = {}) {
   if (!THREE) throw new TypeError('createRenderEngine: THREE must be injected');
   if (typeof THREE.WebGLRenderer !== 'function') throw new TypeError('createRenderEngine: the injected THREE has no WebGLRenderer');
 
@@ -74,7 +95,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   // M1-FIX-3: Procedural sky/ground IBL environment map so metallic, titanium, carbon-fiber and
   // glossy white PBR materials reflect real daylight instead of pitch black.
   let envRenderTarget = null;
-  if (typeof THREE.PMREMGenerator === 'function' && typeof THREE.MeshBasicMaterial === 'function' && typeof THREE.SphereGeometry === 'function') {
+  if (atmosphereMode === 'legacy' && typeof THREE.PMREMGenerator === 'function' && typeof THREE.MeshBasicMaterial === 'function' && typeof THREE.SphereGeometry === 'function') {
     try {
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envScene = new THREE.Scene();
@@ -126,6 +147,10 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     sites,
     earthTextureUrl,
     earthNightUrl,
+    atmosphereMode,
+    renderer,
+    isMobile,
+    forceRgba8Fallback,
   });
   const overlaysMgr = createDebugOverlays({ THREE, scene });
   if (overlays && typeof overlays === 'object') overlaysMgr.setFlags(overlays);
@@ -134,10 +159,15 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   const planetView = createPlanetView({ THREE, scene });
   const scenery = createSceneryManager({ THREE, scene, sites, options: sceneryOptions });
   scenery.setQuality(qualityState);
+  // Patch every opaque PBR material already in the scene (scenery, overlays, vehicle layer). New
+  // vehicle rigs are patched lazily when they are first built in sync().
+  earthSky.patchAtmosphereMaterials?.();
   const cameraState = cameraRig.state;
   let focusBodyId = null;
   let focusSiteId = null;
   let lastStats = { bodiesRendered: 0, meshCount: 0 };
+  let lastPatchedMeshCount = 0;
+  let lastSyncMs = null;
   let contextLost = false;
   const _focusSiteEci = new Float64Array(3);
   const _focusSiteEnu = new Float64Array(3);
@@ -211,6 +241,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
   const onContextRestored = () => {
     contextLost = false;
     applyRendererQuality();
+    earthSky.onContextRestored?.(renderer);
   };
   if (canvas?.addEventListener) {
     canvas.addEventListener('webglcontextlost', onContextLost, false);
@@ -272,11 +303,28 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     if (renderer.shadowMap) renderer.shadowMap.enabled = visible && Boolean(qualityState.shadows);
   }
 
-  function sync(sim, session) {
+  function frameDeltaS(now) {
+    if (lastSyncMs === null) {
+      lastSyncMs = now;
+      return DEFAULT_FRAME_DT_S;
+    }
+    const dt = Math.min(Math.max((now - lastSyncMs) / 1000, 0), MAX_FRAME_DT_S);
+    lastSyncMs = now;
+    return dt > 0 ? dt : DEFAULT_FRAME_DT_S;
+  }
+
+  function sync(sim, session, frameOptions = {}) {
     if (!sim?.state?.bodies) throw new TypeError('renderEngine.sync: pass a simulation');
     const body = focusBody(sim);
     const site = resolveFocusSite();
     const planetMode = planetView.viewMode === 'planet';
+    const now = nowMs();
+    const sessionScale = session && isNumber(session.timeScale) ? session.timeScale : 1;
+    const frameOptionsRecord = frameOptions && typeof frameOptions === 'object' ? frameOptions : {};
+    const timeScale = isNumber(frameOptionsRecord.timeScale) ? frameOptionsRecord.timeScale : sessionScale;
+    const dtS = isNumber(frameOptionsRecord.dtS) ? frameOptionsRecord.dtS : frameDeltaS(now);
+    const cityGain = isNumber(frameOptionsRecord.cityGain) ? frameOptionsRecord.cityGain : 1;
+    const vehicleHeightM = isNumber(frameOptionsRecord.vehicleHeightM) ? frameOptionsRecord.vehicleHeightM : 70;
     if (!body && !site) {
       applyLayerVisibility(planetMode);
       renderFrame();
@@ -303,16 +351,42 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
       lastStats = { bodiesRendered: sim.state.bodies.size, meshCount: 0 };
       cameraRig.update(sim, body, cameraOptions);
       const cameraAltitudeM = currentCameraAltitudeM();
-      earthSky.update(sim, focusAnchor, origin, { planetMode: true, cameraAltitudeM });
+      earthSky.update(sim, focusAnchor, origin, {
+        planetMode: true,
+        cameraAltitudeM,
+        camera,
+        renderer,
+        dtS,
+        timeScale,
+        nowMs: now,
+        cityGain,
+        vehicleHeightM,
+        sunE: frameOptionsRecord.sunE,
+      });
       planetView.update(sim, body, origin, cameraRig.distance);
       renderFrame();
       return getStats();
     }
     lastStats = vehicles.sync(sim, session, origin);
+    if (lastStats.meshCount !== lastPatchedMeshCount) {
+      earthSky.patchAtmosphereMaterials?.();
+      lastPatchedMeshCount = lastStats.meshCount;
+    }
     plumes.sync(sim, session, vehicles);
     cameraRig.update(sim, body, cameraOptions);
     const cameraAltitudeM = currentCameraAltitudeM();
-    const skyState = earthSky.update(sim, focusAnchor, origin, { planetMode: false, cameraAltitudeM });
+    const skyState = earthSky.update(sim, focusAnchor, origin, {
+      planetMode: false,
+      cameraAltitudeM,
+      camera,
+      renderer,
+      dtS,
+      timeScale,
+      nowMs: now,
+      cityGain,
+      vehicleHeightM,
+      sunE: frameOptionsRecord.sunE,
+    });
     scenery.update(sim, focusAnchor, origin, { dayFactor: skyState?.dayFactor });
     overlaysMgr.update({ sim, body, session, origin });
     planetView.update(sim, body, origin, cameraRig.distance);
@@ -346,6 +420,7 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     vehicles.setWireframe(Boolean(overlaysMgr.flags.wireframe));
     vehicles.setDetailLevel(qualityState);
     vehicles.setShadows(Boolean(qualityState.shadows));
+    lastPatchedMeshCount = -1;
     return qualityState;
   }
 
@@ -532,6 +607,8 @@ export function createRenderEngine({ THREE, canvas = null, quality = 'medium', o
     vehicles,
     plumes,
     earthSky,
+    atmoUniforms: earthSky?.atmoUniforms ?? null,
+    atmosphereMode: earthSky?.atmosphereMode ?? atmosphereMode,
     ephemeris: resolvedEphemeris,
     overlays: overlaysMgr,
     cameraRig,

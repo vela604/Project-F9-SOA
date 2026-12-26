@@ -166,11 +166,11 @@ export function quantizeDirectionDeg(dir, stepDeg = 0.1, out = [0, 0, 0]) {
   return out;
 }
 
-export function blobShadowParams(altM, sunElevRad, vis, vehicleHeightM = 70) {
+export function blobShadowParams(altM, sunElevRad, vis, vehicleHeightM = 70, out = null) {
   const elev = clamp(finite(sunElevRad, 0), 0.05, Math.PI / 2);
   const height = Math.max(finite(vehicleHeightM, 70), 0);
-  return {
-    lengthM: Math.min(height / Math.tan(elev), 300),
-    opacity: Math.exp(-Math.max(finite(altM, 0), 0) / 150) * clamp(finite(vis, 0), 0, 1),
-  };
+  const target = out ?? { lengthM: 0, opacity: 0 };
+  target.lengthM = Math.min(height / Math.tan(elev), 300);
+  target.opacity = Math.exp(-Math.max(finite(altM, 0), 0) / 150) * clamp(finite(vis, 0), 0, 1);
+  return target;
 }
