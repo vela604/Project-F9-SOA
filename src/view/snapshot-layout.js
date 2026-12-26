@@ -11,6 +11,7 @@ import * as quat from '../math/quat.js';
 import { atmosphere } from '../world/atmosphere-us76.js';
 import { airVelocityEci, createWind, windAt, windEnuToEcef } from '../world/wind.js';
 import { ignitionsRemaining } from '../parts/engines.js';
+import { createTankState } from '../parts/tanks.js';
 import { hashState } from '../sim/state.js';
 
 export const FRAME_LAYOUT_VERSION = 1;
@@ -62,7 +63,80 @@ const _windEcef = new Float64Array(3);
 const _vAir = new Float64Array(3);
 const _atmo = { T: 0, p: 0, rho: 0, a: 0, mu: 0 };
 const _euler = new Float64Array(3);
+const _bxEci = new Float64Array(3);
+const _byEci = new Float64Array(3);
+const _bzEci = new Float64Array(3);
+const _unitX = Float64Array.of(1, 0, 0);
+const _unitY = Float64Array.of(0, 1, 0);
+const _unitZ = Float64Array.of(0, 0, 1);
+const TWO_PI = Math.PI * 2;
 const _defaultWind = createWind();
+const _tankFullCache = new WeakMap();
+
+function fullTankMasses(tankObj) {
+  if (!tankObj || typeof tankObj !== 'object') return null;
+  let cached = _tankFullCache.get(tankObj);
+  if (!cached) {
+    try {
+      const full = createTankState(tankObj, { fillFraction: 1 });
+      cached = { oxidizer: full.oxidizerMass ?? 0, fuel: full.fuelMass ?? 0 };
+    } catch {
+      cached = { oxidizer: 0, fuel: 0 };
+    }
+    _tankFullCache.set(tankObj, cached);
+  }
+  return cached;
+}
+
+function computeLocalAttitude(out, q, lat, lonEci) {
+  quat.rotate(_bxEci, q, _unitX);
+  quat.rotate(_byEci, q, _unitY);
+  quat.rotate(_bzEci, q, _unitZ);
+  const cl = Math.cos(lat);
+  const sl = Math.sin(lat);
+  const cL = Math.cos(lonEci);
+  const sL = Math.sin(lonEci);
+  // ENU unit vectors in ECI:
+  const eX = -sL, eY = cL, eZ = 0;
+  const nX = -sl * cL, nY = -sl * sL, nZ = cl;
+  const uX = cl * cL, uY = cl * sL, uZ = sl;
+  // Nose (+Z body) in ENU:
+  const zE = _bzEci[0] * eX + _bzEci[1] * eY + _bzEci[2] * eZ;
+  const zN = _bzEci[0] * nX + _bzEci[1] * nY + _bzEci[2] * nZ;
+  const zU = _bzEci[0] * uX + _bzEci[1] * uY + _bzEci[2] * uZ;
+  const clampedZU = zU < -1 ? -1 : (zU > 1 ? 1 : zU);
+  const pitchLocalRad = Math.asin(clampedZU);
+  const horiz = Math.hypot(zE, zN);
+  // Body +X and +Y in ENU:
+  const xE = _bxEci[0] * eX + _bxEci[1] * eY + _bxEci[2] * eZ;
+  const xN = _bxEci[0] * nX + _bxEci[1] * nY + _bxEci[2] * nZ;
+  const xU = _bxEci[0] * uX + _bxEci[1] * uY + _bxEci[2] * uZ;
+  const yE = _byEci[0] * eX + _byEci[1] * eY + _byEci[2] * eZ;
+  const yN = _byEci[0] * nX + _byEci[1] * nY + _byEci[2] * nZ;
+  let headingRad;
+  let rollLocalRad;
+  if (horiz > 1e-4) {
+    headingRad = ((Math.atan2(zE, zN) % TWO_PI) + TWO_PI) % TWO_PI;
+    // Horizon right = normalize(nose x U) = (zN, -zE, 0) / horiz
+    const rE = zN / horiz;
+    const rN = -zE / horiz;
+    // Horizon up-perp = right x nose (points toward +U in the nose-U vertical plane)
+    const upE = rN * zU;
+    const upN = -rE * zU;
+    const upU = rE * zN - rN * zE;
+    const bxDotRight = xE * rE + xN * rN;
+    const bxDotUp = xE * upE + xN * upN + xU * upU;
+    // Right-wing-down positive roll about nose (+Z)
+    rollLocalRad = Math.atan2(-bxDotUp, bxDotRight);
+  } else {
+    // Nearly vertical (pad!): azimuth from body +Y, zero roll
+    headingRad = ((Math.atan2(yE, yN) % TWO_PI) + TWO_PI) % TWO_PI;
+    rollLocalRad = 0;
+  }
+  out.headingRad = Number.isFinite(headingRad) ? headingRad : null;
+  out.pitchLocalRad = Number.isFinite(pitchLocalRad) ? pitchLocalRad : null;
+  out.rollLocalRad = Number.isFinite(rollLocalRad) ? rollLocalRad : null;
+}
 const _metrics = {
   alt: 0,
   airspeed: 0,
@@ -125,6 +199,8 @@ export function collectTopology(session) {
   const engineIds = [...controls.keys()].sort().slice(0, MAX_ENGINES);
   const engineBodyIndices = [];
   const engineStages = [];
+  const engineThrottleMin = [];
+  const engineThrottleMax = [];
   for (const engineId of engineIds) {
     let ownerIndex = -1;
     for (let i = 0; i < bodyIds.length; i += 1) {
@@ -132,24 +208,39 @@ export function collectTopology(session) {
       if (body?.assembly?.nodes?.has?.(engineId)) { ownerIndex = i; break; }
     }
     engineBodyIndices.push(ownerIndex);
-    engineStages.push(controls.get(engineId)?.stage ?? null);
+    const control = controls.get(engineId);
+    engineStages.push(control?.stage ?? null);
+    engineThrottleMin.push(control?.engine?.throttleMin ?? 0);
+    engineThrottleMax.push(control?.engine?.throttleMax ?? 1);
   }
   const key = `${bodyIds.join(',')}|${engineIds.join(',')}|${engineBodyIndices.join(',')}`;
-  return { bodyIds, bodyRoles, engineIds, engineBodyIndices, engineStages, key };
+  return {
+    bodyIds,
+    bodyRoles,
+    engineIds,
+    engineBodyIndices,
+    engineStages,
+    engineThrottleMin,
+    engineThrottleMax,
+    key,
+  };
 }
 
 /** Structured-cloneable topology message for the main thread. */
-export function buildTopologyMessage(session, epoch) {
+export function buildTopologyMessage(session, epoch, { epochReason = 'topology' } = {}) {
   const topo = collectTopology(session);
   return {
     type: 'topology',
     layoutVersion: FRAME_LAYOUT_VERSION,
     epoch,
+    epochReason,
     bodyIds: topo.bodyIds,
     bodyRoles: topo.bodyRoles,
     engineIds: topo.engineIds,
     engineBodyIndices: topo.engineBodyIndices,
     engineStages: topo.engineStages,
+    engineThrottleMin: topo.engineThrottleMin,
+    engineThrottleMax: topo.engineThrottleMax,
   };
 }
 
@@ -304,17 +395,49 @@ function crashReasonFor(session, bodyId) {
   return null;
 }
 
+function isBodyControllable(session, body) {
+  if (!body) return false;
+  if (body.role === 'fairing') return false;
+  const nodes = body.assembly?.nodes;
+  if (!nodes) return false;
+  if (session.controls instanceof Map) {
+    for (const engineId of session.controls.keys()) {
+      if (nodes.has(engineId)) return true;
+    }
+  }
+  for (const part of nodes.values()) {
+    const caps = part?.capabilities;
+    if (!caps) continue;
+    if (caps.resolvedEngine || caps.thruster) return true;
+    if (caps.rcsSystem || caps.rcsLayout || caps.rcs) return true;
+    if (caps.aeroSurface?.kind === 'grid-fin') return true;
+  }
+  return false;
+}
+
+function inferFlightPhase({ crashed, clampsEngaged, contactStatus, alt, vVert, mach, qPa, enginesRunning, tick }) {
+  if (crashed) return 'crashed';
+  if (contactStatus?.landedLogged || contactStatus?.splashdownLogged) return 'landed';
+  if (clampsEngaged || (tick === 0 && alt < 50 && Math.abs(vVert) < 0.5 && !enginesRunning)) return 'pad';
+  if (vVert < -0.5 && alt < 15000) return 'landing';
+  if (vVert < -5 && alt >= 15000 && alt < 85000 && (qPa > 50 || mach > 1.2)) return 'reentry';
+  if (enginesRunning > 0 && vVert >= -5) return 'ascent';
+  return 'coast';
+}
+
 /**
  * Build the 10 Hz plain-object TelemetrySnapshot consumed by the UI.
  */
 export function buildTelemetrySnapshot(session, {
   epoch = 0,
+  epochReason = 'topology',
   warp = 1,
   paused = false,
   focusBodyId = null,
   controlledBodyId = null,
   lastEventSeq = -1,
   lastAckSeq = -1,
+  pendingAcks = null,
   includeHashes = false,
 } = {}) {
   const sim = session.sim;
@@ -335,6 +458,10 @@ export function buildTelemetrySnapshot(session, {
     pitch: null,
     yaw: null,
     roll: null,
+    headingRad: null,
+    pitchLocalRad: null,
+    rollLocalRad: null,
+    phase: null,
     rates: [null, null, null],
   };
   if (controlledBody?.r && controlledBody?.v) {
@@ -355,6 +482,8 @@ export function buildTelemetrySnapshot(session, {
       flight.yaw = finiteOrNull(_euler[0]);
       flight.pitch = finiteOrNull(_euler[1]);
       flight.roll = finiteOrNull(_euler[2]);
+      const theta = earthRotationAngle(tick, sim.state.theta0);
+      computeLocalAttitude(flight, controlledBody.q, _lla[0], _lla[1] + theta);
     }
     const w = controlledBody.w ?? imu?.gyroBody ?? null;
     if (w && w.length >= 3) {
@@ -366,11 +495,32 @@ export function buildTelemetrySnapshot(session, {
   const controlledStages = bodyStages(controlledBody);
   let loxKg = 0;
   let rp1Kg = 0;
+  let loxCapKg = 0;
+  let rp1CapKg = 0;
+  const countedTankIds = new Set();
+  if (controlledBody?.assembly?.nodes) {
+    for (const [partId, part] of controlledBody.assembly.nodes) {
+      const tankObj = part?.capabilities?.propellantTank?.tank ?? part?.capabilities?.tank ?? null;
+      if (!tankObj) continue;
+      const full = fullTankMasses(tankObj);
+      if (full) {
+        if (Number.isFinite(full.oxidizer)) loxCapKg += full.oxidizer;
+        if (Number.isFinite(full.fuel)) rp1CapKg += full.fuel;
+      }
+      countedTankIds.add(tankObj.id ?? partId);
+    }
+  }
   if (feedSnap && Array.isArray(feedSnap.tanks)) {
     for (const tank of feedSnap.tanks) {
       if (!controlledStages.has(tank.domain)) continue;
       if (typeof tank.oxidizerMassKg === 'number' && Number.isFinite(tank.oxidizerMassKg)) loxKg += tank.oxidizerMassKg;
       if (typeof tank.fuelMassKg === 'number' && Number.isFinite(tank.fuelMassKg)) rp1Kg += tank.fuelMassKg;
+      if (countedTankIds.has(tank.id)) continue;
+      const fill = typeof tank.fillFraction === 'number' && tank.fillFraction > 0 ? tank.fillFraction : 0;
+      if (fill > 0) {
+        if (typeof tank.oxidizerMassKg === 'number' && Number.isFinite(tank.oxidizerMassKg)) loxCapKg += tank.oxidizerMassKg / fill;
+        if (typeof tank.fuelMassKg === 'number' && Number.isFinite(tank.fuelMassKg)) rp1CapKg += tank.fuelMassKg / fill;
+      }
     }
   }
   let gn2Kg = null;
@@ -403,6 +553,8 @@ export function buildTelemetrySnapshot(session, {
       state: c.state?.phase ?? null,
       throttle: finiteOrNull(c.state?.massFlowFraction),
       commandedThrottle: finiteOrNull(c.command?.throttle),
+      throttleMin: finiteOrNull(c.engine?.throttleMin ?? 0),
+      throttleMax: finiteOrNull(c.engine?.throttleMax ?? 1),
       run: Boolean(c.command?.run),
       gimbal: [
         finiteOrNull(c.pitch?.state?.position) ?? 0,
@@ -434,8 +586,47 @@ export function buildTelemetrySnapshot(session, {
     crashed,
     crashReason: crashed ? crashReasonFor(session, controlledBody.id) : null,
   };
+  let enginesRunning = 0;
+  for (const engine of engines) {
+    if (!controlledBody || engine.bodyId !== controlledBody.id) continue;
+    if (engine.state === 'starting' || engine.state === 'running') enginesRunning += 1;
+  }
+  flight.phase = inferFlightPhase({
+    crashed,
+    clampsEngaged: status.clampsEngaged,
+    contactStatus,
+    alt: flight.alt,
+    vVert: flight.vVert,
+    mach: flight.mach,
+    qPa: flight.qPa,
+    enginesRunning,
+    tick,
+  });
 
-  const acks = Array.isArray(session.lastCommandAcks) ? session.lastCommandAcks : [];
+  const bodies = [];
+  for (let i = 0; i < topo.bodyIds.length && i < MAX_BODIES; i += 1) {
+    const body = sim.state.bodies.get(topo.bodyIds[i]);
+    if (!body) continue;
+    const m = measureFocusMetrics(sim, body);
+    const alt = m.alt;
+    const vVert = m.vVert;
+    const speed = m.speedInertial;
+    const cStat = typeof session.contactStatus === 'function' ? session.contactStatus(body.id) : null;
+    bodies.push({
+      id: body.id,
+      role: body.role ?? 'booster',
+      controllable: isBodyControllable(session, body),
+      alt: finiteOrNull(alt),
+      vVert: finiteOrNull(vVert),
+      speed: finiteOrNull(speed),
+      crashed: Boolean(cStat?.crashLogged),
+      clampsEngaged: Boolean(body.constraint),
+    });
+  }
+
+  const acks = Array.isArray(pendingAcks)
+    ? pendingAcks
+    : (Array.isArray(session.lastCommandAcks) ? session.lastCommandAcks : []);
   let maxAckSeq = Number.isSafeInteger(lastAckSeq) ? lastAckSeq : -1;
   const commandAcks = [];
   for (const ack of acks) {
@@ -459,6 +650,7 @@ export function buildTelemetrySnapshot(session, {
     time: {
       tick,
       epoch,
+      epochReason: epochReason ?? 'topology',
       met: SECONDS(tick),
       focusBodyId: focusBody?.id ?? null,
       controlledBodyId: controlledBody?.id ?? null,
@@ -467,7 +659,8 @@ export function buildTelemetrySnapshot(session, {
       paused,
     },
     flight,
-    resources: { loxKg, rp1Kg, gn2Kg },
+    bodies,
+    resources: { loxKg, rp1Kg, loxCapKg, rp1CapKg, gn2Kg },
     hardware: {
       engines,
       rcs: { active: rcsActive, gn2Kg },

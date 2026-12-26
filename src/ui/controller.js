@@ -108,6 +108,7 @@ export function createMissionController({
   let atmoTempOffsetK = 0;
   let sloshEnabled = false;
   const listeners = new Set();
+  const ackListeners = new Set();
 
   const activeBody = () => (
     (controlledBodyId && sim.state.bodies.get(controlledBodyId))
@@ -445,15 +446,24 @@ export function createMissionController({
     return scale;
   }
 
-  function captureRejectedAcks() {
+  function captureTickAcks() {
     const acks = session.lastCommandAcks;
     if (!Array.isArray(acks) || acks.length === 0) return false;
     let sawRejection = false;
+    const batch = [];
     for (const ack of acks) {
-      if (ack && ack.accepted === false) {
-        lastRejectedAck = { ...ack };
+      if (!ack) continue;
+      const copy = { ...ack };
+      batch.push(copy);
+      if (copy.accepted === false) {
+        lastRejectedAck = copy;
         rejectedAckCount += 1;
         sawRejection = true;
+      }
+    }
+    if (batch.length > 0 && ackListeners.size > 0) {
+      for (const fn of [...ackListeners]) {
+        try { fn(batch); } catch { /* ignore listener errors */ }
       }
     }
     return sawRejection;
@@ -463,7 +473,7 @@ export function createMissionController({
     frameAccumulatorS = 0;
     effectiveSimRate = 0;
     stepSimulation(sim);
-    captureRejectedAcks();
+    captureTickAcks();
     syncRender();
     notify('step');
     return sim.state.tick;
@@ -484,7 +494,7 @@ export function createMissionController({
     try {
       while (frameAccumulatorS + 1e-12 >= DT && ticks < MAX_FRAME_TICKS) {
         stepSimulation(sim);
-        captureRejectedAcks();
+        captureTickAcks();
         ticks += 1;
         frameAccumulatorS = Math.max(0, frameAccumulatorS - DT);
         if (maxBudgetMs > 0 && ticks >= 1 && (nowMs() - startMs) >= maxBudgetMs) {
@@ -911,8 +921,15 @@ export function createMissionController({
     return () => listeners.delete(fn);
   }
 
+  function onCommandAcks(fn) {
+    if (typeof fn !== 'function') fail('bad_listener', 'onCommandAcks: listener must be a function');
+    ackListeners.add(fn);
+    return () => ackListeners.delete(fn);
+  }
+
   function dispose() {
     listeners.clear();
+    ackListeners.clear();
   }
 
   return {
@@ -936,6 +953,7 @@ export function createMissionController({
       return engine;
     },
     subscribe,
+    onCommandAcks,
     dispose,
     // command deck
     setThrottle,

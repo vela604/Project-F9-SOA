@@ -495,16 +495,287 @@ test('ZADS-6A.6 worker import graph is pure ESM and both browser pages wire tran
 
   for (const page of ['web/sim-full.html', 'web/sim-minimal.html']) {
     const source = readFileSync(path.join(here, page), 'utf8');
-    assert.ok(source.includes("import { createSimTransport } from '../src/view/transport.js'"), `${page} imports createSimTransport`);
-    assert.ok(source.includes('../src/view/worker-host.js'), `${page} references the worker-host URL`);
-    assert.ok(source.includes('createSimTransport('), `${page} creates the view transport`);
-    assert.ok(source.includes('viewTransport.init('), `${page} initializes the view transport`);
-    assert.ok(source.includes('viewReady'), `${page} exposes viewReady`);
+    assert.ok(!source.includes("import { createSimTransport } from '../src/view/transport.js'"), `${page} must not import the idle createSimTransport`);
+    assert.ok(!source.includes('createSimTransport('), `${page} must not create an idle view transport`);
+    assert.ok(!source.includes('viewTransport.init('), `${page} must not initialize an idle duplicate transport`);
+    assert.ok(!source.includes('viewTransport'), `${page} must not expose viewTransport`);
+    assert.ok(!source.includes('viewReady'), `${page} must not expose viewReady`);
     assert.ok(source.includes('visibilitychange'), `${page} handles visibilitychange`);
     assert.match(
       source,
       /document\.addEventListener\('visibilitychange',\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(\s*document\.hidden\s*&&\s*!controller\.paused\s*\)\s*\{[\s\S]*?controller\.pause\(\)/,
       `${page} auto-pauses controller when the tab is hidden`,
     );
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// ZADS-6B Step 0 F1: accepted acks are not lost across telemetry strides.
+
+test('ZADS-6A.7 F1: all 40 accepted acks arrive across 10 Hz telemetry emissions', async () => {
+  const transport = createSimTransport({ mode: 'inline', data: DATA, sites: SITES });
+  const collectedAcks = [];
+  transport.subscribe((event) => {
+    if (event.type !== 'telemetry') return;
+    collectedAcks.push(...event.telemetry.logs.commandAcks);
+  });
+  try {
+    await transport.init({ scenarioId: 'pad-ready', vehicleId: 'f9b5' });
+    for (let i = 0; i < 40; i += 1) {
+      const ack = await transport.sendCommand({
+        type: 'engine.gimbal',
+        source: 'script',
+        engineId: 'skirt-eng-centre-01',
+        pitch: 0.001 * (i % 5),
+        yaw: -0.001 * (i % 3),
+      });
+      assert.equal(ack.accepted, true);
+      await transport.step(1);
+    }
+    const accepted = collectedAcks.filter((ack) => ack.accepted === true);
+    const seqs = new Set(accepted.map((ack) => ack.seq));
+    assert.equal(accepted.length, 40, 'exactly 40 accepted acks delivered');
+    assert.equal(seqs.size, 40, 'all 40 unique ack sequences arrive (0 lost)');
+    assert.equal(transport.getLatestTelemetry().logs.lastAckSeq, 40);
+  } finally {
+    transport.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// ZADS-6B Step 0 F2: quickload resets ack/event cursors and outbox.
+
+test('ZADS-6A.8 F2: quickload resets cursors so all 8 post-rewind rejections arrive', async () => {
+  const transport = createSimTransport({ mode: 'inline', data: DATA, sites: SITES });
+  const telemetryEvents = [];
+  transport.subscribe((event) => {
+    if (event.type === 'telemetry') telemetryEvents.push(event.telemetry);
+  });
+  try {
+    await transport.init({ scenarioId: 'pad-ready', vehicleId: 'f9b5' });
+    const snapshotJson = await transport.quicksave();
+    for (let i = 0; i < 16; i += 1) {
+      const ack = await transport.sendCommand({
+        type: 'engine.gimbal',
+        source: 'script',
+        bodyId: 'f9b5',
+        engineId: 'skirt-eng-centre-01',
+        pitch: 0.001,
+        yaw: -0.001,
+      });
+      assert.equal(ack.accepted, true);
+      await transport.step(1);
+    }
+    assert.equal(transport.getLatestTelemetry().logs.lastAckSeq, 16, 'pre-rewind cursor advanced');
+
+    const loaded = await transport.quickload(snapshotJson);
+    assert.equal(loaded.tick, 0);
+    assert.equal(transport.getLatestTelemetry().time.epochReason, 'restore');
+    telemetryEvents.length = 0;
+
+    for (let i = 0; i < 8; i += 1) {
+      await transport.sendCommand({
+        type: 'engine.ignite',
+        source: 'script',
+        bodyId: 'f9b5',
+        engineId: 'ghost-engine',
+        throttle: 1,
+      });
+      await transport.step(1);
+    }
+    const rejected = telemetryEvents.flatMap((telemetry) => telemetry.logs.commandAcks)
+      .filter((ack) => ack.accepted === false);
+    assert.equal(rejected.length, 8, 'all 8 post-quickload rejections delivered');
+    assert.equal(new Set(rejected.map((ack) => ack.seq)).size, 8, 'no duplicate seqs');
+    assert.ok(rejected.every((ack) => ack.reason === 'unknown_engine'));
+    assert.equal(transport.getLatestTelemetry().time.epochReason, 'restore');
+  } finally {
+    transport.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// ZADS-6B Step 0 F3: telemetry carries the real paused state.
+
+test('ZADS-6A.9 F3: transport pause and resume stamp time.paused on telemetry', async () => {
+  const transport = createSimTransport({ mode: 'inline', data: DATA, sites: SITES });
+  try {
+    await transport.init({ scenarioId: 'pad-ready', vehicleId: 'f9b5' });
+    transport.setPaused(true);
+    assert.equal(transport.paused, true);
+    assert.equal(transport.getLatestTelemetry().time.paused, true);
+    await transport.step(1, { emitTelemetry: true });
+    assert.equal(transport.getLatestTelemetry().time.paused, true);
+    assert.equal(transport.advanceFrame(0.016), 0, 'paused transport does not advance');
+
+    transport.setPaused(false);
+    assert.equal(transport.paused, false);
+    assert.equal(transport.getLatestTelemetry().time.paused, false);
+    await transport.step(1, { emitTelemetry: true });
+    assert.equal(transport.getLatestTelemetry().time.paused, false);
+  } finally {
+    transport.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// ZADS-6B Step 0 F4: busy worker preserves accumulated time up to the 0.25 s cap.
+
+test('ZADS-6A.10 F4: slow worker preserves accumulated ticks instead of dropping them', async () => {
+  const listeners = new Set();
+  const stepMessages = [];
+  let autoStep = false;
+  const emit = (data) => {
+    for (const fn of [...listeners]) fn({ data });
+  };
+  const port = {
+    addEventListener(type, fn) { if (type === 'message') listeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'message') listeners.delete(fn); },
+    start() {},
+    close() { listeners.clear(); },
+    postMessage(message) {
+      if (message?.type === 'init') {
+        emit({
+          type: 'topology',
+          layoutVersion: 1,
+          epoch: 1,
+          epochReason: 'init',
+          bodyIds: ['b1'],
+          bodyRoles: ['stack'],
+          engineIds: [],
+          engineBodyIndices: [],
+          engineStages: [],
+          engineThrottleMin: [],
+          engineThrottleMax: [],
+        });
+        emit({
+          type: 'ready',
+          requestId: message.requestId,
+          tick: 0,
+          epoch: 1,
+          bodyIds: ['b1'],
+          stateHash: '0000000000000000',
+          fullStateHash: '0000000000000000',
+        });
+        return;
+      }
+      if (message?.type === 'step') {
+        stepMessages.push(message);
+        if (autoStep) {
+          emit({
+            type: 'done',
+            requestId: message.requestId,
+            tick: message.count,
+            epoch: 1,
+            stateHash: '0000000000000000',
+            fullStateHash: '0000000000000000',
+            droppedFrames: 0,
+          });
+        }
+      }
+    },
+  };
+  const transport = createSimTransport({ mode: 'worker', port });
+  try {
+    await transport.init({ scenarioId: 'pad-ready', vehicleId: 'f9b5' });
+    assert.equal(transport.mode, 'worker');
+
+    assert.equal(transport.advanceFrame(0.016), 1, 'first 16 ms frame dispatches one tick');
+    assert.equal(stepMessages.length, 1);
+    assert.equal(stepMessages[0].count, 1);
+
+    for (let i = 0; i < 30; i += 1) {
+      assert.equal(transport.advanceFrame(0.016), 0, 'busy worker returns 0 without dropping time');
+    }
+    assert.equal(stepMessages.length, 1, 'no second step dispatched while in flight');
+
+    // Complete the first step and let the promise chain clear inFlightStep.
+    const first = stepMessages[0];
+    emit({
+      type: 'done',
+      requestId: first.requestId,
+      tick: 1,
+      epoch: 1,
+      stateHash: '0000000000000000',
+      fullStateHash: '0000000000000000',
+      droppedFrames: 0,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    autoStep = true;
+    const recovered = transport.advanceFrame(0.016);
+    assert.equal(recovered, 20, '0.25 s cap = 20 ticks at 80 Hz preserved while busy');
+    assert.equal(stepMessages.length, 2, 'recovered ticks dispatched once worker is free');
+    assert.equal(stepMessages[1].count, 20, 'recovered step carries all 20 preserved ticks');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    transport.dispose();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// ZADS-6B Step 1 + F5: local ENU attitude, capacity, phase, bodies roster and pinned control.
+
+test('ZADS-6A.11 F5 + Step 1: local ENU attitude, capacities, bodies[] and pinned controlledBodyId', async () => {
+  const transport = createSimTransport({ mode: 'inline', data: DATA, sites: SITES });
+  try {
+    await transport.init({ scenarioId: 'pad-ready', vehicleId: 'f9b5' });
+    const pad = transport.getLatestTelemetry();
+    closeTo(pad.flight.pitchLocalRad, Math.PI / 2, 0.05, 'pad local pitch is +90 deg');
+    closeTo(pad.flight.headingRad, 0, 0.05, 'pad heading 0');
+    closeTo(pad.flight.rollLocalRad, 0, 0.05, 'pad roll 0');
+    assert.equal(pad.flight.phase, 'pad');
+    assert.ok(pad.resources.loxCapKg > 0, 'exact LOX capacity > 0');
+    assert.ok(pad.resources.rp1CapKg > 0, 'exact RP-1 capacity > 0');
+    assert.ok(pad.resources.loxCapKg >= pad.resources.loxKg, 'capacity covers current load');
+    assert.ok(pad.resources.rp1CapKg >= pad.resources.rp1Kg, 'capacity covers current load');
+    assert.equal(pad.time.epochReason, 'init');
+    assert.equal(pad.bodies.length, 1);
+    assert.equal(pad.bodies[0].id, 'f9b5');
+
+    const topo = transport.getTopology();
+    assert.equal(topo.engineThrottleMin.length, topo.engineIds.length);
+    assert.equal(topo.engineThrottleMax.length, topo.engineIds.length);
+    assert.ok(topo.engineThrottleMin.every((v) => typeof v === 'number' && Number.isFinite(v)));
+    assert.ok(topo.engineThrottleMax.every((v) => typeof v === 'number' && Number.isFinite(v)));
+    assert.equal(topo.epochReason, 'init');
+    for (const engine of pad.hardware.engines) {
+      assert.ok(Number.isFinite(engine.throttleMin), 'engine.throttleMin present');
+      assert.ok(Number.isFinite(engine.throttleMax), 'engine.throttleMax present');
+    }
+
+    await transport.sendCommand({ type: 'engine.ignite', source: 'script', bodyId: 'f9b5', engineId: 'skirt-eng-centre-01', throttle: 1 });
+    await transport.sendCommand({ type: 'clamp.release', source: 'script', bodyId: 'f9b5' });
+    await transport.step(80);
+    await transport.sendCommand({ type: 'stage.separate', source: 'script', bodyId: 'f9b5', stageId: 's1' });
+    await transport.step(40, { emitTelemetry: true });
+
+    const sep = transport.getLatestTelemetry();
+    assert.equal(sep.bodies.length, 2, 'two live bodies after staging');
+    assert.deepEqual(
+      sep.bodies.map((b) => b.id).sort(),
+      transport.getTopology().bodyIds.slice().sort(),
+      'bodies roster matches topology',
+    );
+    assert.equal(sep.time.epochReason, 'topology');
+    assert.ok(sep.bodies.every((b) => finiteOrNull(b.alt) && finiteOrNull(b.vVert) && finiteOrNull(b.speed)));
+    assert.ok(sep.bodies.every((b) => typeof b.controllable === 'boolean' && typeof b.crashed === 'boolean'));
+
+    const other = sep.bodies.find((body) => body.id !== 'f9b5').id;
+    transport.setFocus({ focusBodyId: other });
+    const stampedAck = await transport.sendCommand({
+      type: 'engine.gimbal',
+      source: 'script',
+      engineId: 'skirt-eng-centre-01',
+      pitch: 0.01,
+      yaw: 0,
+    });
+    assert.equal(stampedAck.accepted, true, 'F5 bodyId stamped from pinned controlledBodyId');
+    await transport.step(8, { emitTelemetry: true });
+    const focused = transport.getLatestTelemetry();
+    assert.equal(focused.time.focusBodyId, other, 'Lens follows setFocus');
+    assert.equal(focused.time.controlledBodyId, 'f9b5', 'control stays pinned to active vehicle');
+  } finally {
+    transport.dispose();
   }
 });

@@ -7,26 +7,12 @@
  */
 
 import { DT, SIM_HZ } from '../config/constants.js';
-import { createSitesRegistry } from '../world/sites.js';
-import { createScenario } from '../sim/scenarios.js';
-import { stepSimulation } from '../sim/core.js';
-import { hashState } from '../sim/state.js';
-import {
-  createSnapshot,
-  deserializeSnapshot,
-  restoreSnapshot,
-  serializeSnapshot,
-} from '../sim/snapshot.js';
-import {
-  FRAME_BYTES,
-  FRAME_FLOATS,
-  FRAME_POOL_SIZE,
-} from './snapshot-layout.js';
 import { createInterpolatedFrame, interpolateFrameSnapshots } from './interpolate.js';
 import { createViewWorkerHost } from './worker-host.js';
 
 const MAX_TICKS_PER_FRAME = SIM_HZ * 2;
 const MAX_FRAME_DT_S = 0.1;
+const MAX_ACCUMULATOR_S = 0.25;
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** Convert a sites registry or raw sites data into a structured-cloneable message payload. */
@@ -116,6 +102,7 @@ export function createSimTransport({
   let frameSeq = 0;
   let droppedFrames = 0;
   let inFlightStep = false;
+  let controlledBodyId = null;
 
   const notify = (event) => {
     for (const fn of [...listeners]) {
@@ -151,11 +138,14 @@ export function createSimTransport({
         topology = {
           layoutVersion: message.layoutVersion,
           epoch: message.epoch,
+          epochReason: message.epochReason ?? 'topology',
           bodyIds: message.bodyIds,
           bodyRoles: message.bodyRoles,
           engineIds: message.engineIds,
           engineBodyIndices: message.engineBodyIndices,
           engineStages: message.engineStages,
+          engineThrottleMin: message.engineThrottleMin,
+          engineThrottleMax: message.engineThrottleMax,
         };
         if (Number.isFinite(message.epoch)) epoch = message.epoch;
         notify({ type: 'topology', topology });
@@ -164,7 +154,9 @@ export function createSimTransport({
         handleFrameMessage(message);
         return;
       case 'telemetry':
-        telemetry = message.telemetry;
+        telemetry = message.telemetry
+          ? { ...message.telemetry, time: { ...message.telemetry.time, paused } }
+          : message.telemetry;
         notify({ type: 'telemetry', telemetry });
         return;
       case 'fastForwardProgress':
@@ -287,6 +279,7 @@ export function createSimTransport({
     accumulatorS = 0;
     alpha = 0;
     inFlightStep = false;
+    controlledBodyId = null;
     const payload = {};
     if (scenarioId !== undefined) payload.scenarioId = scenarioId;
     if (vehicleId !== undefined) payload.vehicleId = vehicleId;
@@ -298,6 +291,7 @@ export function createSimTransport({
     if (options !== undefined) payload.options = options;
     const ready = await sendRequest('init', payload);
     if (Number.isFinite(ready.epoch)) epoch = ready.epoch;
+    controlledBodyId = ready.bodyIds?.[0] ?? topology?.bodyIds?.[0] ?? null;
     return {
       mode: resolvedMode,
       tick: ready.tick,
@@ -310,7 +304,10 @@ export function createSimTransport({
   }
 
   async function sendCommand(command) {
-    const ack = await sendRequest('command', { command });
+    const payload = command && command.bodyId === undefined && controlledBodyId
+      ? { ...command, bodyId: controlledBodyId }
+      : command;
+    const ack = await sendRequest('command', { command: payload });
     return ack;
   }
 
@@ -335,19 +332,26 @@ export function createSimTransport({
     if (paused || targetDoc?.hidden === true) return 0;
     const raw = Number.isFinite(dtSeconds) ? dtSeconds : 0;
     const dt = Math.min(Math.max(0, raw), MAX_FRAME_DT_S);
-    accumulatorS += dt * timeScale;
+    // Accumulate up to MAX_ACCUMULATOR_S * timeScale BEFORE checking inFlightStep so busy
+    // worker frames preserve elapsed time instead of silently dropping ticks!
+    const capS = MAX_ACCUMULATOR_S * Math.max(1, timeScale);
+    accumulatorS = Math.min(capS, accumulatorS + dt * timeScale);
+    if (resolvedMode === 'worker' && inFlightStep) {
+      alpha = Math.min(1, (accumulatorS % DT) / DT);
+      return 0;
+    }
     const ticks = Math.min(MAX_TICKS_PER_FRAME, Math.floor((accumulatorS + 1e-12) / DT));
-    accumulatorS -= ticks * DT;
-    accumulatorS %= DT;
-    if (accumulatorS < 0) accumulatorS = 0;
-    alpha = accumulatorS / DT;
-    if (ticks <= 0) return 0;
+    if (ticks <= 0) {
+      alpha = accumulatorS / DT;
+      return 0;
+    }
+    accumulatorS = Math.max(0, accumulatorS - ticks * DT);
+    alpha = Math.min(1, (accumulatorS % DT) / DT);
 
     if (resolvedMode === 'inline') {
       void dispatchStep(ticks).catch(() => {});
       return ticks;
     }
-    if (inFlightStep) return 0;
     inFlightStep = true;
     dispatchStep(ticks)
       .catch(() => {})
@@ -360,10 +364,13 @@ export function createSimTransport({
     return interpolateFrameSnapshots(out, prevFrame, currFrame, alphaOverride ?? alpha);
   }
 
-  function setFocus({ focusBodyId, controlledBodyId } = {}) {
+  function setFocus({ focusBodyId, controlledBodyId: nextCtrl } = {}) {
     const payload = { type: 'setFocus' };
     if (focusBodyId !== undefined) payload.focusBodyId = focusBodyId;
-    if (controlledBodyId !== undefined) payload.controlledBodyId = controlledBodyId;
+    if (nextCtrl !== undefined) {
+      controlledBodyId = nextCtrl;
+      payload.controlledBodyId = nextCtrl;
+    }
     postRaw(payload);
   }
 
@@ -373,6 +380,11 @@ export function createSimTransport({
       accumulatorS = 0;
       alpha = 0;
     }
+    if (telemetry?.time) {
+      telemetry = { ...telemetry, time: { ...telemetry.time, paused } };
+    }
+    try { postRaw({ type: 'setPaused', paused }); } catch { /* ignore if not ready */ }
+    notify({ type: 'pause', paused });
   }
 
   function setTimeScale(scale) {
@@ -458,6 +470,10 @@ export function createSimTransport({
       paused = true;
       accumulatorS = 0;
       alpha = 0;
+      if (telemetry?.time) {
+        telemetry = { ...telemetry, time: { ...telemetry.time, paused: true } };
+      }
+      try { postRaw({ type: 'setPaused', paused: true }); } catch { /* ignore if not ready */ }
       notify({ type: 'visibility-pause', wasRunning: wasRunningBeforeHide });
     } else {
       // Default guardrail: never catch up missed wall time; stay auto-paused on tab return.

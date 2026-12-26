@@ -132,6 +132,9 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
   let lastTelemetryTick = -Infinity;
   let lastEventSeq = -1;
   let lastAckSeq = -1;
+  let ackOutbox = [];
+  let epochReason = 'init'; // 'init' | 'topology' | 'restore'
+  let paused = false;
   let activeFastForward = null;
   let stopped = false;
 
@@ -153,15 +156,32 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
     lastTelemetryTick = -Infinity;
     lastEventSeq = -1;
     lastAckSeq = -1;
+    ackOutbox = [];
+    epochReason = 'init';
+    paused = false;
   }
 
-  function syncTopology({ forceIncrement = false } = {}) {
+  function collectTickAcks() {
+    const acks = Array.isArray(session?.lastCommandAcks) ? session.lastCommandAcks : null;
+    if (!acks || acks.length === 0) return;
+    for (const ack of acks) {
+      if (isObject(ack)) ackOutbox.push({ ...ack });
+    }
+  }
+
+  function stepOneTick() {
+    stepSimulation(sim);
+    collectTickAcks();
+  }
+
+  function syncTopology({ forceIncrement = false, reason = 'topology' } = {}) {
     if (!session) return null;
     const next = collectTopology(session);
     if (forceIncrement || !topology || next.key !== topology.key) {
       epoch += 1;
+      epochReason = reason;
       topology = next;
-      post(buildTopologyMessage(session, epoch));
+      post(buildTopologyMessage(session, epoch, { epochReason }));
     }
     return topology;
   }
@@ -195,13 +215,9 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
   }
 
   function hasNewRejection() {
-    if (!session) return false;
-    const acks = Array.isArray(session.lastCommandAcks) ? session.lastCommandAcks : [];
-    for (const ack of acks) {
-      if (!isObject(ack)) continue;
-      const seq = Number.isSafeInteger(ack.seq) ? ack.seq : null;
-      const isNew = seq === null ? ack.tick === sim.state.tick : seq > lastAckSeq;
-      if (isNew && ack.accepted === false) return true;
+    for (let i = 0; i < ackOutbox.length; i += 1) {
+      const ack = ackOutbox[i];
+      if (ack && ack.accepted === false) return true;
     }
     return false;
   }
@@ -210,16 +226,20 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
     if (!session) return null;
     const due = (sim.state.tick - lastTelemetryTick) >= TELEMETRY_STRIDE_TICKS;
     if (!force && !due && !hasNewRejection()) return null;
+    const flushedAcks = ackOutbox.length > 0 ? ackOutbox : null;
     const snapshot = buildTelemetrySnapshot(session, {
       epoch,
+      epochReason,
       warp: timeScale,
-      paused: false,
+      paused,
       focusBodyId,
       controlledBodyId,
       lastEventSeq,
       lastAckSeq,
+      pendingAcks: flushedAcks,
       includeHashes,
     });
+    ackOutbox = [];
     lastEventSeq = snapshot.logs.lastEventSeq;
     lastAckSeq = snapshot.logs.lastAckSeq;
     lastTelemetryTick = sim.state.tick;
@@ -270,8 +290,11 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
     sim = scenario.sim;
     activeSites = initSites;
     resetRuntimeState();
+    const initialBodyId = scenario.body?.id ?? sim.state.bodies.keys().next().value ?? null;
+    focusBodyId = initialBodyId;
+    controlledBodyId = initialBodyId;
     attachGnc();
-    syncTopology({ forceIncrement: true });
+    syncTopology({ forceIncrement: true, reason: 'init' });
     emitFrame();
     emitTelemetry({ force: true });
     return {
@@ -292,7 +315,7 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
     if (!Number.isSafeInteger(count) || count < 0) {
       throw new RangeError('view worker step: count must be a non-negative integer');
     }
-    for (let i = 0; i < count; i += 1) stepSimulation(sim);
+    for (let i = 0; i < count; i += 1) stepOneTick();
     syncTopology();
     if (msg.emitFrame !== false) emitFrame();
     if (msg.emitTelemetry === true) emitTelemetry({ force: true });
@@ -312,8 +335,12 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
     if (!session) throw new Error('view worker command: not initialized');
     if (!isObject(msg.command)) throw new TypeError('view worker command: command must be an object');
     const command = msg.command;
+    const acceptsBody = command.type !== 'time.scale';
     const stamped = {
       ...command,
+      ...(command.bodyId === undefined && controlledBodyId && acceptsBody
+        ? { bodyId: controlledBodyId }
+        : {}),
       tick: Number.isSafeInteger(command.tick) ? command.tick : sim.state.tick,
     };
     const normalized = session.bus.enqueue(stamped);
@@ -343,7 +370,17 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
   function handleQuickload(msg) {
     if (!session) throw new Error('view worker quickload: not initialized');
     restoreSnapshot(session, deserializeSnapshot(msg.snapshotJson), { sites: activeSites });
-    syncTopology({ forceIncrement: true });
+    lastEventSeq = -1;
+    lastAckSeq = -1;
+    lastTelemetryTick = -Infinity;
+    ackOutbox = [];
+    if (!controlledBodyId || !sim.state.bodies.has(controlledBodyId)) {
+      controlledBodyId = session.activeBody?.id ?? sim.state.bodies.keys().next().value ?? null;
+    }
+    if (!focusBodyId || !sim.state.bodies.has(focusBodyId)) {
+      focusBodyId = controlledBodyId;
+    }
+    syncTopology({ forceIncrement: true, reason: 'restore' });
     emitFrame();
     emitTelemetry({ force: true });
     return {
@@ -429,7 +466,7 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
       if (run.cancelled || stopped) { finish(); return; }
       if (remaining <= 0 || sim.state.tick - run.startTick >= run.maxTicks) { finish(); return; }
       const n = Math.min(chunkTicks, remaining);
-      for (let i = 0; i < n; i += 1) stepSimulation(sim);
+      for (let i = 0; i < n; i += 1) stepOneTick();
       remaining -= n;
       post({
         type: 'fastForwardProgress',
@@ -501,6 +538,10 @@ export function createViewWorkerHost(port, { data = null, sites = null, gncFacto
           break;
         case 'setTimeScale':
           handleSetTimeScale(msg);
+          break;
+        case 'setPaused':
+          paused = Boolean(msg.paused);
+          if (session) emitTelemetry({ force: true });
           break;
         case 'quicksave':
           post(handleQuicksave(msg));
