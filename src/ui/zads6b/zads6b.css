@@ -72,10 +72,12 @@ button { font: inherit; color: inherit; }
 .z6b-shell button,
 .z6b-shell .z6b-chip,
 .z6b-shell .z6b-site-btn,
+.z6b-shell .z6b-viewpoint-btn,
 .z6b-shell .z6b-hold-btn,
 .z6b-shell .z6b-return-btn,
 .z6b-shell .z6b-pause-btn,
 .z6b-shell .z6b-warp-btn,
+.z6b-shell .z6b-audio-btn,
 .z6b-shell .z6b-density-btn,
 .z6b-shell .z6b-sites-btn {
   pointer-events: auto;
@@ -168,6 +170,16 @@ button { font: inherit; color: inherit; }
   padding: 0 10px;
 }
 
+.z6b-audio-btn {
+  min-height: var(--hit);
+  min-width: var(--hit);
+  padding: 0 10px;
+  color: var(--ink-2);
+}
+
+.z6b-audio-btn[data-audio-state="live"] { color: var(--go); border-color: var(--go); }
+.z6b-audio-btn[data-audio-state="muted"] { color: var(--caution); }
+
 .z6b-warp-btn { color: var(--data); }
 
 /* ── Roster strip + split-lens bar ───────────────────────────────────── */
@@ -239,11 +251,28 @@ button { font: inherit; color: inherit; }
   overflow-y: auto;
 }
 
-.z6b-site-btn {
+.z6b-site-btn,
+.z6b-viewpoint-btn {
   min-height: var(--hit);
   text-align: left;
   text-transform: none;
   letter-spacing: 0.02em;
+}
+
+.z6b-viewpoint-btn.is-active {
+  border-color: var(--data);
+  color: var(--ink);
+}
+
+.z6b-viewpoint-btn.is-active .z6b-site-kind { color: var(--data); }
+
+.z6b-menu-label {
+  flex-basis: 100%;
+  padding: 4px 2px 0;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--data);
 }
 
 .z6b-site-kind {
@@ -251,6 +280,16 @@ button { font: inherit; color: inherit; }
   margin-left: 6px;
   font-size: 11px;
   color: var(--ink-2);
+}
+
+.z6b-below-horizon {
+  padding: 2px 8px;
+  border: 1px solid var(--caution);
+  border-radius: 999px;
+  color: var(--caution);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
 }
 
 .z6b-split-bar {
@@ -434,7 +473,7 @@ button { font: inherit; color: inherit; }
 .z6b-shell[data-density="cinema"] .z6b-roster-zone,
 .z6b-shell[data-density="cinema"] .z6b-hero-zone,
 .z6b-shell[data-density="cinema"] .z6b-engineer-zone,
-.z6b-shell[data-density="cinema"] .z6b-controls > :not(.z6b-density-btn),
+.z6b-shell[data-density="cinema"] .z6b-controls > :not(.z6b-density-btn):not(.z6b-audio-btn),
 .z6b-shell[data-density="cinema"] .zads-compass-tape,
 .z6b-shell[data-density="cinema"] .zads-target-indicator {
   display: none !important;
@@ -670,6 +709,7 @@ button { font: inherit; color: inherit; }
   .z6b-controls { gap: 4px; }
   .z6b-pause-btn,
   .z6b-warp-btn,
+  .z6b-audio-btn,
   .z6b-density-btn { min-width: var(--hit); padding: 0 8px; }
   .z6b-split-text { font-size: 11px; }
   .zads-compass-window { width: min(236px, 70vw); }

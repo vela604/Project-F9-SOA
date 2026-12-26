@@ -65,6 +65,7 @@ export function createRenderEngine({
   overlays = {},
   ephemeris = null,
   sites = null,
+  viewpoints = null,
   earthTextureUrl = null,
   earthNightUrl = null,
   sceneryOptions = {},
@@ -155,7 +156,7 @@ export function createRenderEngine({
   const overlaysMgr = createDebugOverlays({ THREE, scene });
   if (overlays && typeof overlays === 'object') overlaysMgr.setFlags(overlays);
 
-  const cameraRig = createCameraRig({ camera, origin, sites, canvas });
+  const cameraRig = createCameraRig({ camera, origin, sites, canvas, viewpoints });
   const planetView = createPlanetView({ THREE, scene });
   const scenery = createSceneryManager({ THREE, scene, sites, options: sceneryOptions });
   scenery.setQuality(qualityState);
@@ -173,6 +174,7 @@ export function createRenderEngine({
   const _focusSiteEnu = new Float64Array(3);
   const _focusSiteVelocity = new Float64Array(3);
   const _focusSiteAnchor = { r: _focusSiteEci, v: _focusSiteVelocity };
+  const _focusBodyInterpEci = new Float64Array(3);
   let lastTheta = 0;
   const _camRight = new Float64Array(3);
   const _camUp = new Float64Array(3);
@@ -323,6 +325,10 @@ export function createRenderEngine({
     const frameOptionsRecord = frameOptions && typeof frameOptions === 'object' ? frameOptions : {};
     const timeScale = isNumber(frameOptionsRecord.timeScale) ? frameOptionsRecord.timeScale : sessionScale;
     const dtS = isNumber(frameOptionsRecord.dtS) ? frameOptionsRecord.dtS : frameDeltaS(now);
+    const interpAccS = isNumber(frameOptionsRecord.interpAccS) ? Math.max(0, frameOptionsRecord.interpAccS) : 0;
+    const acousticShakeLevel = isNumber(frameOptionsRecord.acousticShakeLevel) ? frameOptionsRecord.acousticShakeLevel : 0;
+    const reducedMotion = frameOptionsRecord.reducedMotion === true;
+    const timeS = isNumber(frameOptionsRecord.timeS) ? frameOptionsRecord.timeS : 0;
     const cityGain = isNumber(frameOptionsRecord.cityGain) ? frameOptionsRecord.cityGain : 1;
     const vehicleHeightM = isNumber(frameOptionsRecord.vehicleHeightM) ? frameOptionsRecord.vehicleHeightM : 70;
     if (!body && !site) {
@@ -340,10 +346,18 @@ export function createRenderEngine({
       siteToEci(_focusSiteEci, site.frame, _focusSiteEnu, theta);
       origin.setOrigin(_focusSiteEci);
       focusAnchor = _focusSiteAnchor;
+    } else if (interpAccS > 0 && body?.v && body?.r
+      && Number.isFinite(body.v[0]) && Number.isFinite(body.v[1]) && Number.isFinite(body.v[2])) {
+      _focusBodyInterpEci[0] = body.r[0] + body.v[0] * interpAccS;
+      _focusBodyInterpEci[1] = body.r[1] + body.v[1] * interpAccS;
+      _focusBodyInterpEci[2] = body.r[2] + body.v[2] * interpAccS;
+      origin.setOrigin(_focusBodyInterpEci);
     } else {
       origin.setOrigin(body.r);
     }
-    const cameraOptions = site ? { focusSite: site, theta } : {};
+    const cameraOptions = site
+      ? { focusSite: site, theta, interpAccS, dtS, acousticShakeLevel, reducedMotion, timeS }
+      : { interpAccS, dtS, acousticShakeLevel, reducedMotion, timeS };
     applyLayerVisibility(planetMode);
     if (planetMode) {
       // Lightweight planet fast-path: skip heavy vehicle/plume/scenery/overlay updates and shadow
@@ -445,6 +459,22 @@ export function createRenderEngine({
 
   function getCameraMode() {
     return cameraRig.mode;
+  }
+
+  function setViewpoint(id) {
+    return cameraRig.setViewpoint(id);
+  }
+
+  function getViewpoint() {
+    return cameraRig.getViewpoint();
+  }
+
+  function listViewpoints() {
+    return cameraRig.listViewpoints();
+  }
+
+  function getAudioListenerState() {
+    return cameraRig.getAudioListenerState();
   }
 
   function setViewMode(mode) {
@@ -626,6 +656,10 @@ export function createRenderEngine({
     setOverlays,
     setCameraMode,
     getCameraMode,
+    setViewpoint,
+    getViewpoint,
+    listViewpoints,
+    getAudioListenerState,
     setViewMode,
     getViewMode,
     getOrbitElements,

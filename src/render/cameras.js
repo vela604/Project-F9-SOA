@@ -19,6 +19,15 @@ import { DEG } from '../config/units.js';
 import { earthRotationAngle, siteEciPosition, siteToEci } from '../frames/frames.js';
 import * as quat from '../math/quat.js';
 import { rootPositionEci } from '../sim/state.js';
+import {
+  resolveViewpoints,
+  checkHorizonVisibility,
+  computeAutoZoomFovDeg,
+  createZoomSpring,
+  computeOperatorAimOffset,
+  computeAcousticShakeRad,
+  computeTelephotoNearPlane,
+} from './spectator-math.js';
 
 export const CAMERA_MODES = Object.freeze([
   'chase',
@@ -43,8 +52,15 @@ const GROUND_UP_M = 15;
 const ONBOARD_OFFSET_BODY = Object.freeze([2.4, 0, 42]);
 const ONBOARD_LOOK_BODY = Object.freeze([0, 0, -10]);
 const DRONESHIP_ENU = Object.freeze([22, 36, 4]);
+const DEFAULT_NEAR_M = 0.2;
+const SPECTATOR_FILL_MIN = 0.35;
+const SPECTATOR_FILL_MAX = 2.5;
+const SPECTATOR_PAN_LIMIT_RAD = 0.25;
+const SPECTATOR_PAN_DECAY_S = 0.5;
+const SPECTATOR_OPERATOR_TAU_S = 0.25;
 
 const clamp = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
+const finiteOr = (x, fallback) => (Number.isFinite(x) ? x : fallback);
 
 /**
  * Every ground asset a camera may anchor to: launch pads, landing zones and droneships.
@@ -86,6 +102,31 @@ function cross(out, a, b) {
   return out;
 }
 
+function dot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/** Rotate vector `v` about unit axis `axis` by `angle` rad (Rodrigues), writing `out`. */
+function rotateAroundAxis(out, v, axis, angle) {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const k = 1 - c;
+  const ax = axis[0];
+  const ay = axis[1];
+  const az = axis[2];
+  const vx = v[0];
+  const vy = v[1];
+  const vz = v[2];
+  const cx = ay * vz - az * vy;
+  const cy = az * vx - ax * vz;
+  const cz = ax * vy - ay * vx;
+  const d = ax * vx + ay * vy + az * vz;
+  out[0] = vx * c + cx * s + ax * d * k;
+  out[1] = vy * c + cy * s + ay * d * k;
+  out[2] = vz * c + cz * s + az * d * k;
+  return out;
+}
+
 /** Rotate an ENU offset by the site's true heading (clockwise from north). */
 function headingEnu(out, enu, headingRad) {
   const c = Math.cos(headingRad);
@@ -123,6 +164,7 @@ export function createCameraRig({
   origin,
   sites = null,
   canvas = null,
+  viewpoints = null,
   initialMode = 'chase',
   initialViewMode = 'local',
   distance = LOCAL_ZOOM.defaultM,
@@ -153,6 +195,123 @@ export function createCameraRig({
   let freeInitialized = false;
   let freeYaw = yaw;
   let freePitch = pitch;
+
+  // ZADS-6E spectator viewpoints / telephoto tracking state.
+  let resolvedViewpoints = resolveViewpointData(viewpoints);
+  let activeViewpointId = null;
+  let cutPending = false;
+  let fillMultiplier = 1.0;
+  let panYaw = 0;
+  let panPitch = 0;
+  let spectatorDragActive = false;
+  let activePointerCount = 0;
+  let lastAimYaw = null;
+  let lastAimPitch = null;
+  let lastBelowHorizon = false;
+  const zoomSpring = createZoomSpring();
+  const aimYawState = { offsetRad: 0 };
+  const aimPitchState = { offsetRad: 0 };
+  const _spectatorCamEci = new Float64Array(3);
+  const _spectatorDir = new Float64Array(3);
+  const _spectatorRight = new Float64Array(3);
+  const _spectatorUpOrtho = new Float64Array(3);
+  const _spectatorAim = new Float64Array(3);
+  const _spectatorLook = new Float64Array(3);
+  const _spectatorRolledUp = new Float64Array(3);
+  const _spectatorNose = new Float64Array(3);
+  const _spectatorUnitZ = new Float64Array([0, 0, 1]);
+  const _spectatorFallbackUp = new Float64Array([0, 1, 0]);
+  const _shake = { pitchRad: 0, yawRad: 0, rollRad: 0 };
+
+  function resolveViewpointData(data) {
+    if (!data) return Object.freeze([]);
+    if (Array.isArray(data)) return Object.freeze([...data]);
+    if (!sites || typeof sites.get !== 'function' || typeof sites.has !== 'function') {
+      return Object.freeze([]);
+    }
+    return resolveViewpoints(data, sites);
+  }
+
+  function viewpointById(id) {
+    if (id === null || id === undefined) return null;
+    return resolvedViewpoints.find((vp) => vp.id === id) ?? null;
+  }
+
+  function setViewpoints(data) {
+    resolvedViewpoints = resolveViewpointData(data);
+    if (activeViewpointId !== null && !viewpointById(activeViewpointId)) {
+      activeViewpointId = null;
+      cutPending = false;
+      restoreDefaultNearPlane();
+    }
+    return resolvedViewpoints;
+  }
+
+  function listViewpoints() {
+    return resolvedViewpoints;
+  }
+
+  function getViewpoint() {
+    return activeViewpointId === null ? null : viewpointById(activeViewpointId);
+  }
+
+  function resetSpectatorTransient() {
+    panYaw = 0;
+    panPitch = 0;
+    fillMultiplier = 1.0;
+    lastAimYaw = null;
+    lastAimPitch = null;
+    aimYawState.offsetRad = 0;
+    aimPitchState.offsetRad = 0;
+  }
+
+  function restoreDefaultNearPlane() {
+    if (camera.near !== DEFAULT_NEAR_M) {
+      camera.near = DEFAULT_NEAR_M;
+      camera.updateProjectionMatrix?.();
+    }
+  }
+
+  function setViewpoint(id) {
+    if (id === null || id === undefined || id === '') {
+      const hadViewpoint = activeViewpointId !== null;
+      activeViewpointId = null;
+      cutPending = false;
+      if (hadViewpoint) {
+        resetSpectatorTransient();
+        restoreDefaultNearPlane();
+      }
+      return null;
+    }
+    const vp = viewpointById(id);
+    if (!vp) throw new RangeError(`cameraRig.setViewpoint: unknown viewpoint "${String(id)}"`);
+    activeViewpointId = vp.id;
+    cutPending = true;
+    resetSpectatorTransient();
+    return vp;
+  }
+
+  function getAudioListenerState() {
+    const vp = getViewpoint();
+    if (vp) {
+      const pos = vp.posEcef;
+      return {
+        mode: 'ground',
+        posEcef: [pos?.[0] ?? NaN, pos?.[1] ?? NaN, pos?.[2] ?? NaN],
+        altM: finiteOr(vp.altM, 0),
+        belowHorizon: lastBelowHorizon,
+        activeViewpointId: vp.id,
+      };
+    }
+    if (mode === 'onboard') {
+      return { mode: 'onboard', posEcef: null, altM: 0, belowHorizon: false, activeViewpointId: null };
+    }
+    return { mode: 'cinematic', posEcef: null, altM: 0, belowHorizon: false, activeViewpointId: null };
+  }
+
+  function getActiveListenerInfo(theta) {
+    return getAudioListenerState(theta);
+  }
 
   function localLimits() {
     return viewMode === 'planet' ? PLANET_ZOOM : LOCAL_ZOOM;
@@ -190,6 +349,12 @@ export function createCameraRig({
     if (!isValidMode(next)) throw new RangeError(`cameraRig.setMode: unknown camera mode "${String(next)}"`);
     const previous = mode;
     mode = next;
+    if (activeViewpointId !== null) {
+      activeViewpointId = null;
+      cutPending = false;
+      resetSpectatorTransient();
+      restoreDefaultNearPlane();
+    }
     if (options.distance !== undefined) clampDistance(options.distance);
     if (next === 'free' && previous !== 'free') {
       freePos[0] = camera.position.x;
@@ -323,12 +488,22 @@ export function createCameraRig({
     return root ?? focusBody;
   }
 
-  function bodyRootEci(out, body) {
+  function bodyRootEci(out, body, accS = 0) {
     if (body.assembly) rootPositionEci(out, body);
     else {
       out[0] = body.r[0];
       out[1] = body.r[1];
       out[2] = body.r[2];
+    }
+    if (accS > 0 && body.v) {
+      const vx = body.v[0];
+      const vy = body.v[1];
+      const vz = body.v[2];
+      if (Number.isFinite(vx) && Number.isFinite(vy) && Number.isFinite(vz)) {
+        out[0] += vx * accS;
+        out[1] += vy * accS;
+        out[2] += vz * accS;
+      }
     }
     return out;
   }
@@ -387,15 +562,224 @@ export function createCameraRig({
     );
   }
 
+  /**
+   * ZADS-6E spectator lens: fixed ground-site ENU camera with auto-zoom spring, horizon
+   * occlusion status, bounded operator aim lag, decaying user drag pan and rotation-only
+   * acoustic shake. Never mutates sim state or the orbit (yaw/pitch/distance) state.
+   */
+  function updateSpectator(targetBody, targetEci, theta, options) {
+    const vp = getViewpoint();
+    if (!vp) return null;
+    const site = siteOrNull(vp.siteId);
+    const dtS = Math.max(0, finiteOr(options.dtS, 1 / 60));
+    const accS = Math.max(0, finiteOr(options.interpAccS, 0));
+    const timeS = finiteOr(options.timeS, 0);
+    const acousticShakeLevel = clamp(finiteOr(options.acousticShakeLevel, 0), 0, 1);
+    const reducedMotion = options.reducedMotion === true;
+
+    if (!spectatorDragActive) {
+      const decay = Math.exp(-dtS / SPECTATOR_PAN_DECAY_S);
+      panYaw *= decay;
+      panPitch *= decay;
+      if (Math.abs(panYaw) < 1e-6) panYaw = 0;
+      if (Math.abs(panPitch) < 1e-6) panPitch = 0;
+    }
+
+    const enu = vp.enuOffset ?? vp.enu;
+    if (site && enu) {
+      siteToEci(_siteEci, site.frame, enu, theta);
+      origin.eciToRenderPos(_siteRender, _siteEci);
+      camera.position.set(_siteRender[0], _siteRender[1], _siteRender[2]);
+      if (typeof origin.localUpRender === 'function') origin.localUpRender(_up, _siteEci, theta);
+    }
+    setUp(_up);
+
+    const dx = _target[0] - camera.position.x;
+    const dy = _target[1] - camera.position.y;
+    const dz = _target[2] - camera.position.z;
+    const distanceM = Math.max(Math.hypot(dx, dy, dz), 1e-3);
+
+    const targetAltM = Math.hypot(targetEci[0], targetEci[1], targetEci[2]) - EARTH.a;
+    const targetAltAboveCamGroundM = targetAltM - finiteOr(site?.frame?.alt, 0);
+    const visibility = checkHorizonVisibility({
+      camHeightM: finiteOr(vp.heightM, 0),
+      targetAltAboveCamGroundM,
+      rangeM: distanceM,
+    });
+    const belowHorizon = !visibility.visible;
+    lastBelowHorizon = belowHorizon;
+
+    _spectatorDir[0] = dx;
+    _spectatorDir[1] = dy;
+    _spectatorDir[2] = dz;
+    normalize(_spectatorDir, _spectatorDir);
+
+    let axisSinView = 1;
+    if (Number.isFinite(options.axisSinView)) {
+      axisSinView = Math.abs(options.axisSinView);
+    } else if (targetBody?.q) {
+      quat.rotate(_spectatorNose, targetBody.q, _spectatorUnitZ);
+      const dotAxis = dot(_spectatorNose, _spectatorDir);
+      axisSinView = Math.sqrt(Math.max(0, 1 - dotAxis * dotAxis));
+    }
+
+    const lens = vp.lens ?? vp;
+    const fill = Math.max(finiteOr(lens.fill, 0.6), 0.01) * fillMultiplier;
+    const targetFovDeg = computeAutoZoomFovDeg({
+      distanceM,
+      vehicleLengthM: finiteOr(options.vehicleLengthM, 70),
+      vehicleDiameterM: finiteOr(options.vehicleDiameterM, 3.7),
+      axisSinView,
+      fill,
+      aspect: finiteOr(camera.aspect, 16 / 9),
+      minFovDeg: finiteOr(lens.minFovDeg, 0.5),
+      maxFovDeg: finiteOr(lens.maxFovDeg, 55),
+      axisScreenAngleRad: Number.isFinite(options.axisScreenAngleRad) ? options.axisScreenAngleRad : null,
+    });
+
+    let fovDeg;
+    if (cutPending) {
+      zoomSpring.reset(targetFovDeg);
+      cutPending = false;
+      fovDeg = targetFovDeg;
+    } else {
+      fovDeg = zoomSpring.step(targetFovDeg, dtS);
+    }
+    camera.near = computeTelephotoNearPlane(fovDeg, distanceM);
+    applyFov(fovDeg);
+
+    const yawNow = Math.atan2(_spectatorDir[0], _spectatorDir[2]);
+    const pitchNow = Math.asin(clamp(_spectatorDir[1], -1, 1));
+    let deltaYaw = 0;
+    let deltaPitch = 0;
+    if (lastAimYaw !== null && lastAimPitch !== null) {
+      deltaYaw = Math.atan2(Math.sin(yawNow - lastAimYaw), Math.cos(yawNow - lastAimYaw));
+      deltaPitch = pitchNow - lastAimPitch;
+    }
+    lastAimYaw = yawNow;
+    lastAimPitch = pitchNow;
+
+    const fovRad = fovDeg * DEG;
+    const maxErrorRad = 0.05 * fovRad;
+    const aimYaw = computeOperatorAimOffset({
+      targetAngleDeltaRad: deltaYaw,
+      maxErrorRad,
+      dtS,
+      state: aimYawState,
+      tauS: SPECTATOR_OPERATOR_TAU_S,
+    });
+    const aimPitch = computeOperatorAimOffset({
+      targetAngleDeltaRad: deltaPitch,
+      maxErrorRad,
+      dtS,
+      state: aimPitchState,
+      tauS: SPECTATOR_OPERATOR_TAU_S,
+    });
+    const shake = computeAcousticShakeRad({
+      timeS,
+      fovDeg,
+      shakeLevel: acousticShakeLevel,
+      seed: 42,
+      reducedMotion,
+    }, _shake);
+
+    // Orthonormal camera basis around the exact line of sight.
+    let upLen = Math.hypot(_up[0], _up[1], _up[2]);
+    let ux = _up[0];
+    let uy = _up[1];
+    let uz = _up[2];
+    if (!(upLen > 1e-9)) {
+      ux = _spectatorFallbackUp[0];
+      uy = _spectatorFallbackUp[1];
+      uz = _spectatorFallbackUp[2];
+      upLen = 1;
+    }
+    ux /= upLen;
+    uy /= upLen;
+    uz /= upLen;
+    const proj = ux * _spectatorDir[0] + uy * _spectatorDir[1] + uz * _spectatorDir[2];
+    _spectatorUpOrtho[0] = ux - proj * _spectatorDir[0];
+    _spectatorUpOrtho[1] = uy - proj * _spectatorDir[1];
+    _spectatorUpOrtho[2] = uz - proj * _spectatorDir[2];
+    normalize(_spectatorUpOrtho, _spectatorUpOrtho);
+    if (Math.hypot(_spectatorUpOrtho[0], _spectatorUpOrtho[1], _spectatorUpOrtho[2]) < 1e-9) {
+      const fx = Math.abs(_spectatorDir[1]) > 0.9 ? 1 : 0;
+      const fy = Math.abs(_spectatorDir[1]) > 0.9 ? 0 : 1;
+      cross(_spectatorUpOrtho, Float64Array.of(fx, fy, 0), _spectatorDir);
+      normalize(_spectatorUpOrtho, _spectatorUpOrtho);
+    }
+    cross(_spectatorRight, _spectatorDir, _spectatorUpOrtho);
+    normalize(_spectatorRight, _spectatorRight);
+
+    const totalYaw = panYaw + aimYaw + shake.yawRad;
+    const totalPitch = panPitch + aimPitch + shake.pitchRad;
+    const totalRoll = shake.rollRad;
+    _spectatorAim[0] = _spectatorDir[0];
+    _spectatorAim[1] = _spectatorDir[1];
+    _spectatorAim[2] = _spectatorDir[2];
+    if (totalYaw !== 0) rotateAroundAxis(_spectatorAim, _spectatorAim, _spectatorUpOrtho, totalYaw);
+    if (totalPitch !== 0) rotateAroundAxis(_spectatorAim, _spectatorAim, _spectatorRight, totalPitch);
+    normalize(_spectatorAim, _spectatorAim);
+
+    if (totalRoll !== 0) {
+      rotateAroundAxis(_spectatorRolledUp, _spectatorUpOrtho, _spectatorAim, totalRoll);
+      setUp(_spectatorRolledUp);
+    } else if (totalYaw !== 0 || totalPitch !== 0) {
+      cross(_spectatorRolledUp, _spectatorRight, _spectatorAim);
+      normalize(_spectatorRolledUp, _spectatorRolledUp);
+      setUp(_spectatorRolledUp);
+    }
+
+    if (totalYaw === 0 && totalPitch === 0 && totalRoll === 0) {
+      camera.lookAt(_target[0], _target[1], _target[2]);
+    } else {
+      _spectatorLook[0] = camera.position.x + _spectatorAim[0] * distanceM;
+      _spectatorLook[1] = camera.position.y + _spectatorAim[1] * distanceM;
+      _spectatorLook[2] = camera.position.z + _spectatorAim[2] * distanceM;
+      camera.lookAt(_spectatorLook[0], _spectatorLook[1], _spectatorLook[2]);
+    }
+
+    return {
+      mode,
+      viewMode,
+      targetBodyId: lastTargetBodyId,
+      targetSiteId: lastTargetSiteId,
+      distance: distanceM,
+      fov: camera.fov,
+      belowHorizon,
+      activeViewpointId: vp.id,
+      listenerMode: 'ground',
+      listenerPosEcef: [vp.posEcef?.[0] ?? NaN, vp.posEcef?.[1] ?? NaN, vp.posEcef?.[2] ?? NaN],
+      listenerAltM: finiteOr(vp.altM, 0),
+      fillMultiplier,
+      panYaw,
+      panPitch,
+      zoomFovDeg: targetFovDeg,
+      accS,
+    };
+  }
+
   function update(sim, focusBody, options = {}) {
     if (!sim?.state?.bodies) throw new TypeError('cameraRig.update: pass a simulation');
     const focusSite = options.focusSite ?? null;
     if (!focusBody && !focusSite) {
       lastTargetBodyId = null;
       lastTargetSiteId = null;
-      return { mode, viewMode, targetBodyId: null, targetSiteId: null, distance: state.distance };
+      return {
+        mode,
+        viewMode,
+        targetBodyId: null,
+        targetSiteId: null,
+        distance: state.distance,
+        belowHorizon: false,
+        activeViewpointId: activeViewpointId,
+        listenerMode: mode === 'onboard' ? 'onboard' : 'cinematic',
+        listenerPosEcef: null,
+        listenerAltM: 0,
+      };
     }
 
+    const accS = Math.max(0, finiteOr(options.interpAccS, 0));
     const theta = Number.isFinite(options.theta)
       ? options.theta
       : earthRotationAngle(sim.state.tick ?? 0, sim.state.theta0 ?? 0);
@@ -407,6 +791,13 @@ export function createCameraRig({
       siteToEci(_root, focusSite.frame, enu, theta);
       origin.eciToRenderPos(_target, _root);
       origin.localUpRender(_up, _root, theta);
+
+      if (activeViewpointId !== null) {
+        const spectatorResult = updateSpectator(null, _root, theta, options);
+        if (spectatorResult) return spectatorResult;
+      }
+      restoreDefaultNearPlane();
+      lastBelowHorizon = false;
 
       if (mode === 'free') {
         applyFreeView();
@@ -425,6 +816,11 @@ export function createCameraRig({
         targetSiteId: lastTargetSiteId,
         distance: state.distance,
         fov: camera.fov,
+        belowHorizon: false,
+        activeViewpointId: null,
+        listenerMode: mode === 'onboard' ? 'onboard' : 'cinematic',
+        listenerPosEcef: null,
+        listenerAltM: 0,
       };
     }
 
@@ -432,18 +828,28 @@ export function createCameraRig({
     const targetBody = resolveTarget(sim, focusBody);
     lastTargetBodyId = targetBody?.id ?? null;
 
-    bodyRootEci(_root, targetBody);
+    const accSApplied = Number.isFinite(accS) ? accS : 0;
+    bodyRootEci(_root, targetBody, accSApplied);
     const midZ = visualCenterZ(targetBody);
+    let targetEci = _root;
     if (midZ > 0 && targetBody.q) {
       quat.rotate(_offsetEci, targetBody.q, Float64Array.of(0, 0, midZ));
       _offset[0] = _root[0] + _offsetEci[0];
       _offset[1] = _root[1] + _offsetEci[1];
       _offset[2] = _root[2] + _offsetEci[2];
       origin.eciToRenderPos(_target, _offset);
+      targetEci = _offset;
     } else {
       origin.eciToRenderPos(_target, _root);
     }
     origin.localUpRender(_up, _root, theta);
+
+    if (activeViewpointId !== null) {
+      const spectatorResult = updateSpectator(targetBody, targetEci, theta, options);
+      if (spectatorResult) return spectatorResult;
+    }
+    restoreDefaultNearPlane();
+    lastBelowHorizon = false;
 
     switch (mode) {
       case 'chase':
@@ -558,6 +964,11 @@ export function createCameraRig({
       targetSiteId: lastTargetSiteId,
       distance: state.distance,
       fov: camera.fov,
+      belowHorizon: false,
+      activeViewpointId: null,
+      listenerMode: mode === 'onboard' ? 'onboard' : 'cinematic',
+      listenerPosEcef: null,
+      listenerAltM: 0,
     };
   }
 
@@ -585,6 +996,8 @@ export function createCameraRig({
     const down = (event) => {
       const id = event.pointerId ?? 0;
       activePointers.set(id, { x: event.clientX ?? 0, y: event.clientY ?? 0 });
+      activePointerCount = activePointers.size;
+      spectatorDragActive = activeViewpointId !== null && activePointerCount === 1;
       canvas.setPointerCapture?.(id);
       prevPinchDist = pinchDistance();
     };
@@ -602,9 +1015,19 @@ export function createCameraRig({
       if (activePointers.size >= 2) {
         const dist = pinchDistance();
         if (prevPinchDist && dist && dist > 10) {
-          clampDistance(state.distance * (prevPinchDist / dist));
+          if (activeViewpointId !== null) {
+            fillMultiplier = clamp(fillMultiplier * (dist / prevPinchDist), SPECTATOR_FILL_MIN, SPECTATOR_FILL_MAX);
+          } else {
+            clampDistance(state.distance * (prevPinchDist / dist));
+          }
         }
         prevPinchDist = dist;
+        spectatorDragActive = false;
+        return;
+      }
+      if (activeViewpointId !== null) {
+        panYaw = clamp(panYaw + dx * 0.006, -SPECTATOR_PAN_LIMIT_RAD, SPECTATOR_PAN_LIMIT_RAD);
+        panPitch = clamp(panPitch + dy * 0.006, -SPECTATOR_PAN_LIMIT_RAD, SPECTATOR_PAN_LIMIT_RAD);
         return;
       }
       if (mode === 'free') {
@@ -618,10 +1041,17 @@ export function createCameraRig({
     const up = (event) => {
       const id = event.pointerId ?? 0;
       activePointers.delete(id);
+      activePointerCount = activePointers.size;
+      if (activePointerCount === 0) spectatorDragActive = false;
       prevPinchDist = pinchDistance();
     };
     const wheel = (event) => {
       event.preventDefault?.();
+      if (activeViewpointId !== null) {
+        const scale = Math.exp(-(event.deltaY ?? 0) * 0.001);
+        fillMultiplier = clamp(fillMultiplier * scale, SPECTATOR_FILL_MIN, SPECTATOR_FILL_MAX);
+        return;
+      }
       const scale = Math.exp((event.deltaY ?? 0) * 0.001);
       clampDistance(state.distance * scale);
     };
@@ -661,9 +1091,20 @@ export function createCameraRig({
     get distance() { return state.distance; },
     get lastTargetBodyId() { return lastTargetBodyId; },
     get lastTargetSiteId() { return lastTargetSiteId; },
+    get activeViewpointId() { return activeViewpointId; },
+    get belowHorizon() { return lastBelowHorizon; },
+    get fillMultiplier() { return fillMultiplier; },
+    get panYaw() { return panYaw; },
+    get panPitch() { return panPitch; },
     setMode,
     setViewMode,
     setDistance,
+    setViewpoints,
+    listViewpoints,
+    getViewpoint,
+    setViewpoint,
+    getAudioListenerState,
+    getActiveListenerInfo,
     moveFree,
     update,
     dispose,

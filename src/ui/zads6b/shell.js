@@ -48,6 +48,8 @@ export function mountFlightShell({
   canvas = null,
   initialDensity = 'fly',
   renderEngine = null,
+  onAudioToggle = null,
+  getAudioStatus = null,
   doc = root?.ownerDocument ?? globalThis.document,
   win = globalThis.window ?? null,
 } = {}) {
@@ -92,13 +94,19 @@ export function mountFlightShell({
   const pitchPill = el(host, 'span', { class: 'z6b-pitch-pill', text: 'P —' });
   const pauseBtn = el(host, 'button', { class: 'z6b-pause-btn', type: 'button', text: '▶', 'aria-label': 'Play or pause' });
   const warpBtn = el(host, 'button', { class: 'z6b-warp-btn', type: 'button', text: '1×', 'aria-label': 'Time warp' });
+  const audioBtn = el(host, 'button', {
+    class: 'z6b-audio-btn',
+    type: 'button',
+    text: '🔇 Tap for sound',
+    'aria-label': 'Unlock sound',
+  });
   const densityBtn = el(host, 'button', {
     class: 'z6b-density-btn',
     type: 'button',
     text: DENSITY_LABELS[store.getState().density],
     'aria-label': 'Cycle density mode',
   });
-  controls.append(pitchPill, pauseBtn, warpBtn, densityBtn);
+  controls.append(pitchPill, pauseBtn, warpBtn, audioBtn, densityBtn);
   topbar.append(statusPill, controls);
 
   // ── Shared compass + roster + hero readouts ──────────────────────────
@@ -158,6 +166,7 @@ export function mountFlightShell({
   // ── Reused controlled-body reticle / off-screen arrow ────────────────
   const targetIndicator = createTargetIndicator(ownerDoc, {
     onFocusControlled: () => {
+      port.setViewpoint?.(null);
       const id = store.getState().stickId;
       if (id) port.setLens({ kind: 'body', id });
     },
@@ -195,6 +204,55 @@ export function mountFlightShell({
     setText(densityBtn, DENSITY_LABELS[normalized]);
   }
 
+  let audioChipState = '';
+  let audioChipLabel = '';
+  function refreshAudioChip() {
+    let status = null;
+    if (typeof getAudioStatus === 'function') {
+      try { status = getAudioStatus() ?? null; } catch { status = null; }
+    }
+    let state = 'tap';
+    let label = '🔇 Tap for sound';
+    let aria = 'Unlock sound';
+    if (status) {
+      const needsTap = status.needsTapToUnlock === true || status.unlocked === false || status.state === 'locked';
+      const muted = Boolean(status.muted || status.userMuted);
+      if (needsTap) {
+        state = 'tap';
+        label = '🔇 Tap for sound';
+        aria = 'Unlock sound';
+      } else if (muted) {
+        state = 'muted';
+        label = '🔇';
+        aria = 'Unmute sound';
+      } else {
+        state = 'live';
+        label = '🔊';
+        aria = 'Mute sound';
+      }
+    }
+    audioBtn.dataset.audioState = state;
+    if (audioChipState !== state || audioChipLabel !== label) {
+      audioChipState = state;
+      audioChipLabel = label;
+      setText(audioBtn, label);
+      audioBtn.setAttribute?.('aria-label', aria);
+    }
+  }
+
+  function readBelowHorizon() {
+    const rig = renderEngine?.cameraRig;
+    if (rig && typeof rig.belowHorizon === 'boolean') return rig.belowHorizon;
+    if (typeof renderEngine?.getAudioListenerState === 'function') {
+      try {
+        return renderEngine.getAudioListenerState()?.belowHorizon === true;
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  }
+
   function updateEngineer(model, snapshot) {
     const time = snapshot?.time ?? {};
     const resources = snapshot?.resources ?? {};
@@ -226,6 +284,7 @@ export function mountFlightShell({
     rosterWidget.update(model);
     readoutsWidget.update(model);
     updateEngineer(model, snapshot);
+    refreshAudioChip();
   }
 
   function processSnapshot(snapshot, nowMs) {
@@ -267,11 +326,12 @@ export function mountFlightShell({
     }
 
     const state = store.getState();
-    const model = selectDisplayModel(snapshot, {
+    const baseModel = selectDisplayModel(snapshot, {
       lens: state.lens,
       sites: state.sites,
       stale: state.stale,
     });
+    const model = Object.freeze({ ...baseModel, belowHorizon: readBelowHorizon() });
     lastSnapshot = snapshot;
     lastModel = model;
     applyModel(model, snapshot);
@@ -300,7 +360,16 @@ export function mountFlightShell({
 
   // ── Two clocks: render-rate updateFrame + 10 Hz refreshTelemetry ─────
   function updateFrame() {
-    const model = lastModel;
+    let model = lastModel;
+    refreshAudioChip();
+    if (model) {
+      const below = readBelowHorizon();
+      if (model.belowHorizon !== below) {
+        model = Object.freeze({ ...model, belowHorizon: below });
+        lastModel = model;
+        rosterWidget.update(model);
+      }
+    }
     const cameraHeading = typeof renderEngine?.getCameraHeadingDeg === 'function'
       ? renderEngine.getCameraHeadingDeg()
       : null;
@@ -347,6 +416,18 @@ export function mountFlightShell({
     setDensity(nextDensity());
   });
 
+  audioBtn.addEventListener('click', () => {
+    try {
+      const result = typeof onAudioToggle === 'function' ? onAudioToggle() : null;
+      if (result && typeof result.then === 'function') {
+        result.then(() => refreshAudioChip(), () => refreshAudioChip());
+      }
+    } catch {
+      // Audio unlock/toggle failures never break the flight shell.
+    }
+    refreshAudioChip();
+  });
+
   function onKeyDown(event) {
     if (!event || isTypingTarget(event.target)) return;
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -363,6 +444,7 @@ export function mountFlightShell({
       const currentIndex = lens?.kind === 'body' ? bodyIds.indexOf(lens.id) : -1;
       const step = event.shiftKey ? -1 : 1;
       const nextIndex = currentIndex < 0 ? 0 : (currentIndex + step + bodyIds.length) % bodyIds.length;
+      port.setViewpoint?.(null);
       port.setLens({ kind: 'body', id: bodyIds[nextIndex] });
       refreshTelemetry();
     }
@@ -410,5 +492,6 @@ export function mountFlightShell({
     dispose,
     canvas,
     renderEngine,
+    audioBtn,
   };
 }

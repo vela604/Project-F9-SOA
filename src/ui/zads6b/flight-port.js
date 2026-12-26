@@ -107,6 +107,39 @@ export function createControllerFlightPort(controller, { maxCheckpoints = 8 } = 
     return controller.getUiState().siteTargets;
   }
 
+  function renderEngineOrNull() {
+    return controller.renderEngine ?? null;
+  }
+
+  function listViewpoints() {
+    const engine = renderEngineOrNull();
+    if (!engine || typeof engine.listViewpoints !== 'function') return [];
+    try {
+      const list = engine.listViewpoints();
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function getViewpoint() {
+    const engine = renderEngineOrNull();
+    if (!engine || typeof engine.getViewpoint !== 'function') return null;
+    try {
+      return engine.getViewpoint() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  function setViewpoint(id) {
+    const engine = renderEngineOrNull();
+    if (!engine || typeof engine.setViewpoint !== 'function') return null;
+    const result = id === null || id === undefined || id === '' ? engine.setViewpoint(null) : engine.setViewpoint(id);
+    notifyPort({ reason: 'viewpoint', viewpoint: getViewpoint(), epoch, epochReason });
+    return result ?? null;
+  }
+
   function getLens() {
     return { ...lens };
   }
@@ -222,6 +255,9 @@ export function createControllerFlightPort(controller, { maxCheckpoints = 8 } = 
     telemetry,
     topology,
     sites,
+    listViewpoints,
+    getViewpoint,
+    setViewpoint,
     lens: getLens,
     setLens,
     takeControl,

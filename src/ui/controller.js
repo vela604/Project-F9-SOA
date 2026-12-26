@@ -528,6 +528,20 @@ export function createMissionController({
     return lastFrameError ? { ...lastFrameError } : null;
   }
 
+  /**
+   * ZADS-6E: read-only fractional sub-tick accumulator in seconds, for render interpolation
+   * (`r_render = body.r + body.v * accS`). Never mutates `sim.state`. Returns 0 while paused,
+   * while time-warped, or if the simulation tick is not a clean non-negative integer.
+   */
+  function getRenderAlphaS() {
+    if (paused || timeScale !== 1) return 0;
+    const tick = sim?.state?.tick;
+    if (!Number.isSafeInteger(tick) || tick < 0) return 0;
+    const raw = Number.isFinite(frameAccumulatorS) ? frameAccumulatorS : 0;
+    if (!(raw > 0)) return 0;
+    return raw < DT ? raw : raw % DT;
+  }
+
   async function runFastForward({
     seconds = 30,
     stopOnEvent = null,
@@ -946,6 +960,7 @@ export function createMissionController({
     get paused() { return paused; },
     get timeScale() { return timeScale; },
     get cheated() { return cheated; },
+    get accumulatorS() { return getRenderAlphaS(); },
     attachRenderEngine(next) {
       engine = next ?? null;
       if (!activeEphemeris && next?.ephemeris) activeEphemeris = next.ephemeris;
@@ -1021,5 +1036,6 @@ export function createMissionController({
     // read-only state
     getUiState,
     getLastFrameError,
+    getRenderAlphaS,
   };
 }

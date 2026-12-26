@@ -50,6 +50,7 @@
   </script>
   <script type="module">
     import * as THREE from 'three';
+    import { SIM_HZ } from '../src/config/constants.js';
     import { createScenario } from '../src/sim/scenarios.js';
     import { createSitesRegistry } from '../src/world/sites.js';
     import { loadSitesData } from '../src/world/sites-store.js';
@@ -57,6 +58,8 @@
     import { createRenderEngine } from '../src/render/scene.js';
     import { createMissionController } from '../src/ui/controller.js';
     import { loadLaunchHandoff, createControllerFromHandoff } from '../src/ui/fleet/mission-store.js';
+    import { createSimAudioSourceAdapter, extractListenerEcef } from '../src/ui/audio/source-adapter.js';
+    import { createRocketAudioEngine } from '../src/ui/audio/engine.js';
     import { loadHardwareOverrides } from '../src/config/hardware-specs.js';
     import { loadZadsFont } from '../src/ui/zads-font.js';
     import { createControllerFlightPort } from '../src/ui/zads6b/flight-port.js';
@@ -87,11 +90,12 @@
     const vehicleId = requestedVehicle === 'fh' ? 'fh' : 'f9b5';
     const scenarioId = params.get('scenario') || 'pad-ready';
 
-    const [, vehicles, structuresFile, sitesFile] = await Promise.all([
+    const [, vehicles, structuresFile, sitesFile, viewpoints] = await Promise.all([
       loadZadsFont(),
       readJson('../data/vehicles/f9-vehicles.json'),
       readJson('../data/parts/f9b5-structures.json'),
       readJson('../data/sites.json'),
+      readJson('../data/viewpoints.json'),
     ]);
     const data = { vehicles, structures: structuresFile.parts };
     const sites = createSitesRegistry(loadSitesData(sitesFile, safeStorage));
@@ -105,6 +109,7 @@
         quality: 'medium',
         ephemeris,
         sites,
+        viewpoints,
         earthTextureUrl: '../data/textures/earth-day.jpg',
         earthNightUrl: '../data/textures/earth-night.jpg',
       });
@@ -124,6 +129,51 @@
     engine.setFocusBody(controller.session.activeBodyId ?? controller.getUiState().controlledBodyId);
     engine.sync(controller.sim, controller.session);
 
+    const audioAdapter = createSimAudioSourceAdapter();
+    const audioEngine = createRocketAudioEngine();
+    let userMuted = false;
+    let prefersReducedMotion = false;
+    try {
+      const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+      prefersReducedMotion = motionQuery?.matches === true;
+      motionQuery?.addEventListener?.('change', (event) => {
+        prefersReducedMotion = event.matches === true;
+      });
+    } catch {
+      prefersReducedMotion = false;
+    }
+
+    function getAudioStatus() {
+      const status = audioEngine.getStatus();
+      return { ...status, userMuted, muted: Boolean(userMuted || status.muted) };
+    }
+
+    const onFirstPointerDown = (event) => {
+      const target = event?.target;
+      if (target && typeof target.closest === 'function' && target.closest('.z6b-audio-btn')) return;
+      window.removeEventListener?.('pointerdown', onFirstPointerDown);
+      if (!userMuted) Promise.resolve(audioEngine.unlock()).catch(() => {});
+    };
+    window.addEventListener('pointerdown', onFirstPointerDown, { passive: true });
+
+    async function onAudioToggle() {
+      window.removeEventListener?.('pointerdown', onFirstPointerDown);
+      const status = audioEngine.getStatus();
+      if (userMuted) {
+        userMuted = false;
+        audioEngine.setMuted(false);
+        if (!status.unlocked || status.needsTapToUnlock) await audioEngine.unlock();
+        return;
+      }
+      if (!status.unlocked || status.needsTapToUnlock) {
+        audioEngine.setMuted(false);
+        await audioEngine.unlock();
+        return;
+      }
+      userMuted = true;
+      audioEngine.setMuted(true);
+    }
+
     const port = createControllerFlightPort(controller);
     const shell = mountFlightShell({
       root,
@@ -131,6 +181,8 @@
       canvas,
       initialDensity,
       renderEngine: engine,
+      onAudioToggle,
+      getAudioStatus,
     });
 
     const resize = () => {
@@ -159,7 +211,31 @@
       lastFrameMs = now;
       try {
         controller.advanceFrame(dt, { sync: false });
-        engine.sync(controller.sim, controller.session);
+        audioEngine.record(audioAdapter.extract(controller.sim, controller.session));
+        const simTimeS = controller.sim.state.tick / SIM_HZ;
+        const listenerInfo = engine.getAudioListenerState();
+        const controlledBodyId = controller.getUiState().controlledBodyId;
+        const listener = extractListenerEcef({
+          ...listenerInfo,
+          bodyId: controlledBodyId,
+        }, controller.sim) ?? {};
+        const audioOut = audioEngine.update({
+          simTimeS,
+          ...listener,
+          onboardBodyId: listener.onboardBodyId ?? controlledBodyId,
+          cinematicFx: engine.quality?.preset ?? 'medium',
+          warp: controller.timeScale,
+          paused: controller.paused,
+          userMuted,
+        });
+        engine.sync(controller.sim, controller.session, {
+          dtS: dt,
+          timeScale: controller.timeScale,
+          interpAccS: controller.getRenderAlphaS?.() ?? 0,
+          acousticShakeLevel: audioOut.shakeLevel,
+          reducedMotion: prefersReducedMotion,
+          timeS: simTimeS,
+        });
         shell.updateFrame();
         if (now - lastTelemetryMs >= 100) {
           lastTelemetryMs = now;
@@ -174,7 +250,7 @@
     }
     requestAnimationFrame(frame);
 
-    window.flightApp = { THREE, engine, controller, port, shell };
+    window.flightApp = { THREE, engine, controller, port, shell, audioEngine, audioAdapter };
   </script>
 </body>
 </html>

@@ -28,9 +28,10 @@ export function createRosterWidget(doc, { port, store }) {
 
   const splitBar = el(host, 'div', { class: 'z6b-split-bar hidden' });
   const splitText = el(host, 'span', { class: 'z6b-split-text', text: '' });
+  const belowPill = el(host, 'span', { class: 'z6b-below-horizon hidden', text: 'BELOW HORIZON' });
   const returnBtn = el(host, 'button', { class: 'z6b-return-btn', type: 'button', text: 'Return' });
   const holdBtn = el(host, 'button', { class: 'z6b-hold-btn hidden', type: 'button', text: 'Hold to fly' });
-  splitBar.append(splitText, returnBtn, holdBtn);
+  splitBar.append(splitText, belowPill, returnBtn, holdBtn);
 
   const sitesMenu = el(host, 'div', { class: 'z6b-sites-menu hidden', 'aria-label': 'Ground sites' });
   const roster = el(host, 'div', { class: 'z6b-roster' });
@@ -40,8 +41,10 @@ export function createRosterWidget(doc, { port, store }) {
 
   const chips = new Map();
   const siteButtons = new Map();
+  const viewpointButtons = new Map();
   let bodySignature = '';
   let siteSignature = '';
+  let viewpointSignature = '';
   let lastModel = null;
   let holdBodyId = null;
   let holding = false;
@@ -117,6 +120,7 @@ export function createRosterWidget(doc, { port, store }) {
       const alt = el(host, 'span', { class: 'z6b-chip-alt', text: '' });
       btn.append(icon, label, alt);
       btn.addEventListener('click', () => {
+        port.setViewpoint?.(null);
         port.setLens({ kind: 'body', id: body.id });
       });
       chips.set(body.id, { button: btn, icon, label, alt });
@@ -125,8 +129,9 @@ export function createRosterWidget(doc, { port, store }) {
     roster.replaceChildren(...nodes);
   }
 
-  function rebuildSites(sites) {
+  function rebuildSites(sites, viewpoints = []) {
     siteButtons.clear();
+    viewpointButtons.clear();
     const nodes = [];
     for (const site of sites) {
       const btn = el(host, 'button', { class: 'z6b-site-btn', type: 'button' });
@@ -136,12 +141,33 @@ export function createRosterWidget(doc, { port, store }) {
       const kind = el(host, 'span', { class: 'z6b-site-kind', text: site.kind ?? '' });
       btn.append(label, kind);
       btn.addEventListener('click', () => {
+        port.setViewpoint?.(null);
         port.setLens({ kind: 'site', id: site.id });
         store.setSitesMenuOpen(false);
         if (lastModel) update(lastModel);
       });
       siteButtons.set(site.id, { button: btn, label, kind });
       nodes.push(btn);
+    }
+    if (viewpoints.length > 0) {
+      const heading = el(host, 'div', { class: 'z6b-menu-label', text: 'SPECTATOR LENSES' });
+      nodes.push(heading);
+      for (const vp of viewpoints) {
+        const btn = el(host, 'button', { class: 'z6b-viewpoint-btn', type: 'button' });
+        btn.dataset.viewpointId = vp.id;
+        btn.dataset.siteId = vp.siteId ?? '';
+        btn.dataset.style = vp.style ?? 'spectator';
+        const label = el(host, 'span', { class: 'z6b-site-label', text: vp.name ?? vp.id });
+        const kind = el(host, 'span', { class: 'z6b-site-kind', text: vp.style ?? vp.mic ?? 'lens' });
+        btn.append(label, kind);
+        btn.addEventListener('click', () => {
+          port.setViewpoint?.(vp.id);
+          store.setSitesMenuOpen(false);
+          if (lastModel) update(lastModel);
+        });
+        viewpointButtons.set(vp.id, { button: btn, label, kind });
+        nodes.push(btn);
+      }
     }
     sitesMenu.replaceChildren(...nodes);
   }
@@ -153,6 +179,7 @@ export function createRosterWidget(doc, { port, store }) {
   });
 
   returnBtn.addEventListener('click', () => {
+    port.setViewpoint?.(null);
     const stickId = store.getState().stickId;
     if (stickId) port.setLens({ kind: 'body', id: stickId });
   });
@@ -184,10 +211,21 @@ export function createRosterWidget(doc, { port, store }) {
     }
 
     const sites = Array.isArray(model.sites) ? model.sites : [];
+    let viewpoints = [];
+    if (typeof port.listViewpoints === 'function') {
+      try {
+        const list = port.listViewpoints();
+        viewpoints = Array.isArray(list) ? list : [];
+      } catch {
+        viewpoints = [];
+      }
+    }
     const nextSiteSig = sites.map((site) => site.id).join('|');
-    if (nextSiteSig !== siteSignature) {
+    const nextVpSig = viewpoints.map((vp) => vp.id).join('|');
+    if (nextSiteSig !== siteSignature || nextVpSig !== viewpointSignature) {
       siteSignature = nextSiteSig;
-      rebuildSites(sites);
+      viewpointSignature = nextVpSig;
+      rebuildSites(sites, viewpoints);
     }
     for (const site of sites) {
       const entry = siteButtons.get(site.id);
@@ -195,14 +233,34 @@ export function createRosterWidget(doc, { port, store }) {
       setText(entry.label, site.label ?? site.id);
       setText(entry.kind, site.kind ?? '');
     }
+    let activeViewpointId = null;
+    if (typeof port.getViewpoint === 'function') {
+      try {
+        activeViewpointId = port.getViewpoint()?.id ?? null;
+      } catch {
+        activeViewpointId = null;
+      }
+    }
+    for (const vp of viewpoints) {
+      const entry = viewpointButtons.get(vp.id);
+      if (!entry) continue;
+      setText(entry.label, vp.name ?? vp.id);
+      setText(entry.kind, vp.style ?? vp.mic ?? 'lens');
+      entry.button.classList.toggle('is-active', activeViewpointId === vp.id);
+      entry.button.dataset.active = activeViewpointId === vp.id ? '1' : '0';
+    }
 
     const menuOpen = Boolean(store.getState().sitesMenuOpen);
     sitesMenu.classList.toggle('hidden', !menuOpen);
 
     const differs = model.lensDiffersFromStick === true;
-    splitBar.classList.toggle('hidden', !differs);
+    const belowHorizon = model.belowHorizon === true;
+    splitBar.classList.toggle('hidden', !differs && !belowHorizon);
+    belowPill.classList.toggle('hidden', !belowHorizon);
     if (differs) {
       setText(splitText, `Viewing ${model.viewingLabel} · Flying ${model.flyingLabel}`);
+    } else if (belowHorizon) {
+      setText(splitText, '');
     }
 
     const controllable = differs ? model.lensControllableBody : null;
