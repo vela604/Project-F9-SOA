@@ -32,14 +32,25 @@ vec3 karis() {
 }
 `;
 const PREFILTER = `${HEAD}${KARIS}
-uniform float uThreshold;
+uniform float uThreshold, uHasFx;
+uniform sampler2D tFx;
+vec3 bright(vec3 c, float threshold) {
+  float l = luma(c);
+  float knee = 0.5 * threshold;
+  float soft = clamp(l - threshold + knee, 0.0, 2.0 * knee);
+  float w = max(soft * soft / (4.0 * knee + 1e-4), l - threshold) / max(l, 1e-4);
+  return c * max(w, 0.0);
+}
 void main() {
   vec3 c = karis();
-  float l = luma(c);
-  float knee = 0.5 * uThreshold;
-  float soft = clamp(l - uThreshold + knee, 0.0, 2.0 * knee);
-  float w = max(soft * soft / (4.0 * knee + 1e-4), l - uThreshold) / max(l, 1e-4);
-  outColor = vec4(c * max(w, 0.0), 1.0);
+  vec3 glow = vec3(0.0);
+  if (uHasFx > 0.5) {
+    vec4 f = 0.25 * (texture(tFx, vUv + uTexel * vec2(-1.0)) + texture(tFx, vUv + uTexel * vec2(1.0, -1.0))
+      + texture(tFx, vUv + uTexel * vec2(-1.0, 1.0)) + texture(tFx, vUv + uTexel));
+    c *= 1.0 - clamp(f.a, 0.0, 1.0);
+    glow = bright(min(max(f.rgb, vec3(0.0)), vec3(64.0)), 0.7 * uThreshold) * 2.0;
+  }
+  outColor = vec4(bright(c, uThreshold) + glow, 1.0);
 }
 `;
 const DOWNSAMPLE = `${HEAD}${KARIS}
@@ -113,7 +124,7 @@ export function createPostFx(THREE, {
   const filterUniforms = () => ({ tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } });
   const materials = {
     // An 8-bit target clips at 1, so the fallback needs a lower threshold.
-    prefilter: pass(PREFILTER, { ...filterUniforms(), uThreshold: { value: forceRgba8Fallback ? 0.85 : 1.1 } }),
+    prefilter: pass(PREFILTER, { ...filterUniforms(), uThreshold: { value: forceRgba8Fallback ? 0.85 : 1.1 }, tFx: { value: null }, uHasFx: { value: 0 } }),
     downsample: pass(DOWNSAMPLE, filterUniforms()),
     upsample: pass(UPSAMPLE, filterUniforms(), { blending: THREE.AdditiveBlending, transparent: true }),
     composite: pass(COMPOSITE, {
@@ -217,6 +228,8 @@ export function createPostFx(THREE, {
       savedAutoClear = null;
       renderer.autoClear = false;
       try {
+        materials.prefilter.uniforms.tFx.value = fxUsed ? fx.texture : null;
+        materials.prefilter.uniforms.uHasFx.value = fxUsed ? 1 : 0;
         draw(renderer, materials.prefilter, mipTargets[0], main.texture, w, h);
         for (let i = 1; i < mipTargets.length; i += 1) {
           const from = mipTargets[i - 1];

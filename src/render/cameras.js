@@ -207,6 +207,10 @@ export function createCameraRig({
   let activeViewpointId = null;
   let cutPending = false;
   let fillMultiplier = 1.0;
+  let manualZoom = null;
+  let lastZoom = { level: 0, auto: true, fovDeg: 0, distanceM: 0 };
+  const WIDE_FOV_DEG = 75;
+  const TELE_FOV_DEG = 0.5;
   let panYaw = 0;
   let panPitch = 0;
   let spectatorDragActive = false;
@@ -265,6 +269,7 @@ export function createCameraRig({
     panYaw = 0;
     panPitch = 0;
     fillMultiplier = 1.0;
+    manualZoom = null;
     lastAimYaw = null;
     lastAimPitch = null;
     aimYawState.offsetRad = 0;
@@ -696,7 +701,11 @@ export function createCameraRig({
     });
 
     let fovDeg;
-    if (cutPending) {
+    if (manualZoom !== null) {
+      fovDeg = WIDE_FOV_DEG * (TELE_FOV_DEG / WIDE_FOV_DEG) ** manualZoom;
+      zoomSpring.reset(fovDeg);
+      cutPending = false;
+    } else if (cutPending) {
       zoomSpring.reset(targetFovDeg);
       cutPending = false;
       fovDeg = targetFovDeg;
@@ -704,6 +713,12 @@ export function createCameraRig({
       fovDeg = zoomSpring.step(targetFovDeg, dtS);
     }
     camera.near = computeTelephotoNearPlane(fovDeg, distanceM);
+    lastZoom = {
+      level: clamp(Math.log(fovDeg / WIDE_FOV_DEG) / Math.log(TELE_FOV_DEG / WIDE_FOV_DEG), 0, 1),
+      auto: manualZoom === null,
+      fovDeg,
+      distanceM,
+    };
     applyFov(fovDeg);
     clampPan(); // a narrower lens tightens the pan range
 
@@ -1080,6 +1095,7 @@ export function createCameraRig({
         const dist = pinchDistance();
         if (prevPinchDist && dist && dist > 10) {
           if (activeViewpointId !== null) {
+            manualZoom = null;
             fillMultiplier = clamp(fillMultiplier * (dist / prevPinchDist), SPECTATOR_FILL_MIN, SPECTATOR_FILL_MAX);
           } else {
             clampDistance(state.distance * (prevPinchDist / dist));
@@ -1114,6 +1130,7 @@ export function createCameraRig({
       event.preventDefault?.();
       if (activeViewpointId !== null) {
         const scale = Math.exp(-(event.deltaY ?? 0) * 0.001);
+        manualZoom = null;
         fillMultiplier = clamp(fillMultiplier * scale, SPECTATOR_FILL_MIN, SPECTATOR_FILL_MAX);
         return;
       }
@@ -1159,6 +1176,10 @@ export function createCameraRig({
     get activeViewpointId() { return activeViewpointId; },
     get belowHorizon() { return lastBelowHorizon; },
     get fillMultiplier() { return fillMultiplier; },
+    getSpectatorZoom: () => (activeViewpointId === null ? null : lastZoom),
+    setSpectatorZoom(level) {
+      manualZoom = Number.isFinite(level) ? clamp(level, 0, 1) : null;
+    },
     get panYaw() { return panYaw; },
     get panPitch() { return panPitch; },
     setMode,

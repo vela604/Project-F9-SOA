@@ -337,6 +337,72 @@ vec2 equirect(vec3 p) {
 }
 vec2 unwrap(vec2 g) { g.x -= floor(g.x + 0.5); return g; }
 
+// Cape Canaveral regional detail: (longitude + 81, latitude) in degrees.
+vec2 capeCoord(vec2 uv) { return vec2(uv.x * 360.0 - 99.0, (uv.y - 0.5) * 180.0); }
+float capeNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec4 h = fract(sin(vec4(0.0, 1.0, 57.0, 58.0) + dot(i, vec2(1.0, 57.0))) * 43758.5453);
+  return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+}
+float capeEast(float y) {
+  float x = 0.650;
+  if (y > 25.200) x = mix(0.650, 0.880, clamp((y - 25.200) / 0.600, 0.0, 1.0));
+  if (y > 25.800) x = mix(0.880, 0.960, clamp((y - 25.800) / 0.900, 0.0, 1.0));
+  if (y > 26.700) x = mix(0.960, 0.830, clamp((y - 26.700) / 0.500, 0.0, 1.0));
+  if (y > 27.200) x = mix(0.830, 0.550, clamp((y - 27.200) / 0.660, 0.0, 1.0));
+  if (y > 27.860) x = mix(0.550, 0.410, clamp((y - 27.860) / 0.340, 0.0, 1.0));
+  if (y > 28.200) x = mix(0.410, 0.410, clamp((y - 28.200) / 0.200, 0.0, 1.0));
+  if (y > 28.400) x = mix(0.410, 0.473, clamp((y - 28.400) / 0.055, 0.0, 1.0));
+  if (y > 28.455) x = mix(0.473, 0.465, clamp((y - 28.455) / 0.035, 0.0, 1.0));
+  if (y > 28.490) x = mix(0.465, 0.434, clamp((y - 28.490) / 0.070, 0.0, 1.0));
+  if (y > 28.560) x = mix(0.434, 0.405, clamp((y - 28.560) / 0.050, 0.0, 1.0));
+  if (y > 28.610) x = mix(0.405, 0.345, clamp((y - 28.610) / 0.090, 0.0, 1.0));
+  if (y > 28.700) x = mix(0.345, -0.020, clamp((y - 28.700) / 0.500, 0.0, 1.0));
+  if (y > 29.200) x = mix(-0.020, -0.290, clamp((y - 29.200) / 0.700, 0.0, 1.0));
+  if (y > 29.900) x = mix(-0.290, -0.430, clamp((y - 29.900) / 0.800, 0.0, 1.0));
+  if (y > 30.700) x = mix(-0.430, -0.250, clamp((y - 30.700) / 0.800, 0.0, 1.0));
+  return x;
+}
+float capeWest(float y) {
+  float x = -0.100;
+  if (y > 25.200) x = mix(-0.100, -0.750, clamp((y - 25.200) / 0.800, 0.0, 1.0));
+  if (y > 26.000) x = mix(-0.750, -1.250, clamp((y - 26.000) / 0.700, 0.0, 1.0));
+  if (y > 26.700) x = mix(-1.250, -1.800, clamp((y - 26.700) / 1.100, 0.0, 1.0));
+  if (y > 27.800) x = mix(-1.800, -1.700, clamp((y - 27.800) / 1.100, 0.0, 1.0));
+  if (y > 28.900) x = mix(-1.700, -2.600, clamp((y - 28.900) / 0.800, 0.0, 1.0));
+  if (y > 29.700) x = mix(-2.600, -3.200, clamp((y - 29.700) / 0.400, 0.0, 1.0));
+  if (y > 30.100) x = mix(-3.200, -5.000, clamp((y - 30.100) / 0.300, 0.0, 1.0));
+  return x;
+}
+// rgb = albedo, a = water. fw = pixel footprint in degrees.
+vec4 capeSurface(vec2 c, float fw, vec3 base, float baseWater) {
+  float weight = smoothstep(25.3, 26.0, c.y) * (1.0 - smoothstep(30.3, 30.9, c.y))
+    * smoothstep(-4.5, -3.0, c.x) * (1.0 - smoothstep(1.6, 3.0, c.x));
+  if (weight <= 0.0) return vec4(base, baseWater);
+  float aa = max(fw, 0.0004);
+  float n1 = capeNoise(c * 14.0), n2 = capeNoise(c * 90.0), n3 = capeNoise(c * 700.0);
+  float detail = 1.0 - smoothstep(0.0005, 0.004, fw);
+  float wobble = (n2 - 0.5) * 0.004;
+  float coast = capeEast(c.y) + wobble;
+  float dEast = coast - c.x;
+  float land = smoothstep(-aa, aa, min(dEast, c.x - capeWest(c.y) - wobble));
+  float banana = (1.0 - smoothstep(0.008 - aa, 0.008 + aa, abs(dEast - 0.04 - wobble)))
+    * smoothstep(28.2, 28.3, c.y) * (1.0 - smoothstep(28.58, 28.64, c.y));
+  float indian = (1.0 - smoothstep(0.012 - aa, 0.012 + aa, abs(dEast - 0.15 - (n1 - 0.5) * 0.02)))
+    * smoothstep(27.7, 27.9, c.y) * (1.0 - smoothstep(28.72, 28.8, c.y));
+  float lagoon = max(banana, indian) * min(1.0, 0.012 / aa);
+  land *= 1.0 - lagoon;
+  vec3 ground = mix(vec3(0.045, 0.072, 0.028), vec3(0.135, 0.125, 0.070), smoothstep(0.35, 0.8, n1 * 0.6 + n2 * 0.4));
+  ground *= 1.0 + (n3 - 0.5) * 0.5 * detail;
+  float beach = (1.0 - smoothstep(0.0012, 0.0012 + aa * 2.0, dEast)) * step(0.0, dEast) * min(1.0, 0.002 / aa);
+  ground = mix(ground, vec3(0.42, 0.34, 0.21), beach);
+  vec3 sea = mix(vec3(0.030, 0.105, 0.115), vec3(0.010, 0.040, 0.095), smoothstep(0.0, 0.25, -dEast));
+  float surf = (1.0 - smoothstep(0.0006, 0.0006 + aa, abs(dEast + 0.0012))) * min(1.0, 0.001 / aa) * n3;
+  sea = mix(sea, vec3(0.35, 0.40, 0.40), surf);
+  return vec4(mix(base, mix(sea, ground, land), weight), mix(baseWater, 1.0 - land, weight));
+}
+
 float cloudAlpha(vec2 uv, vec2 gx, vec2 gy, vec3 p) {
   float a = textureGrad(uCloudMap, vec2(fract(uv.x + uCloudOffset), uv.y), gx, gy).a * uHasCloudMap * 0.78;
 #ifdef ATMO_CLOUD_DETAIL
@@ -344,6 +410,8 @@ float cloudAlpha(vec2 uv, vec2 gx, vec2 gy, vec3 p) {
   float n = sin(q.x + 2.0 * sin(q.y)) * sin(q.y + 2.0 * sin(q.z)) * sin(q.z + 2.0 * sin(q.x));
   a *= clamp(1.0 + 0.35 * n, 0.0, 1.25);
 #endif
+  vec2 away = (capeCoord(uv) - vec2(0.4, 28.5)) * vec2(0.88, 1.0);
+  a *= smoothstep(2.0, 9.0, length(away));
   return clamp(a, 0.0, 1.0);
 }
 
@@ -412,6 +480,10 @@ void main() {
     vec3 n = normalize(vec3(p.x, p.y * uYScale, p.z));
     float muS = dot(n, uSunDir);
     vec3 albedo = mix(vec3(0.02, 0.07, 0.16), textureGrad(uDayMap, uv, gx, gy).rgb, uHasDayMap);
+    float baseWater = smoothstep(0.0, 0.04, albedo.b - max(albedo.r, albedo.g * 0.9));
+    float fw = max(length(gx * vec2(360.0, 180.0)), length(gy * vec2(360.0, 180.0)));
+    vec4 cape = capeSurface(capeCoord(uv), fw, albedo, baseWater);
+    albedo = cape.rgb;
     float shadow = 1.0;
 #ifdef ATMO_CLOUD_SHADOW
     vec3 ss = vec3(uSunDir.x, uSunDir.y * uYScale, uSunDir.z);
@@ -424,8 +496,8 @@ void main() {
     vec3 sunCol = sunT(RG + 0.001, muS) * uSunE * shadow;
     color = albedo / ATMO_PI * (sunCol * max(muS, 0.0) + irradianceAt(RG + 0.001, muS) * uSunE);
 
-    // No water mask texture: treat blue-dominant albedo as ocean.
-    float water = smoothstep(0.0, 0.04, albedo.b - max(albedo.r, albedo.g * 0.9));
+    // Water: Cape coastline mask, else blue-dominant albedo.
+    float water = cape.a;
     vec3 nw = n;
 #ifdef ATMO_WAVES
     vec2 w = mod(uWaveOriginM + vec2(dot(d, uEast), dot(d, uNorth)) * t, 256.0) * (2.0 * ATMO_PI / 256.0);

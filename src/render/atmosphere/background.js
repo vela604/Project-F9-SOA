@@ -157,6 +157,7 @@ export function createAtmosphereBackground(THREE, { luts, tier = 'medium', textu
 
     if (sunDir) setDir(uniforms.uSunDir.value, sunDir);
     if (up) setDir(uniforms.uUp.value, up);
+    if (ellip.altM > 50e3 && camFromEarthCenterM) setDir(uniforms.uUp.value, camFromEarthCenterM);
     // East is polar axis cross up; at a pole any horizontal axis will do.
     const u = uniforms.uUp.value;
     const h = Math.hypot(u.x, u.z);

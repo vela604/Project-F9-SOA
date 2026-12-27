@@ -324,29 +324,35 @@ function createCoastalTerrainTexture(THREE) {
   c.height = 512;
   const ctx = c.getContext?.('2d');
   if (!ctx) return null;
-  ctx.fillStyle = '#47573e';
+  ctx.fillStyle = '#48533a';
   ctx.fillRect(0, 0, 512, 512);
   let s = 4242;
-  for (let i = 0; i < 18000; i += 1) {
+  const rand = () => {
     s = (s * 1664525 + 1013904223) >>> 0;
-    const x = s & 511;
-    s = (s * 1664525 + 1013904223) >>> 0;
-    const y = s & 511;
-    const pick = s & 7;
-    ctx.fillStyle = pick === 0
-      ? 'rgba(136, 128, 102, 0.28)'
-      : pick < 3
-        ? 'rgba(56, 72, 45, 0.30)'
-        : 'rgba(84, 100, 68, 0.24)';
-    ctx.fillRect(x, y, 3, 3);
+    return s / 4294967296;
+  };
+  const tones = ['62,78,44', '104,100,68', '52,66,38', '138,124,90'];
+  for (let i = 0; i < 9000; i += 1) {
+    const size = 2 + rand() * (i < 300 ? 26 : 5);
+    ctx.fillStyle = `rgba(${tones[Math.floor(rand() * tones.length)]}, ${0.15 + rand() * 0.3})`;
+    ctx.fillRect(rand() * 512, rand() * 512, size, size * (0.5 + rand()));
+  }
+  // Access road and concrete apron (canvas spans 2 * PAD_RADIUS_M).
+  ctx.fillStyle = '#77746b';
+  ctx.fillRect(0, 253, 256, 6);
+  ctx.fillStyle = '#8f8c83';
+  ctx.fillRect(232, 232, 48, 48);
+  if (ctx.createRadialGradient) {
+    const fade = ctx.createRadialGradient(256, 256, 70, 256, 256, 254);
+    fade.addColorStop(0, 'rgba(0,0,0,1)');
+    fade.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.globalCompositeOperation = 'source-over';
   }
   const tex = new THREE.CanvasTexture(c);
   if (THREE.SRGBColorSpace !== undefined) tex.colorSpace = THREE.SRGBColorSpace;
-  if (THREE.RepeatWrapping !== undefined) {
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat?.set?.(14, 14);
-  }
   tex.needsUpdate = true;
   return tex;
 }
@@ -583,6 +589,7 @@ export function createEarthSky({
   const padMaterial = new THREE.MeshStandardMaterial({
     color: terrainTex ? 0xffffff : 0x4c5b42,
     map: terrainTex ?? null,
+    transparent: Boolean(terrainTex),
     roughness: 0.92,
     metalness: 0.04,
   });
@@ -590,6 +597,7 @@ export function createEarthSky({
   if (padGeometry.rotateX) padGeometry.rotateX(-Math.PI / 2);
   const pad = new THREE.Mesh(padGeometry, padMaterial);
   pad.name = 'pad-marker';
+  pad.renderOrder = -60;
   pad.position.y = -0.35;
   pad.receiveShadow = q.shadows;
   groundGroup.add(pad);

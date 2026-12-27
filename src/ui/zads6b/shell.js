@@ -174,7 +174,32 @@ export function mountFlightShell({
     },
   });
 
+  const zoomBox = el(host, 'div', { class: 'z6b-zoom' });
+  const zoomDist = el(host, 'span', { class: 'z6b-zoom-dist' });
+  const zoomInput = el(host, 'input', { class: 'z6b-zoom-range', type: 'range', 'aria-label': 'Spectator zoom' });
+  zoomInput.setAttribute?.('min', '0');
+  zoomInput.setAttribute?.('max', '1000');
+  const zoomAuto = el(host, 'button', { class: 'z6b-zoom-auto', type: 'button', text: 'AUTO' });
+  zoomInput.addEventListener?.('input', () => {
+    renderEngine?.cameraRig?.setSpectatorZoom?.(Number(zoomInput.value) / 1000);
+  });
+  zoomAuto.addEventListener?.('click', () => renderEngine?.cameraRig?.setSpectatorZoom?.(null));
+  zoomBox.append(zoomDist, zoomInput, zoomAuto);
+  zoomBox.hidden = true;
+
+  function refreshZoom() {
+    const zoom = renderEngine?.cameraRig?.getSpectatorZoom?.() ?? null;
+    zoomBox.hidden = !zoom;
+    if (!zoom) return;
+    const m = zoom.distanceM;
+    const label = m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+    if (zoomDist.textContent !== label) zoomDist.textContent = label;
+    zoomInput.value = String(Math.round(zoom.level * 1000));
+    zoomAuto.setAttribute?.('aria-pressed', String(zoom.auto));
+  }
+
   shellEl.append(
+    zoomBox,
     topbar,
     compass.element,
     rosterWidget.element,
@@ -383,6 +408,7 @@ export function mountFlightShell({
       ? cameraHeading
       : (model?.headingDeg ?? 0);
     compass.update(heading);
+    refreshZoom();
 
     const stickId = store.getState().stickId;
     if (!renderEngine || typeof renderEngine.projectBodyToScreen !== 'function' || !stickId) {

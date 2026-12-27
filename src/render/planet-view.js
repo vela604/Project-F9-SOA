@@ -12,6 +12,7 @@
  * namespace by injection (zero top-level `three` import).
  */
 
+import * as quat from '../math/quat.js';
 import { VIEW_MODES } from './cameras.js';
 import { computeOsculatingOrbit, sampleOsculatingOrbit } from './orbit-math.js';
 
@@ -110,7 +111,11 @@ export function createPlanetView({
 
   // Lightweight planet-view spacecraft blips: one glowing sphere per live body so orbital flight
   // stays legible even when the heavy local vehicle meshes are culled.
-  const bodyMarkerGeometry = new THREE.SphereGeometry(1, 12, 8);
+  const bodyMarkerGeometry = typeof THREE.ConeGeometry === 'function'
+    ? new THREE.ConeGeometry(0.6, 2.2, 16)
+    : new THREE.SphereGeometry(1, 12, 8);
+  bodyMarkerGeometry.translate?.(0, 1.1, 0); // base sits on the vehicle, tip along the nose
+  const _nose = [0, 0, 0];
   const bodyMarkerMaterials = {
     focus: new THREE.MeshBasicMaterial({ color: COLOR_BLIP_FOCUS }),
     booster: new THREE.MeshBasicMaterial({ color: COLOR_BLIP_BOOSTER }),
@@ -228,7 +233,7 @@ export function createPlanetView({
 
   function updateBodyMarkers(sim, focusBody, origin, cameraDistance) {
     const focusId = focusBody?.id ?? null;
-    const scale = Math.max(12000, (Number.isFinite(cameraDistance) ? cameraDistance : 0) * 0.014);
+    const scale = Math.max(4, (Number.isFinite(cameraDistance) ? cameraDistance : 0) * 0.018);
     for (const body of sim.state.bodies.values()) {
       const role = roleFor(body.id, focusId);
       let entry = bodyMarkers.get(body.id);
@@ -246,6 +251,13 @@ export function createPlanetView({
       origin.eciToRenderPos(_scratch, body.r);
       entry.mesh.position.set(_scratch[0], _scratch[1], _scratch[2]);
       entry.mesh.scale?.set?.(scale, scale, scale);
+      if (body.q && entry.mesh.quaternion?.setFromUnitVectors) {
+        quat.rotate(_nose, body.q, [0, 0, 1]);
+        origin.eciDirToRenderDir(_nose, _nose);
+        entry.mesh.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0), new THREE.Vector3(_nose[0], _nose[1], _nose[2]).normalize(),
+        );
+      }
       entry.mesh.visible = viewMode === 'planet';
     }
     for (const bodyId of [...bodyMarkers.keys()]) {

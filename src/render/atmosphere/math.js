@@ -102,7 +102,7 @@ export function sunAt(altM, muS, sunE = P.SUN_IRRADIANCE_HDR,
 
 export function targetExposure(eDirectGround, eSky) {
   const e = Math.max(finite(eDirectGround, 0), 0) + Math.max(finite(eSky, 0), 0);
-  return clamp(6.3 / (e + 0.15), 0.6, 8);
+  return clamp(4.2 / (e + 0.15), 0.6, 8);
 }
 
 export function smoothExposure(current, target, dtS, tauS = 1.5) {

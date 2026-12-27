@@ -257,6 +257,8 @@ export function createScenario(id, options = {}) {
   switch (id) {
     case 'pad-ready':
       siteId = opts.siteId ?? 'launch-f9-fl';
+      if (String(vehicleId).startsWith('fh') && siteId === 'launch-f9-fl'
+        && (!sites?.has || sites.has('launch-fh-fl'))) siteId = 'launch-fh-fl';
       padHold = true;
       break;
     case 'mid-ascent':

@@ -68,8 +68,8 @@ export function computePlumeFlow({ throttle = 1, paPa = P0, preset: p = ENGINE_P
   const theta = clamp(prandtlMeyer(Mj, g) - prandtlMeyer(Me, g), 0, 1.0);
   const tanTheta = Math.tan(theta);
   const vac = 1 - Math.min(pa / P0, 1);
-  const len = re * (45 + 75 * vac);
-  const spread = 0.02 + 0.08 * vac;
+  const len = re * (110 + 40 * vac);
+  const spread = 0.045 + 0.075 * vac;
   const expK = Math.max(tanTheta, 0.15) / Math.max(Math.abs(rj - re), 1e-3);
   const endR = re + (rj - re) * (1 - Math.exp(-len * expK)) + spread * len;
   const boundR = 1.4 * Math.max(endR, rj, re) + re;

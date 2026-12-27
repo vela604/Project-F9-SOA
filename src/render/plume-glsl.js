@@ -139,12 +139,15 @@ void main() {
     t += dt;
     float x = max(p.x, 0.0);
     float r = jetRadius(x);
-    float fade = 1.0 - smoothstep(0.55, 1.0, x / max(uLen, 1e-3));
+    float along = x / max(uLen, 1e-3);
+    float fade = 1.0 - smoothstep(0.45, 1.0, along);
     vec2 nz = nearest(p.yz);
     float u = nz.x / r;
     float turb = noise(vec3((x - mod(uTimeS, 64.0) * 90.0) / (2.0 * re), p.yz / re));
     float edge = u + (turb - 0.5) * 0.7 * smoothstep(0.0, 8.0 * re, x);
-    float tube = min(re * re / (r * r), 4.0);
+    float dense = clamp(uAB / 0.88, 0.0, 1.0);
+    float falloff = mix(2.0, 1.2, dense);
+    float tube = min(pow(re / r, falloff), 4.0);
     float body = (1.0 - smoothstep(0.6, 1.25, edge)) * tube * nz.y;
     float core = exp(-3.0 * u * u) * (1.0 - smoothstep(0.0, max(uAB, 0.05) * uLen, x)) * tube * nz.y;
     float shock = u < 0.85 ? diamonds(x, nz.x, uSM, uL) * uShock * uAB * nz.y : 0.0;
@@ -156,12 +159,13 @@ void main() {
       float R = max(uClusterR + r, 1e-3);
       float v = length(p.yz) / R;
       float md = (1.0 - smoothstep(0.6, 1.2, v + (turb - 0.5) * 0.5))
-        * min(uActiveCount * re * re / (R * R), 4.0) * uThrAvg;
-      emit = mix(emit, mix(uShearRgb, uCoreRgb, exp(-4.0 * v * v)) * md * 0.7, m);
+        * min(uActiveCount * pow(re / R, falloff), 4.0) * uThrAvg;
+      emit = mix(emit, mix(uShearRgb, uCoreRgb, exp(-2.5 * v * v)) * md * (0.45 + 0.35 * turb), m);
       dens = mix(dens, md, m);
     }
     float flash = uTeaTeb * (1.0 - smoothstep(0.0, 2.5 * re, x)) * (1.0 - smoothstep(0.8, 1.6, u)) * step(0.0, nz.y - 1e-4);
     emit += vec3(0.25, 3.0, 0.45) * flash;
+    emit *= mix(vec3(1.0), vec3(1.0, 0.7, 0.45), smoothstep(0.2, 0.85, along) * dense);
     float ds = dt / re;
     col += trans * emit * fade * ds * 0.35;
     trans *= exp(-max(uSootExt * dens * fade * ds, 0.0));

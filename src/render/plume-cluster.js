@@ -147,7 +147,7 @@ export function createPlumeCluster(THREE, {
     mesh.renderOrder = 10;
     mesh.visible = visible;
     group.add(mesh);
-    uniforms.uGain.value = tierName === 'low' ? 1 : 3;
+    uniforms.uGain.value = tierName === 'low' ? 1 : 3.2;
     uniforms.uOutputSrgb.value = tierName === 'low' ? 1 : 0;
     builtTier = tierName;
   }
@@ -240,6 +240,8 @@ export function createPlumeCluster(THREE, {
     uniforms.uAtmoT.value.set(atmoTransmittance[0], atmoTransmittance[1], atmoTransmittance[2]);
     uniforms.uLogFar.value = Math.log2(cameraFar + 1);
     uniforms.uExposure.value = exposure;
+    uniforms.uGain.value = (tierName === 'low' ? 1 : 3.2)
+      * Math.min(1.3, Math.max(0.35, 0.87 / Math.max(exposure, 1e-3)));
 
     const steps = adaptiveStepCount(CINEMATIC_FX_TIERS[tierName].raymarchSteps, screenCoverage, frameMs);
     uniforms.uStepCount.value = steps;
