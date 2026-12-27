@@ -148,16 +148,20 @@
       return { ...status, userMuted, muted: Boolean(userMuted || status.muted) };
     }
 
-    const onFirstPointerDown = (event) => {
+    // Autoplay unlock. A touch `pointerdown` is not a user activation (`pointerup`, `touchend` and
+    // `click` are), so listen for all of them, in capture phase, and keep listening: unlock() is
+    // retried until the context really runs, and again if the OS interrupts it later.
+    const onUserGesture = (event) => {
       const target = event?.target;
       if (target && typeof target.closest === 'function' && target.closest('.z6b-audio-btn')) return;
-      window.removeEventListener?.('pointerdown', onFirstPointerDown);
-      if (!userMuted) Promise.resolve(audioEngine.unlock()).catch(() => {});
+      if (userMuted || audioEngine.getStatus().unlocked) return;
+      Promise.resolve(audioEngine.unlock()).catch(() => {});
     };
-    window.addEventListener('pointerdown', onFirstPointerDown, { passive: true });
+    for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) {
+      window.addEventListener(type, onUserGesture, { capture: true, passive: true });
+    }
 
     async function onAudioToggle() {
-      window.removeEventListener?.('pointerdown', onFirstPointerDown);
       const status = audioEngine.getStatus();
       if (userMuted) {
         userMuted = false;

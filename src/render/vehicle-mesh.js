@@ -14,6 +14,7 @@
  */
 
 import { rootPositionEci } from '../sim/state.js';
+import { addRenderInterp } from './interp.js';
 import { createHullTextures, createCarbonWeaveTextures } from './textures.js';
 import { ENGINE_VISUAL_SPEC, FAIRING_SPEC, GRID_FIN_SPEC, INTERSTAGE_SPEC, LANDING_LEG_SPEC, TANK_ROLE_THRESHOLDS } from '../config/hardware-specs.js';
 
@@ -1290,7 +1291,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
     return shadowsEnabled;
   }
 
-  function sync(sim, session, origin) {
+  function sync(sim, session, origin, interpAccS = 0) {
     if (!sim?.state?.bodies) throw new TypeError('vehicleManager.sync: pass a simulation');
     if (!origin?.eciToRenderPos) throw new TypeError('vehicleManager.sync: pass a floating origin');
 
@@ -1315,6 +1316,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
         _root[1] = body.r[1];
         _root[2] = body.r[2];
       }
+      addRenderInterp(_root, body, interpAccS);
       origin.eciToRenderPos(_position, _root);
       rig.group.position.set(_position[0], _position[1], _position[2]);
       origin.eciQuatToRenderQuat(_quaternion, body.q);

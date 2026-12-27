@@ -700,6 +700,12 @@ test('ZADS-6B deck: tabs, Systems bars, quality/camera selectors, actuators, sce
 
   // Vehicle tab actuator routes through port.send with inline QUEUED -> ACCEPTED ack.
   tabButtons.find((btn) => btn.dataset.tab === 'vehicle').click();
+  assert.equal(deck.triggerActuator('clamps'), null, 'no release without thrust');
+  for (const engine of port.telemetry().hardware.engines) {
+    if (engine.stage !== 's2') port.send({ type: 'engine.ignite', engineId: engine.id, throttle: 1 });
+  }
+  for (let tick = 0; tick < 400; tick += 1) port.stepOnce();
+  deck.update(null, port.telemetry(), 1000);
   assert.equal(deck.triggerActuator('clamps').type, 'clamp.release');
   const clampBtn = deck.element.querySelectorAll('.z6b-act-btn').find((btn) => btn.dataset.actuator === 'clamps');
   assert.equal(clampBtn.classList.contains('is-queued'), true);

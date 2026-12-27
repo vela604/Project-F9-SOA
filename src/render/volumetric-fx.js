@@ -17,6 +17,7 @@ import {
   eciToSite,
 } from '../frames/frames.js';
 import { rootPositionEci } from '../sim/state.js';
+import { addRenderInterp } from './interp.js';
 import { pressureAt } from '../world/atmosphere-us76.js';
 import { createPlumeCluster, CLUSTER_RING_LAYOUTS } from './plume-cluster.js';
 import { createGroundFx } from './ground-fx.js';
@@ -466,6 +467,7 @@ export function createVolumetricFx({
       record.rootEci[1] = body.r[1];
       record.rootEci[2] = body.r[2];
     }
+    addRenderInterp(record.rootEci, body, alpha / SIM_HZ);
     origin.eciToRenderPos(record.rootRender, record.rootEci);
     try {
       origin.eciQuatToRenderQuat(record.qRender, body.q);

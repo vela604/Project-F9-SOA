@@ -42,6 +42,8 @@ function isTypingTarget(target) {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable === true;
 }
 
+const FRAME_STALE_MS = 150;
+
 export function mountFlightShell({
   root,
   port,
@@ -340,7 +342,11 @@ export function mountFlightShell({
     return model;
   }
 
+  let lastRefreshMs = 0;
+  let lastRefreshEpoch = null;
+
   function refreshTelemetry(nowMs = Date.now()) {
+    lastRefreshMs = Date.now();
     const snapshot = port.telemetry();
     return processSnapshot(snapshot, nowMs);
   }
@@ -462,7 +468,14 @@ export function mountFlightShell({
   // ── Boot ─────────────────────────────────────────────────────────────
   processSnapshot(initialTelemetry, Date.now());
   applyDensityMode(store.getState().density);
-  const unsubscribePort = port.subscribe(() => { refreshTelemetry(); });
+  // 'frame' fires every rendered frame; the page's 10 Hz clock owns those. This is only a
+  // fallback for hosts without one. Every other event (and a topology change) refreshes at once.
+  const unsubscribePort = port.subscribe((event) => {
+    const sameTopology = event?.epoch === lastRefreshEpoch;
+    lastRefreshEpoch = event?.epoch ?? null;
+    if (event?.reason === 'frame' && sameTopology && Date.now() - lastRefreshMs < FRAME_STALE_MS) return;
+    refreshTelemetry();
+  });
   updateFrame();
 
   function dispose() {

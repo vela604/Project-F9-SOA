@@ -144,7 +144,10 @@ export function createDeckWidget(doc, {
       text: label,
       dataset: { tab: id },
     });
-    btn.addEventListener('click', () => selectTab(id));
+    btn.addEventListener('click', () => {
+      selectTab(id);
+      if (deckState === 'peek' || deckState === 'closed') setDeckState('half');
+    });
     tabRow.append(btn);
     tabRefs.set(id, btn);
   }
@@ -564,9 +567,20 @@ export function createDeckWidget(doc, {
     actuatorRow.replaceChildren(...nodes);
   }
 
+  /** Clamps may only let go of a vehicle whose engines are actually producing thrust. */
+  function clampsBlocked(telemetry) {
+    const engines = telemetry?.hardware?.engines;
+    if (!telemetry?.status?.clampsEngaged || !Array.isArray(engines) || engines.length === 0) return false;
+    return !engines.some((engine) => engine?.state === 'running');
+  }
+
   function triggerActuator(id) {
     if (!ACTUATOR_CHOICES.includes(id)) return null;
     const telemetry = lastTelemetry ?? {};
+    if (id === 'clamps' && clampsBlocked(telemetry)) {
+      setStatus('Ignite engines before releasing clamps');
+      return null;
+    }
     let cmd = null;
     if (id === 'clamps') cmd = { type: 'clamp.release' };
     else if (id === 'legs') cmd = { type: 'legs.deploy', deploy: true };
@@ -624,6 +638,12 @@ export function createDeckWidget(doc, {
         ref.reason.classList.add('hidden');
         ref.reason.dataset.reason = '';
         btn.dataset.ackReason = '';
+      }
+      if (id === 'clamps') {
+        const blocked = clampsBlocked(lastTelemetry);
+        ref.btn.disabled = blocked;
+        ref.btn.classList.toggle('is-disabled', blocked);
+        setText(ref.label, blocked ? 'CLAMPS · NO THRUST' : (ACTUATOR_LABELS.clamps ?? 'CLAMPS'));
       }
     }
   }
@@ -691,8 +711,11 @@ export function createDeckWidget(doc, {
   }
 
   // ── Log feed ─────────────────────────────────────────────────────────
+  let lastFeed = null;
+
   function clearFeed() {
     feedRows.length = 0;
+    lastFeed = null;
     seenAckSeqs.clear();
     seenEventKeys.clear();
     logList.replaceChildren();
@@ -705,6 +728,12 @@ export function createDeckWidget(doc, {
   }
 
   function appendFeedRow(entry) {
+    // A burst (one command per engine, held roll pulses) collapses into one counted row.
+    if (lastFeed && lastFeed.group === entry.group && feedRows[feedRows.length - 1] === lastFeed.row) {
+      lastFeed.count += 1;
+      setText(lastFeed.row, `${entry.text} ×${lastFeed.count}`);
+      return;
+    }
     const row = el(host, 'div', {
       class: `z6b-log-row z6b-log-${entry.kind}`,
       text: entry.text,
@@ -712,6 +741,7 @@ export function createDeckWidget(doc, {
     });
     logList.append(row);
     feedRows.push(row);
+    lastFeed = { group: entry.group, row, count: 1 };
     while (feedRows.length > MAX_LOG_ROWS) {
       const oldest = feedRows.shift();
       oldest.remove?.();
@@ -725,6 +755,7 @@ export function createDeckWidget(doc, {
     if (Array.isArray(events)) {
       for (const event of events) {
         if (!event || typeof event.type !== 'string') continue;
+        if (event.severity === 'debug') continue; // RCS duty / engine chatter, not mission events
         const tick = isFiniteNumber(event.tick) ? event.tick : 0;
         const key = `${tick}:${event.type}:${String(event.message ?? '')}:${String(event.data?.partId ?? '')}`;
         if (seenEventKeys.has(key)) continue;
@@ -733,6 +764,7 @@ export function createDeckWidget(doc, {
         const when = time === null ? `t${tick}` : formatMet(time);
         additions.push({
           kind: 'event',
+          group: `event:${event.type}:${String(event.message ?? '')}`,
           tick,
           text: `${when} · ${event.type} · ${String(event.message ?? event.type)}`,
         });
@@ -753,6 +785,7 @@ export function createDeckWidget(doc, {
         const blocked = ack.blockedReason ? ` · ${String(ack.blockedReason)}` : '';
         additions.push({
           kind: 'ack',
+          group: `ack:${String(ack.type ?? 'command')}:${verdict}${reason}${blocked}`,
           tick,
           text: `#${seq ?? '—'} · ${String(ack.type ?? 'command')} · ${verdict}${reason}${blocked}`,
         });

@@ -16,9 +16,10 @@
 import { EARTH } from '../config/constants.js';
 import { INTERSTAGE_SPEC } from '../config/hardware-specs.js';
 import { DEG } from '../config/units.js';
-import { earthRotationAngle, siteEciPosition, siteToEci } from '../frames/frames.js';
+import { earthRotationAngle, ecefToGeodetic, siteEciPosition, siteToEci } from '../frames/frames.js';
 import * as quat from '../math/quat.js';
 import { rootPositionEci } from '../sim/state.js';
+import { addRenderInterp } from './interp.js';
 import {
   resolveViewpoints,
   checkHorizonVisibility,
@@ -58,6 +59,11 @@ const SPECTATOR_FILL_MAX = 2.5;
 const SPECTATOR_PAN_LIMIT_RAD = 0.25;
 const SPECTATOR_PAN_DECAY_S = 0.5;
 const SPECTATOR_OPERATOR_TAU_S = 0.25;
+const SPECTATOR_PAN_FOV_FRACTION = 0.4; // pan can never push the target out of the frame
+const GROUND_CLEARANCE_M = 2;
+const SITE_GROUND_RADIUS_M = 2000; //      within this range the camera floor is the site altitude
+const MAX_ORBIT_PITCH_RAD = 1.45;
+const FALLBACK_VIEW_HEIGHT_PX = 800;
 
 const clamp = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
 const finiteOr = (x, fallback) => (Number.isFinite(x) ? x : fallback);
@@ -391,6 +397,45 @@ export function createCameraRig({
     normalize(_north, _north);
   }
 
+  let groundTheta = 0;
+  let minOrbitPitch = -MAX_ORBIT_PITCH_RAD;
+
+  // Render position -> ECI. Geodetic altitude is unchanged by Earth's z rotation.
+  function renderToEci(p) {
+    const o = origin.origin;
+    return [o[0] + p[0], o[1] - p[2], o[2] + p[1]];
+  }
+
+  /** Lowest allowed camera altitude: just above the pad / landing zone nearby, else sea level. */
+  function floorAltM(eci) {
+    let ground = 0;
+    for (const site of groundSiteCandidates(sites)) {
+      const at = siteEciPosition([0, 0, 0], site.frame, groundTheta);
+      if (Math.hypot(at[0] - eci[0], at[1] - eci[1], at[2] - eci[2]) < SITE_GROUND_RADIUS_M) {
+        ground = Math.max(ground, finiteOr(site.frame.alt, 0));
+      }
+    }
+    return ground + GROUND_CLEARANCE_M;
+  }
+
+  /** Lift `position` (render space, mutated) to the floor. Returns true if it moved. */
+  function liftAboveGround(position) {
+    const eci = renderToEci(position);
+    if (!(Math.hypot(eci[0], eci[1], eci[2]) > EARTH.b * 0.5)) return false;
+    const lift = floorAltM(eci) - ecefToGeodetic([0, 0, 0], eci)[2];
+    if (!(lift > 0)) return false;
+    const up = origin.localUpRender([0, 0, 0], eci, groundTheta);
+    for (let i = 0; i < 3; i += 1) position[i] += up[i] * lift;
+    return true;
+  }
+
+  function keepOrbitAboveGround() {
+    const p = [camera.position.x, camera.position.y, camera.position.z];
+    if (!liftAboveGround(p)) return;
+    camera.position.set(p[0], p[1], p[2]);
+    lookAtTarget();
+  }
+
   /** Orbit the target in the local horizon frame (chase/cinematic/booster-follow). */
   function localOrbit(target, distanceM, yawRad, pitchRad) {
     buildHorizon();
@@ -405,6 +450,14 @@ export function createCameraRig({
     );
     setUp(_up);
     lookAtTarget();
+    // Remember where the drag must stop, so pitch does not wind up below the ground.
+    const eci = renderToEci(target);
+    if (Math.hypot(eci[0], eci[1], eci[2]) > EARTH.b * 0.5) {
+      const drop = floorAltM(eci) - ecefToGeodetic([0, 0, 0], eci)[2];
+      minOrbitPitch = Math.asin(clamp(drop / distanceM, -1, Math.sin(MAX_ORBIT_PITCH_RAD)));
+      minOrbitPitch = Math.max(minOrbitPitch, -MAX_ORBIT_PITCH_RAD);
+    }
+    keepOrbitAboveGround();
   }
 
   /** Inertial orbit around the target with render +Y (ECI +Z) up. */
@@ -417,6 +470,8 @@ export function createCameraRig({
     );
     camera.up?.set?.(0, 1, 0);
     lookAtTarget();
+    minOrbitPitch = -MAX_ORBIT_PITCH_RAD; // inertial pitch is not a local elevation
+    keepOrbitAboveGround();
   }
 
   function siteOrNull(id) {
@@ -495,16 +550,7 @@ export function createCameraRig({
       out[1] = body.r[1];
       out[2] = body.r[2];
     }
-    if (accS > 0 && body.v) {
-      const vx = body.v[0];
-      const vy = body.v[1];
-      const vz = body.v[2];
-      if (Number.isFinite(vx) && Number.isFinite(vy) && Number.isFinite(vz)) {
-        out[0] += vx * accS;
-        out[1] += vy * accS;
-        out[2] += vz * accS;
-      }
-    }
+    addRenderInterp(out, body, accS);
     return out;
   }
 
@@ -545,6 +591,15 @@ export function createCameraRig({
     return ONBOARD_OFFSET_BODY[2];
   }
 
+  /** Keep the operator's pan offset inside the current frame (both axes scale with FOV). */
+  function clampPan() {
+    const pitchLimit = Math.min(SPECTATOR_PAN_LIMIT_RAD,
+      SPECTATOR_PAN_FOV_FRACTION * finiteOr(camera.fov, 55) * DEG);
+    const yawLimit = Math.min(SPECTATOR_PAN_LIMIT_RAD, pitchLimit * Math.min(1, finiteOr(camera.aspect, 1)));
+    panPitch = clamp(panPitch, -pitchLimit, pitchLimit);
+    panYaw = clamp(panYaw, -yawLimit, yawLimit);
+  }
+
   function applyFreeView() {
     applyFov(55);
     if (!freeInitialized) {
@@ -553,6 +608,7 @@ export function createCameraRig({
       freePos[2] = camera.position.z;
       freeInitialized = true;
     }
+    liftAboveGround(freePos);
     camera.position.set(freePos[0], freePos[1], freePos[2]);
     const cosPitch = Math.cos(freePitch);
     camera.lookAt(
@@ -599,8 +655,10 @@ export function createCameraRig({
     const dz = _target[2] - camera.position.z;
     const distanceM = Math.max(Math.hypot(dx, dy, dz), 1e-3);
 
-    const targetAltM = Math.hypot(targetEci[0], targetEci[1], targetEci[2]) - EARTH.a;
-    const targetAltAboveCamGroundM = targetAltM - finiteOr(site?.frame?.alt, 0);
+    const targetAltM = ecefToGeodetic([0, 0, 0], targetEci)[2];
+    let targetAltAboveCamGroundM = targetAltM - finiteOr(site?.frame?.alt, 0);
+    // A target resting on the ground must not flip to "hidden" on sub-metre rounding.
+    if (targetAltAboveCamGroundM > -1) targetAltAboveCamGroundM = Math.max(0, targetAltAboveCamGroundM);
     const visibility = checkHorizonVisibility({
       camHeightM: finiteOr(vp.heightM, 0),
       targetAltAboveCamGroundM,
@@ -647,6 +705,7 @@ export function createCameraRig({
     }
     camera.near = computeTelephotoNearPlane(fovDeg, distanceM);
     applyFov(fovDeg);
+    clampPan(); // a narrower lens tightens the pan range
 
     const yawNow = Math.atan2(_spectatorDir[0], _spectatorDir[2]);
     const pitchNow = Math.asin(clamp(_spectatorDir[1], -1, 1));
@@ -783,6 +842,7 @@ export function createCameraRig({
     const theta = Number.isFinite(options.theta)
       ? options.theta
       : earthRotationAngle(sim.state.tick ?? 0, sim.state.theta0 ?? 0);
+    groundTheta = theta;
 
     if (focusSite) {
       lastTargetBodyId = null;
@@ -993,6 +1053,10 @@ export function createCameraRig({
       return Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
     };
 
+    // Look rotation per pixel: the picture follows the finger 1:1 at any zoom.
+    const lookRadPerPx = () => (finiteOr(camera.fov, 55) * DEG)
+      / (canvas.clientHeight > 0 ? canvas.clientHeight : FALLBACK_VIEW_HEIGHT_PX);
+
     const down = (event) => {
       const id = event.pointerId ?? 0;
       activePointers.set(id, { x: event.clientX ?? 0, y: event.clientY ?? 0 });
@@ -1026,16 +1090,17 @@ export function createCameraRig({
         return;
       }
       if (activeViewpointId !== null) {
-        panYaw = clamp(panYaw + dx * 0.006, -SPECTATOR_PAN_LIMIT_RAD, SPECTATOR_PAN_LIMIT_RAD);
-        panPitch = clamp(panPitch + dy * 0.006, -SPECTATOR_PAN_LIMIT_RAD, SPECTATOR_PAN_LIMIT_RAD);
+        panYaw += dx * lookRadPerPx();
+        panPitch += dy * lookRadPerPx();
+        clampPan();
         return;
       }
       if (mode === 'free') {
-        freeYaw += dx * 0.006;
-        freePitch = clamp(freePitch + dy * 0.006, -1.45, 1.45);
+        freeYaw += dx * lookRadPerPx();
+        freePitch = clamp(freePitch + dy * lookRadPerPx(), -MAX_ORBIT_PITCH_RAD, MAX_ORBIT_PITCH_RAD);
       } else {
         state.yaw += dx * 0.006;
-        state.pitch = clamp(state.pitch + dy * 0.006, -1.45, 1.45);
+        state.pitch = clamp(state.pitch + dy * 0.006, minOrbitPitch, MAX_ORBIT_PITCH_RAD);
       }
     };
     const up = (event) => {

@@ -705,6 +705,14 @@ button { font: inherit; color: inherit; }
 }
 
 @media (max-width: 420px) {
+  .z6b-status-pill { flex-direction: column; justify-content: center; gap: 0; padding: 4px 10px; min-width: 0; }
+  .z6b-shell .z6b-pitch-pill { display: none; }
+  .z6b-topbar { flex-wrap: wrap; }
+  .z6b-controls { margin-left: auto; }
+  /* The sound chip's text is ~160px wide: show only its icon here (aria-label keeps the words). */
+  .z6b-shell .z6b-audio-btn { width: var(--hit); padding: 0; font-size: 0; }
+  .z6b-shell .z6b-audio-btn::before { content: '🔇'; font-size: 18px; }
+  .z6b-shell .z6b-audio-btn[data-audio-state="live"]::before { content: '🔊'; }
   .z6b-hero-value { font-size: clamp(22px, 6.4vw, 28px); }
   .z6b-controls { gap: 4px; }
   .z6b-pause-btn,
@@ -1174,8 +1182,8 @@ button { font: inherit; color: inherit; }
   transition: height var(--move) var(--ease);
 }
 
-.z6b-deck[data-state="closed"] { height: 48px; }
-.z6b-deck[data-state="peek"] { height: 58px; }
+.z6b-deck[data-state="closed"] { height: 60px; }
+.z6b-deck[data-state="peek"] { height: 60px; }
 .z6b-deck[data-state="half"] { height: 44vh; }
 .z6b-deck[data-state="full"] { height: 72vh; }
 
@@ -1570,12 +1578,12 @@ button { font: inherit; color: inherit; }
     bottom: calc(max(8px, env(safe-area-inset-bottom)) + 188px);
   }
   .z6b-stick-wrap {
-    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 188px);
+    bottom: calc(max(8px, env(safe-area-inset-bottom)) + 236px);
   }
   .z6b-action-bar {
     bottom: calc(max(8px, env(safe-area-inset-bottom)) + 118px);
   }
-  .z6b-deck[data-state="peek"] { height: 58px; }
+  .z6b-deck[data-state="peek"] { height: 60px; }
 }
 
 @media (max-width: 420px) {
@@ -1615,7 +1623,7 @@ button { font: inherit; color: inherit; }
     width: min(200px, 34vw);
   }
   .z6b-timeline { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 64px); width: min(440px, 64vw); }
-  .z6b-deck[data-state="peek"] { height: 58px; }
+  .z6b-deck[data-state="peek"] { height: 60px; }
   .z6b-deck[data-state="half"] { height: 56vh; }
   .z6b-deck[data-state="full"] { height: 78vh; }
   .z6b-engineer-zone { top: calc(max(8px, env(safe-area-inset-top)) + 98px); max-height: calc(100vh - 210px); }
@@ -1638,4 +1646,34 @@ button { font: inherit; color: inherit; }
   }
   .z6b-deck { width: min(720px, calc(100vw - 40px)); }
   .z6b-timeline { width: min(680px, calc(100vw - 40px)); }
+}
+
+/* ── Deck open: CUT stays reachable, floating just above the deck ────── */
+
+.z6b-shell:has(.z6b-deck[data-state="half"]),
+.z6b-shell:has(.z6b-deck[data-state="full"]) { --deck-open-h: 44vh; }
+.z6b-shell:has(.z6b-deck[data-state="full"]) { --deck-open-h: 72vh; }
+
+.z6b-shell:has(.z6b-deck:is([data-state="half"], [data-state="full"])) .z6b-controls-zone { z-index: 61; }
+
+.z6b-shell:has(.z6b-deck:is([data-state="half"], [data-state="full"])) .z6b-controls-zone
+  :is(.z6b-throttle, .z6b-stick-wrap, .z6b-next-btn, .z6b-ack-reason[data-slot="next"]) { display: none; }
+
+.z6b-shell:has(.z6b-deck:is([data-state="half"], [data-state="full"])) .z6b-action-bar {
+  left: auto;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: calc(max(8px, env(safe-area-inset-bottom)) + var(--deck-open-h) + 8px);
+  transform: none;
+  width: 96px;
+  align-items: flex-end;
+}
+
+/* Landscape has no room above a tall deck: narrow the deck and put CUT beside it. */
+@media (max-height: 480px) and (orientation: landscape) {
+  .z6b-shell .z6b-deck:is([data-state="half"], [data-state="full"]) { width: min(620px, calc(100vw - 200px)); }
+  .z6b-shell:has(.z6b-deck:is([data-state="half"], [data-state="full"])) .z6b-action-bar {
+    right: max(8px, env(safe-area-inset-right));
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: 84px;
+  }
 }

@@ -24,7 +24,12 @@ const FALLBACK_RCS_THRUSTERS = Object.freeze([
   'c1-ccw', 'c1-cw', 'c2-ccw', 'c2-cw',
   'c3-ccw', 'c3-cw', 'c4-ccw', 'c4-cw',
 ]);
-const ROLL_THROTTLE_TICKS = 1;
+const ROLL_PULSE_TICKS = 10; // 125 ms of sim time, refreshed while roll is held
+const ROLL_REPEAT_MS = 100;
+const THROTTLE_DEADBAND = 0.02; // drag only: smaller lever moves are not re-sent
+const GIMBAL_DEADBAND = 0.08; //   drag only: fraction of full stick
+const STAGE_MIN_ALT_M = 1000; //   no HOLD TO STAGE on or just above the pad
+const THROTTLE_SYNC_HOLDOFF_MS = 800;
 
 function clamp(value, lo, hi) {
   return value < lo ? lo : (value > hi ? hi : value);
@@ -115,7 +120,15 @@ export function resolveNextAction(telemetry) {
     };
   }
 
-  if (phase === 'ascent' || phase === 'coast') {
+  const altM = telemetry?.flight?.alt;
+  const nearGround = isFiniteNumber(altM) && altM < STAGE_MIN_ALT_M;
+
+  // Clamps free (or about to be) but engines off near the ground: offer ignition, never staging.
+  if (!running && nearGround && (phase === 'pad' || phase === 'coast' || phase === 'ascent')) {
+    return igniteAction();
+  }
+
+  if ((phase === 'ascent' || phase === 'coast') && !nearGround) {
     const bodies = Array.isArray(telemetry?.bodies) ? telemetry.bodies : [];
     const hasUpper = engines.some((engine) => engine?.stage === 's2')
       || primary.some((engine) => engine?.stage === 's2');
@@ -228,6 +241,10 @@ export function createControlsWidget(doc, {
   let minThrottle = DEFAULT_MIN_THROTTLE;
   let commandedThrottle = 1;
   let actualThrottle = 0;
+  let enginesLit = false;
+  let lastSentThrottle = null;
+  let lastUserThrottleMs = -Infinity;
+  let rollTimer = null;
 
   let throttlePointerId = null;
   let padPointerId = null;
@@ -374,7 +391,7 @@ export function createControlsWidget(doc, {
     throttleMarkerAct.dataset.value = String(actualThrottle);
     throttleDetent.dataset.value = String(minThrottle);
     throttleFill.dataset.value = String(commandedThrottle);
-    setText(throttleReadout, `THR ${Math.round(cmdPct)}%`);
+    setText(throttleReadout, `${enginesLit ? 'THR' : 'SET'} ${Math.round(cmdPct)}%`);
   }
 
   function sendThrottle(value) {
@@ -402,13 +419,21 @@ export function createControlsWidget(doc, {
     return sent;
   }
 
-  function setCommandedThrottle(value, { send = true } = {}) {
+  function setCommandedThrottle(value, { send = true, drag = false } = {}) {
     if (!isFiniteNumber(value)) return commandedThrottle;
-    let next = clamp(value, 0, 1);
+    // The lever spans minThrottle..1: the sim clamps anything lower anyway; CUT shuts down.
+    let next = clamp(value, minThrottle, 1);
     if (Math.abs(next - minThrottle) <= THROTTLE_SNAP) next = minThrottle;
     commandedThrottle = next;
     updateThrottleVisuals();
-    if (send) sendThrottle(commandedThrottle);
+    lastUserThrottleMs = now();
+    if (send) {
+      const moved = lastSentThrottle === null ? Infinity : Math.abs(next - lastSentThrottle);
+      const atEnd = next === 1 || next === minThrottle;
+      if (moved > 0 && (!drag || atEnd || moved >= THROTTLE_DEADBAND)) {
+        if (sendThrottle(next)) lastSentThrottle = next;
+      }
+    }
     return commandedThrottle;
   }
 
@@ -443,16 +468,15 @@ export function createControlsWidget(doc, {
     throttlePointerId = id;
     event?.preventDefault?.();
     capturePointer(throttle, id);
-    const value = readThrottleFromEvent(event);
-    setCommandedThrottle(value, { send: true });
+    lastSentThrottle = null; // a fresh touch always sends
+    setCommandedThrottle(readThrottleFromEvent(event));
   });
   throttle.addEventListener('pointermove', (event) => {
     if (throttlePointerId === null) return;
     const id = event?.pointerId ?? 0;
     if (id !== throttlePointerId) return;
     event?.preventDefault?.();
-    const value = readThrottleFromEvent(event);
-    setCommandedThrottle(value, { send: true });
+    setCommandedThrottle(readThrottleFromEvent(event), { drag: true });
   });
   function endThrottlePointer(event) {
     if (throttlePointerId === null) return;
@@ -460,6 +484,7 @@ export function createControlsWidget(doc, {
     if (event?.pointerId !== undefined && id !== throttlePointerId) return;
     releasePointer(throttle, throttlePointerId);
     throttlePointerId = null;
+    setCommandedThrottle(commandedThrottle); // flush the exact final lever value
   }
   throttle.addEventListener('pointerup', endThrottlePointer);
   throttle.addEventListener('pointercancel', endThrottlePointer);
@@ -523,7 +548,7 @@ export function createControlsWidget(doc, {
       const result = port.send({
         type: 'rcs.pulse',
         duties,
-        durationTicks: ROLL_THROTTLE_TICKS,
+        durationTicks: magnitude > 0 ? ROLL_PULSE_TICKS : 1,
       });
       if (result && commands?.trackSend) {
         commands.trackSend(RCS_SLOT, { seq: result.seq, type: result.type, paused }, at);
@@ -542,12 +567,31 @@ export function createControlsWidget(doc, {
     stickKnob.dataset.yaw = clamp(yawCmd, -1, 1).toFixed(2);
   }
 
-  function applyAttitude({ force = false } = {}) {
+  function stopRollRepeat() {
+    if (rollTimer !== null) globalThis.clearInterval(rollTimer);
+    rollTimer = null;
+  }
+
+  function syncRollRepeat(roll) {
+    stopRollRepeat();
+    if (roll === 0) return;
+    rollTimer = globalThis.setInterval(() => {
+      if (!isPaused()) sendRcsRoll(lastAttitudeSent.roll);
+    }, ROLL_REPEAT_MS);
+    rollTimer?.unref?.();
+  }
+
+  function applyAttitude({ force = false, drag = false } = {}) {
     const next = effectiveAttitude();
     const changed = next.pitch !== lastAttitudeSent.pitch
       || next.yaw !== lastAttitudeSent.yaw
       || next.roll !== lastAttitudeSent.roll;
     if (!changed && !force) return false;
+    if (drag && !force) {
+      const small = (a, b) => a === b || (Math.abs(a - b) < GIMBAL_DEADBAND && Math.abs(a) !== 1 && a !== 0);
+      if (small(next.pitch, lastAttitudeSent.pitch) && small(next.yaw, lastAttitudeSent.yaw)
+        && next.roll === lastAttitudeSent.roll) return false;
+    }
     const pitchYawChanged = next.pitch !== lastAttitudeSent.pitch
       || next.yaw !== lastAttitudeSent.yaw
       || (force && (next.pitch === 0 && next.yaw === 0));
@@ -555,7 +599,10 @@ export function createControlsWidget(doc, {
     lastAttitudeSent = { ...next };
     updateStickKnob(padPointerId !== null ? padAxes.pitch : keyboardAxes.pitch, padPointerId !== null ? padAxes.yaw : keyboardAxes.yaw);
     if (pitchYawChanged) sendGimbal(next.pitch, next.yaw);
-    if (rollChanged) sendRcsRoll(next.roll);
+    if (rollChanged) {
+      sendRcsRoll(next.roll);
+      syncRollRepeat(next.roll);
+    }
     return true;
   }
 
@@ -584,7 +631,7 @@ export function createControlsWidget(doc, {
       yaw: clamp(dx / STICK_RADIUS_PX, -1, 1),
     };
     updateStickKnob(padAxes.pitch, padAxes.yaw);
-    applyAttitude();
+    applyAttitude({ drag: true });
   });
   function endPadPointer(event) {
     if (padPointerId === null) return;
@@ -644,9 +691,13 @@ export function createControlsWidget(doc, {
     if (!cmd || typeof cmd.type !== 'string') return false;
     const engineTypes = new Set(['engine.ignite', 'engine.throttle', 'engine.shutdown', 'engine.gimbal']);
     const at = safeNow();
-    const paused = isPaused();
     const sends = [];
     const payload = { ...cmd };
+    const paused = isPaused();
+    if (payload.type === 'engine.ignite') {
+      payload.throttle = clamp(commandedThrottle, minThrottle, 1); // light at the lever setting
+      lastSentThrottle = payload.throttle;
+    }
     if (payload.type === 'legs.deploy' && typeof payload.deploy !== 'boolean') payload.deploy = true;
     if (payload.type === 'fin.deploy' && typeof payload.deploy !== 'boolean') payload.deploy = true;
     try {
@@ -749,9 +800,18 @@ export function createControlsWidget(doc, {
     return true;
   }
 
+  // Boot state is paused: a tap on IGNITE / RELEASE CLAMPS must start the clock, not just queue.
+  function resumeForLaunch() {
+    const type = currentAction?.cmd?.type;
+    if ((type !== 'engine.ignite' && type !== 'clamp.release') || !isPaused() || !canTriggerAction()) return;
+    try { port.getController?.()?.play?.(); } catch { /* command stays queued */ }
+    if (lastTelemetry?.time) lastTelemetry = { ...lastTelemetry, time: { ...lastTelemetry.time, paused: false } };
+  }
+
   nextBtn.addEventListener('pointerdown', (event) => {
     event?.preventDefault?.();
     if (!canTriggerAction()) return;
+    resumeForLaunch();
     if ((currentAction.holdMs ?? 0) > 0) {
       startNextHold();
       pointerSentNext = false;
@@ -771,6 +831,7 @@ export function createControlsWidget(doc, {
       return;
     }
     if ((currentAction.holdMs ?? 0) > 0) return;
+    resumeForLaunch();
     triggerNextAction();
   });
 
@@ -804,6 +865,7 @@ export function createControlsWidget(doc, {
     updateStickKnob(0, 0);
     clearNextHold();
     clearCutHold();
+    stopRollRepeat();
     pointerSentNext = false;
     const hadGimbal = lastAttitudeSent.pitch !== 0 || lastAttitudeSent.yaw !== 0;
     const hadRoll = lastAttitudeSent.roll !== 0;
@@ -843,6 +905,19 @@ export function createControlsWidget(doc, {
     actualThrottle = throttlePool.length > 0
       ? throttlePool.reduce((sum, engine) => sum + (isFiniteNumber(engine.throttle) ? engine.throttle : 0), 0) / throttlePool.length
       : 0;
+    enginesLit = running.length > 0;
+    // Follow the sim's commanded level (guidance, scripts) unless the pilot is on the lever.
+    if (enginesLit && throttlePointerId === null && !isPaused()
+      && now() - lastUserThrottleMs >= THROTTLE_SYNC_HOLDOFF_MS) {
+      const levels = running.map((engine) => engine?.commandedThrottle).filter(isFiniteNumber);
+      if (levels.length > 0) {
+        const level = clamp(levels.reduce((a, b) => a + b, 0) / levels.length, minThrottle, 1);
+        if (Math.abs(level - commandedThrottle) > 1e-6) {
+          commandedThrottle = level;
+          lastSentThrottle = level;
+        }
+      }
+    }
     updateThrottleVisuals();
 
     const action = resolveNextAction(lastTelemetry);

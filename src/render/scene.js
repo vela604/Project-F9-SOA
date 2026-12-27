@@ -13,7 +13,8 @@
  */
 
 import { EARTH } from '../config/constants.js';
-import { earthRotationAngle, siteToEci } from '../frames/frames.js';
+import { earthRotationAngle, ecefToGeodetic, siteToEci } from '../frames/frames.js';
+import { addRenderInterp } from './interp.js';
 import { createEphemeris } from '../world/ephemeris.js';
 import { createFloatingOrigin } from './floating-origin.js';
 import { resolveQuality } from './quality.js';
@@ -327,7 +328,8 @@ export function createRenderEngine({
     const camEciX = o[0] + p.x;
     const camEciY = o[1] - p.z;
     const camEciZ = o[2] + p.y;
-    return Math.hypot(camEciX, camEciY, camEciZ) - EARTH.a;
+    // Height above the WGS84 ellipsoid (unchanged by Earth's z rotation, so ECI works directly).
+    return ecefToGeodetic([0, 0, 0], [camEciX, camEciY, camEciZ])[2];
   }
 
   function renderFrame() {
@@ -444,14 +446,11 @@ export function createRenderEngine({
       siteToEci(_focusSiteEci, site.frame, _focusSiteEnu, theta);
       origin.setOrigin(_focusSiteEci);
       focusAnchor = _focusSiteAnchor;
-    } else if (interpAccS > 0 && body?.v && body?.r
-      && Number.isFinite(body.v[0]) && Number.isFinite(body.v[1]) && Number.isFinite(body.v[2])) {
-      _focusBodyInterpEci[0] = body.r[0] + body.v[0] * interpAccS;
-      _focusBodyInterpEci[1] = body.r[1] + body.v[1] * interpAccS;
-      _focusBodyInterpEci[2] = body.r[2] + body.v[2] * interpAccS;
-      origin.setOrigin(_focusBodyInterpEci);
     } else {
-      origin.setOrigin(body.r);
+      _focusBodyInterpEci[0] = body.r[0];
+      _focusBodyInterpEci[1] = body.r[1];
+      _focusBodyInterpEci[2] = body.r[2];
+      origin.setOrigin(addRenderInterp(_focusBodyInterpEci, body, interpAccS));
     }
     const cameraOptions = site
       ? { focusSite: site, theta, interpAccS, dtS, acousticShakeLevel, reducedMotion, timeS }
@@ -479,7 +478,7 @@ export function createRenderEngine({
       renderFrame();
       return getStats();
     }
-    lastStats = vehicles.sync(sim, session, origin);
+    lastStats = vehicles.sync(sim, session, origin, interpAccS);
     if (lastStats.meshCount !== lastPatchedMeshCount) {
       earthSky.patchAtmosphereMaterials?.();
       lastPatchedMeshCount = lastStats.meshCount;
