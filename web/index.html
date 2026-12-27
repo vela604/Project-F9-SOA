@@ -1,967 +1,521 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#04060b" />
-  <title>ZADS · Aerospace Command Hub</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Michroma&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../src/ui/zads-theme.css" />
-  <style>
-    html, body { background: #04060b; color: var(--zads-text); }
-
-    /* ── fixed full-bleed 3D showcase canvas + pointer layer ─────────── */
-    #showcaseCanvas {
-      position: fixed;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 0;
-      display: block;
-      pointer-events: none;
-    }
-
-    .bases-drag-layer {
-      position: fixed;
-      inset: 0;
-      z-index: 1;
-      cursor: grab;
-      touch-action: pan-y;
-      -webkit-user-select: none;
-      user-select: none;
-    }
-    .bases-drag-layer:active { cursor: grabbing; }
-
-    main {
-      position: relative;
-      z-index: 3;
-      pointer-events: none;
-    }
-    main a, main button, .bases-spec, .hero-hud { pointer-events: auto; }
-
-    /* ── hero ───────────────────────────────────────────────────────── */
-    .zads-hero {
-      position: relative;
-      min-height: 100vh;
-      min-height: 100svh;
-      display: flex;
-      flex-direction: column;
-      justify-content: flex-end;
-      padding: calc(var(--zads-topbar-h) + 30px) var(--zads-gutter) clamp(64px, 10vh, 120px);
-      overflow: hidden;
-    }
-    .zads-hero::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      z-index: -1;
-      background:
-        radial-gradient(80% 70% at 78% 42%, transparent 20%, rgba(4, 6, 11, 0.45) 75%),
-        linear-gradient(90deg, rgba(4, 6, 11, 0.94) 0%, rgba(4, 6, 11, 0.62) 38%, rgba(4, 6, 11, 0.12) 72%, rgba(4, 6, 11, 0.42) 100%),
-        linear-gradient(0deg, rgba(4, 6, 11, 0.96) 0%, transparent 32%, rgba(4, 6, 11, 0.42) 100%);
-      pointer-events: none;
-    }
-
-    .hero-eyebrow {
-      display: inline-flex;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: clamp(10px, 2vh, 20px);
-      font-family: var(--zads-font-mono);
-      font-size: 11px;
-      letter-spacing: 0.22em;
-      text-transform: uppercase;
-      color: var(--zads-cyan);
-    }
-    .hero-eyebrow::before {
-      content: '';
-      width: 28px;
-      height: 1px;
-      background: linear-gradient(90deg, var(--zads-cyan), transparent);
-    }
-
-    .hero-wordmark {
-      margin: 0 0 clamp(14px, 2.4vh, 24px);
-      padding: 0.08em 0.18em 0.08em 0;
-      max-width: 100%;
-      font-family: var(--zads-font-display);
-      font-weight: 400;
-      font-size: clamp(48px, 16.5vw, 240px);
-      line-height: 0.94;
-      letter-spacing: 0.04em;
-      color: #fff;
-      text-shadow: 0 0 60px rgba(53, 214, 255, 0.22), 0 2px 0 rgba(255, 255, 255, 0.12);
-      display: flex;
-      gap: 0.02em;
-      white-space: nowrap;
-    }
-    .hero-wordmark span {
-      display: inline-block;
-      opacity: 0;
-      transform: translateY(0.24em);
-      animation: zadsLetterIn 0.9s var(--zads-ease) forwards;
-      animation-delay: calc(var(--i) * 90ms + 120ms);
-    }
-    @keyframes zadsLetterIn {
-      to { opacity: 1; transform: none; }
-    }
-
-    .hero-subtitle {
-      margin: 0 0 clamp(22px, 3.4vh, 34px);
-      font-family: var(--zads-font-tech);
-      font-size: clamp(10px, 1.35vw, 14px);
-      letter-spacing: 0.28em;
-      line-height: 1.7;
-      color: #d5e7f9;
-      text-transform: uppercase;
-      max-width: 720px;
-    }
-    .hero-subtitle .accent { color: var(--zads-cyan); }
-
-    .hero-cta-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 12px;
-      align-items: center;
-    }
-
-    .hero-hud {
-      position: absolute;
-      right: var(--zads-gutter);
-      top: calc(var(--zads-topbar-h) + 26px);
-      padding: 14px 16px;
-      border-radius: 12px;
-      font-family: var(--zads-font-mono);
-      font-size: 10.5px;
-      letter-spacing: 0.1em;
-      line-height: 1.75;
-      color: var(--zads-ice);
-      text-transform: uppercase;
-      min-width: 222px;
-    }
-    .hero-hud-line {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      white-space: nowrap;
-    }
-    .hero-hud-line + .hero-hud-line {
-      padding-top: 6px;
-      margin-top: 6px;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      color: var(--zads-dim);
-    }
-    .hero-hud-line b { color: var(--zads-green); font-weight: 500; }
-
-    /* ── Studio / Bright / Night showcase lighting switcher ─────────── */
-    .showcase-light-bar {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      margin-top: 12px;
-      padding: 4px;
-      border-radius: 999px;
-      border: 1px solid rgba(53, 214, 255, 0.22);
-      background: rgba(8, 18, 32, 0.72);
-      -webkit-backdrop-filter: blur(14px) saturate(140%);
-              backdrop-filter: blur(14px) saturate(140%);
-      pointer-events: auto;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
-    }
-    .hero-hud .showcase-light-bar { display: flex; margin-top: 10px; }
-    .showcase-light-btn {
-      appearance: none;
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--zads-dim);
-      font-family: var(--zads-font-mono);
-      font-size: 9.5px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      padding: 6px 10px;
-      border-radius: 999px;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: color 0.18s, background 0.18s, border-color 0.18s, box-shadow 0.18s;
-    }
-    .showcase-light-btn:hover { color: var(--zads-ice); border-color: rgba(53, 214, 255, 0.32); }
-    .showcase-light-btn.is-active,
-    .showcase-light-btn[aria-pressed="true"] {
-      color: #04121d;
-      background: linear-gradient(135deg, #8be9ff, var(--zads-cyan));
-      border-color: rgba(139, 233, 255, 0.8);
-      box-shadow: 0 0 16px rgba(53, 214, 255, 0.38);
-      font-weight: 600;
-    }
-    /* Bright mode: lighter vignette scrims so the sunlit 3D rocket and pad shine clearly. */
-    body[data-light-mode="bright"] .zads-hero::before {
-      background:
-        radial-gradient(80% 70% at 78% 42%, transparent 26%, rgba(10, 24, 40, 0.16) 82%),
-        linear-gradient(90deg, rgba(8, 20, 36, 0.58) 0%, rgba(8, 20, 36, 0.24) 38%, rgba(8, 20, 36, 0.02) 72%, rgba(8, 20, 36, 0.14) 100%),
-        linear-gradient(0deg, rgba(6, 16, 28, 0.5) 0%, transparent 36%, rgba(8, 20, 36, 0.12) 100%);
-    }
-    body[data-light-mode="bright"] .bases-section {
-      background: linear-gradient(180deg, rgba(8, 20, 36, 0) 0%, rgba(8, 20, 36, 0.10) 18%, rgba(8, 20, 36, 0.10) 82%, rgba(6, 14, 24, 0.52) 100%);
-    }
-    .status-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--zads-green);
-      box-shadow: 0 0 10px var(--zads-green);
-      animation: zadsPulse 2.2s ease-in-out infinite;
-      flex: none;
-    }
-    @keyframes zadsPulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.35; }
-    }
-
-    .hero-scroll {
-      position: absolute;
-      left: 50%;
-      bottom: max(16px, env(safe-area-inset-bottom));
-      transform: translateX(-50%);
-      display: inline-flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-      font-family: var(--zads-font-mono);
-      font-size: 10px;
-      letter-spacing: 0.2em;
-      color: var(--zads-green);
-      text-transform: uppercase;
-      white-space: nowrap;
-      opacity: 0.85;
-    }
-    .hero-scroll::after {
-      content: '';
-      width: 1px;
-      height: 34px;
-      background: linear-gradient(var(--zads-green), transparent);
-      animation: zadsScrollLine 2s ease-in-out infinite;
-    }
-    @keyframes zadsScrollLine {
-      0% { transform: scaleY(0); transform-origin: top; }
-      50% { transform: scaleY(1); transform-origin: top; }
-      51% { transform-origin: bottom; }
-      100% { transform: scaleY(0); transform-origin: bottom; }
-    }
-
-    /* ── Section 2 — launch bases showcase ───────────────────────────── */
-    .bases-section {
-      position: relative;
-      min-height: 100vh;
-      min-height: 100svh;
-      display: flex;
-      align-items: center;
-      padding: clamp(70px, 9vh, 110px) 0 clamp(54px, 7vh, 90px);
-      background: linear-gradient(180deg, rgba(4, 6, 11, 0) 0%, rgba(4, 6, 11, 0.32) 18%, rgba(4, 6, 11, 0.32) 82%, rgba(4, 6, 11, 0.92) 100%);
-    }
-    .bases-head { margin-bottom: clamp(20px, 3vh, 32px); }
-    .bases-head p {
-      margin: 10px 0 0;
-      max-width: 620px;
-      color: var(--zads-dim);
-      font-size: 13.5px;
-      line-height: 1.65;
-    }
-
-    .bases-layout {
-      display: grid;
-      grid-template-columns: minmax(0, 292px) minmax(0, 1fr) minmax(0, 372px);
-      gap: 18px;
-      align-items: center;
-    }
-    .bases-center-gap {
-      min-height: 46vh;
-      align-self: stretch;
-    }
-
-    .bases-selector {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .base-pick {
-      --zads-reticle-color: rgba(127, 146, 173, 0.45);
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      width: 100%;
-      padding: 14px 14px 14px 16px;
-      text-align: left;
-      color: var(--zads-dim);
-      cursor: pointer;
-      border: 1px solid var(--zads-border);
-      background-color: var(--zads-glass-soft);
-      border-radius: var(--zads-radius);
-      -webkit-backdrop-filter: blur(12px) saturate(140%);
-              backdrop-filter: blur(12px) saturate(140%);
-      transition: color 0.2s, border-color 0.2s, background-color 0.2s, transform 0.25s var(--zads-ease), box-shadow 0.25s;
-    }
-    .base-pick:hover {
-      color: var(--zads-ice);
-      border-color: rgba(53, 214, 255, 0.32);
-      transform: translateX(3px);
-    }
-    .base-pick.is-active {
-      --zads-reticle-color: rgba(53, 214, 255, 0.9);
-      color: #fff;
-      border-color: rgba(53, 214, 255, 0.5);
-      background-color: rgba(11, 27, 44, 0.72);
-      box-shadow: 0 0 32px rgba(53, 214, 255, 0.14), var(--zads-shadow-soft);
-    }
-    .base-pick-num {
-      font-family: var(--zads-font-mono);
-      font-size: 11px;
-      color: var(--zads-cyan);
-      opacity: 0.8;
-      flex: none;
-    }
-    .base-pick-body { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-    .base-pick-name {
-      font-family: var(--zads-font-sans);
-      font-size: 14px;
-      font-weight: 600;
-      letter-spacing: 0.01em;
-      line-height: 1.25;
-    }
-    .base-pick-sub {
-      font-family: var(--zads-font-mono);
-      font-size: 9.5px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--zads-dim);
-      line-height: 1.45;
-    }
-    .base-pick.is-active .base-pick-sub { color: #a9c7e5; }
-    .base-pick-arrow {
-      margin-left: auto;
-      font-family: var(--zads-font-mono);
-      font-size: 13px;
-      color: var(--zads-dim);
-      opacity: 0;
-      transform: translateX(-4px);
-      transition: opacity 0.2s, transform 0.2s;
-    }
-    .base-pick.is-active .base-pick-arrow,
-    .base-pick:hover .base-pick-arrow { opacity: 1; transform: none; color: var(--zads-cyan); }
-
-    .bases-spec {
-      padding: 20px;
-      --zads-reticle-color: rgba(53, 214, 255, 0.8);
-      align-self: center;
-    }
-    .spec-head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 14px;
-      padding-bottom: 14px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-    }
-    .spec-head h3 {
-      margin: 4px 0 0;
-      font-family: var(--zads-font-tech);
-      font-size: 18px;
-      line-height: 1.25;
-      letter-spacing: 0.03em;
-      color: #fff;
-    }
-    .spec-status {
-      flex: none;
-      padding: 5px 9px;
-      border-radius: 999px;
-      border: 1px solid rgba(74, 222, 128, 0.4);
-      background: var(--zads-green-soft);
-      color: var(--zads-green);
-      font-family: var(--zads-font-mono);
-      font-size: 9px;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-    .spec-status.is-dev {
-      border-color: rgba(255, 210, 63, 0.42);
-      background: rgba(255, 210, 63, 0.12);
-      color: var(--zads-amber);
-    }
-    .spec-grid { display: flex; flex-direction: column; }
-    .spec-row {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 14px;
-      padding: 8px 0;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-    }
-    .spec-row:last-child { border-bottom: none; }
-    .spec-label { color: var(--zads-dim); font-size: 11.5px; letter-spacing: 0.01em; }
-    .spec-value {
-      font-family: var(--zads-font-mono);
-      font-size: 11.5px;
-      color: var(--zads-ice);
-      text-align: right;
-      line-height: 1.4;
-    }
-    .spec-value.accent { color: var(--zads-cyan); }
-    .spec-note {
-      margin: 12px 0 0;
-      padding-top: 11px;
-      border-top: 1px solid rgba(255, 255, 255, 0.07);
-      color: var(--zads-faint);
-      font-family: var(--zads-font-mono);
-      font-size: 9.5px;
-      line-height: 1.55;
-    }
-    .spec-actions {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      margin-top: 14px;
-    }
-    .spec-actions .zads-btn { width: 100%; padding: 11px 12px; font-size: 10.5px; }
-
-    /* ── Section 3 — operations modules ──────────────────────────────── */
-    .modules-section {
-      position: relative;
-      padding: clamp(70px, 10vh, 120px) 0 clamp(70px, 9vh, 110px);
-      background:
-        radial-gradient(900px 520px at 15% 0%, rgba(53, 214, 255, 0.08), transparent 62%),
-        radial-gradient(800px 520px at 88% 12%, rgba(167, 139, 250, 0.07), transparent 62%),
-        #04060b;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
-    }
-    .modules-head { margin-bottom: clamp(22px, 3.4vh, 34px); }
-    .modules-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-      gap: var(--zads-gap);
-    }
-    .module-card {
-      --zads-reticle-color: rgba(53, 214, 255, 0.68);
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      min-height: 228px;
-      padding: 22px 20px;
-      color: var(--zads-text);
-      transition: transform 0.32s var(--zads-ease), border-color 0.25s, box-shadow 0.3s;
-    }
-    .module-card:hover,
-    .module-card:focus-visible {
-      transform: translateY(-4px);
-      border-color: var(--zads-border-strong);
-      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55), 0 0 34px rgba(53, 214, 255, 0.12);
-    }
-    .module-top {
-      position: relative;
-      z-index: 1;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      font-family: var(--zads-font-mono);
-      font-size: 11px;
-      letter-spacing: 0.16em;
-      color: var(--zads-cyan);
-    }
-    .module-arrow {
-      font-size: 15px;
-      color: var(--zads-dim);
-      transition: transform 0.25s, color 0.25s;
-    }
-    .module-card:hover .module-arrow { color: var(--zads-cyan); transform: translateX(4px); }
-    .module-title {
-      position: relative;
-      z-index: 1;
-      margin: 0;
-      font-family: var(--zads-font-tech);
-      font-size: clamp(16px, 1.8vw, 21px);
-      line-height: 1.25;
-      letter-spacing: 0.05em;
-      color: #fff;
-    }
-    .module-desc {
-      position: relative;
-      z-index: 1;
-      margin: 0;
-      color: var(--zads-dim);
-      font-size: 12.5px;
-      line-height: 1.6;
-    }
-    .module-meta {
-      position: relative;
-      z-index: 1;
-      margin-top: auto;
-      padding-top: 12px;
-      border-top: 1px solid rgba(255, 255, 255, 0.07);
-      font-family: var(--zads-font-mono);
-      font-size: 9.5px;
-      letter-spacing: 0.1em;
-      text-transform: uppercase;
-      color: var(--zads-faint);
-      line-height: 1.5;
-    }
-
-    .hub-footer {
-      position: relative;
-      z-index: 3;
-      padding: 26px var(--zads-gutter) max(28px, env(safe-area-inset-bottom));
-      background: #04060b;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
-      color: var(--zads-faint);
-      font-family: var(--zads-font-mono);
-      font-size: 10.5px;
-      letter-spacing: 0.06em;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px 20px;
-      justify-content: space-between;
-      pointer-events: auto;
-    }
-    .hub-footer b { color: var(--zads-dim); font-weight: 500; }
-
-    /* ── responsive ──────────────────────────────────────────────────── */
-    @media (max-width: 1080px) {
-      .bases-layout { grid-template-columns: minmax(0, 250px) minmax(0, 1fr) minmax(0, 330px); }
-    }
-    @media (max-width: 880px) {
-      .hero-hud { top: auto; bottom: clamp(120px, 18vh, 170px); right: var(--zads-gutter); min-width: 0; padding: 10px 12px; font-size: 9px; }
-      .bases-layout {
-        grid-template-columns: 1fr;
-        gap: 14px;
-      }
-      .bases-center-gap { display: none; }
-      .bases-selector { flex-direction: row; overflow-x: auto; padding-bottom: 4px; scrollbar-width: none; }
-      .bases-selector::-webkit-scrollbar { display: none; }
-      .base-pick { min-width: 238px; flex: 0 0 auto; }
-      .bases-section { align-items: flex-start; }
-      .modules-grid { grid-template-columns: 1fr; }
-      .module-card { min-height: 0; }
-    }
-    @media (max-width: 520px) {
-      .hero-wordmark { font-size: clamp(40px, 15.5vw, 90px); letter-spacing: 0.03em; }
-      .hero-hud { display: none; }
-      .zads-nav .zads-nav-long { display: none; }
-    }
-  </style>
-  <script>
-  (function bootErrorOverlay() {
-    function paint(message) {
-      var mount = function () {
-        var box = document.getElementById('f9-boot-error');
-        if (!box) {
-          box = document.createElement('pre');
-          box.id = 'f9-boot-error';
-          box.setAttribute('style', 'position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;margin:0;padding:12px;border:1px solid #ff6b6b;border-radius:8px;background:rgba(40,8,10,0.96);color:#ffb3b3;font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;max-height:45vh;overflow:auto;pointer-events:auto');
-          (document.body || document.documentElement).appendChild(box);
-        }
-        box.textContent = 'BOOT / RUNTIME ERROR\n' + String(message);
-        if (document.body) document.body.setAttribute('data-f9-error', '1');
-      };
-      if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
-      if (window.console && console.error) console.error('[f9]', message);
-    }
-    window.f9ShowError = function (err) {
-      paint((err && (err.stack || err.message)) || String(err));
-    };
-    window.addEventListener('error', function (event) {
-      paint((event.error && (event.error.stack || event.error.message)) || event.message || 'unknown error');
-    });
-    window.addEventListener('unhandledrejection', function (event) {
-      var reason = event.reason;
-      paint((reason && (reason.stack || reason.message)) || String(reason));
-    });
-  })();
-  </script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ZADS</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+<style>
+*{box-sizing:border-box;margin:0}
+:root{--mist:#dce1e8;--ink:#14171c;--soft:#626b78;--line:#14171c1f}
+html{scroll-snap-type:y proximity;background:var(--mist);color:var(--ink);font:14px/1.6 system-ui,sans-serif;color-scheme:light}
+body{overflow-x:hidden}
+a,button{color:inherit;text-decoration:none;font:inherit;background:none;border:0;cursor:pointer}
+:focus-visible{outline:1px solid var(--ink);outline-offset:4px}
+#pad,#solid{position:fixed;inset:0;width:100%;height:100lvh;pointer-events:none}
+#solid{opacity:0}
+section{position:relative;z-index:1;min-height:100svh;scroll-snap-align:start}
+#title{position:fixed;z-index:2;left:50%;top:48%;translate:-50% -50%;width:88vw;text-align:center;pointer-events:none;opacity:0}
+#titlemark{display:block;width:100%}
+#title small{display:block;margin-top:6%;font-size:13px;letter-spacing:.06em;color:var(--soft)}
+.intro #titlemark,.intro #title small{opacity:0;filter:blur(10px)}
+#titlemark,#title small{transition:opacity 1.6s,filter 1.6s}
+#title small{transition-delay:.5s}
+#cue{position:absolute;left:50%;bottom:26px;translate:-50% 0;width:1px;height:44px;background:linear-gradient(#14171c00,#14171c88);font-size:0}
+#brand{position:fixed;z-index:3;left:50%;top:calc(34px + env(safe-area-inset-top,0px));translate:-50% -50%;width:104px;opacity:0;transition:opacity .8s}
+#mark{display:block;width:100%}
+#brand small{display:none}
+.seated #brand{opacity:1}
+#fleet{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center;gap:14px;padding:90px 16px calc(24px + env(safe-area-inset-bottom,0px));touch-action:pan-y}
+#name{font-size:clamp(26px,4vw,42px);font-weight:300;letter-spacing:-.01em;line-height:1.3}
+dl{display:flex;justify-content:center;gap:clamp(20px,5vw,52px)}
+dt{font-size:11px;color:var(--soft)}
+dd{font-variant-numeric:tabular-nums}
+#pick{display:flex;flex-wrap:wrap;justify-content:center;gap:0 clamp(14px,4vw,40px);font-size:13px;margin-top:4px}
+#pick button{padding:10px 0;color:var(--soft);background:linear-gradient(var(--ink),var(--ink)) no-repeat bottom left/var(--p,0%) 1px}
+#pick [aria-pressed=true]{color:var(--ink)}
+#index{background:#eef1f5a6;-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px);border-radius:28px 28px 0 0;padding:110px 7vw 60px}
+#index h2{font-weight:300;font-size:clamp(26px,4vw,42px);margin-bottom:32px}
+#pages a{display:grid;grid-template-columns:28px 1fr;gap:0 20px;padding:26px 0;border-top:1px solid var(--line);transition:padding .4s}
+#pages a:hover,#pages a:focus-visible{padding-left:10px}
+#pages svg{grid-row:span 2;width:26px;height:26px;margin-top:3px;fill:none;stroke:var(--ink);stroke-width:1;stroke-linejoin:round}
+#pages b{font-size:clamp(19px,2.6vw,28px);font-weight:400}
+#pages span{color:var(--soft)}
+footer{margin-top:56px;color:var(--soft);font-size:12px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}html{scroll-snap-type:none}}
+#title{opacity:1;z-index:3;cursor:pointer}
+#title small{position:absolute;left:-20%;right:-20%;top:100%;margin-top:14px}
+#anno{position:fixed;inset:0;width:100%;height:100lvh;z-index:2;pointer-events:none;font:11px system-ui,sans-serif;fill:var(--soft)}
+#anno path{fill:none;stroke:#14171c66;stroke-width:1;stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .9s cubic-bezier(.6,0,.2,1) var(--d)}
+#anno circle{fill:var(--ink)}
+#anno circle,#anno text{opacity:0;transition:opacity .5s calc(var(--d) + .5s)}
+#anno.on path{stroke-dashoffset:0}
+#anno.on circle,#anno.on text{opacity:1}
+#anno circle{transition-delay:var(--d)}
+#hi,#back{position:fixed;z-index:4;padding:5px 11px;border-radius:14px;background:#fff;box-shadow:0 2px 10px #14171c22;font-size:12px;opacity:0;pointer-events:none;transition:opacity .4s}
+#hi{translate:-50% -100%}
+#back{left:50%;bottom:28px;translate:-50% 0;padding:10px 22px}
+#hi.on,#back.on{opacity:1;pointer-events:auto}
+*{-webkit-tap-highlight-color:transparent}
+#walk{position:fixed;inset:0;z-index:4;touch-action:none;user-select:none;-webkit-user-select:none;display:none}
+#walk.on{display:block}
+#back{left:16px;top:calc(16px + env(safe-area-inset-top,0px));bottom:auto;translate:none;width:44px;height:44px;padding:0;border-radius:50%;display:grid;place-items:center;background:#ffffffb3;backdrop-filter:blur(12px);border:1px solid #fff;opacity:1;pointer-events:auto}
+#back svg{width:18px;height:18px;fill:none;stroke:var(--ink);stroke-width:1.4}
+#stick{position:absolute;left:24px;bottom:calc(32px + env(safe-area-inset-bottom,0px));width:112px;height:112px;border-radius:50%;background:#ffffff55;border:1px solid #fff;box-shadow:0 4px 24px #14171c1f;backdrop-filter:blur(10px)}
+#knob{position:absolute;left:34px;top:34px;width:44px;height:44px;border-radius:50%;background:#14171cd9;pointer-events:none}
+#hint{position:absolute;right:20px;bottom:calc(36px + env(safe-area-inset-bottom,0px));font-size:12px;color:var(--soft)}
+#anno .t{fill:var(--ink);font-size:12px}
+#anno text{paint-order:stroke;stroke:var(--mist);stroke-width:3px}
+</style>
 </head>
-<body>
-  <canvas id="showcaseCanvas" aria-hidden="true"></canvas>
-  <div class="bases-drag-layer" id="basesDrag" aria-hidden="true"></div>
-  <div class="zads-scanlines" aria-hidden="true"></div>
+<body class="intro">
+<canvas id="solid" aria-hidden="true"></canvas>
+<canvas id="pad" aria-hidden="true"></canvas>
+<svg id="anno" aria-hidden="true"></svg>
+<button id="hi">hii..</button>
+<div id="walk"><button id="back" aria-label="Leave walk mode"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div id="stick"><div id="knob"></div></div><span id="hint">Drag to look around</span></div>
+<div id="title"><canvas id="titlemark" width="1200" height="320"></canvas><small>Launch vehicle flight research</small></div>
+<section id="hero"><a id="cue" href="#fleet">Scroll</a></section>
+<section id="fleet" aria-label="Vehicles">
+ <div><h1 id="name" aria-live="polite"></h1><dl id="spec"></dl></div>
+ <div id="pick"></div>
+</section>
+<section id="index"><h2>Explore</h2><nav id="pages"></nav><footer>Idea and research by Sehran. Code assist: Claude Sonnet 5.6.</footer></section>
+<script type="module">
+const $ = (s) => document.querySelector(s);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const clamp = (x) => Math.min(1, Math.max(0, x));
+const ease = (x) => 1 - (1 - clamp(x)) ** 3;
 
-  <header class="zads-topbar">
-    <a class="zads-brand" href="index.html" aria-label="ZADS Aerospace Command Hub">
-      <span class="zads-brand-dot" aria-hidden="true"></span>ZADS
-    </a>
-    <nav class="zads-nav" aria-label="Primary">
-      <a href="sim-full.html">Flight Simulation</a>
-      <a href="fleet.html">Vehicle Control</a>
-      <a href="bases.html">Ground Control</a>
-      <a href="components.html">Components Library</a>
-    </nav>
-  </header>
+// add a new page by adding one line here
+const PAGES = [
+  ['simulation.html', 'Simulation', 'Fly a mission on the 6-DOF flight engine.', '<ellipse cx="12" cy="12" rx="10" ry="4.5" transform="rotate(-28 12 12)"/><circle cx="12" cy="12" r="2.6"/>'],
+  ['zads-fleet.html', 'Vehicle Control', 'Inspect and command the fleet.', '<path d="M12 2c3 3 3 7 3 14H9C9 9 9 5 12 2zM9 12l-3 6h3M15 12l3 6h-3M12 19v3"/>'],
+  ['zads-bases.html', 'Ground Control', 'Pads, landing zones and droneships.', '<path d="M7 21l3-17h4l3 17M9 10h6M8 16h8M3 21h18"/>'],
+  ['components.html', 'Components Library', 'Every part of the vehicles, one at a time.', '<path d="M12 3l8 4-8 4-8-4zM4 12l8 4 8-4M4 17l8 4 8-4"/>'],
+];
+$('#pages').innerHTML = PAGES.map(([u, n, d, p]) => `<a href="${u}"><svg viewBox="0 0 24 24" aria-hidden="true">${p}</svg><b>${n}</b><span>${d}</span></a>`).join('');
 
-  <main>
-    <!-- ── Hero: ZADS first-look entrance ─────────────────────────── -->
-    <section id="hero" class="zads-hero" aria-label="ZADS Aerospace Command Hub">
-      <div class="hero-eyebrow">ZADS AEROSPACE · COMMAND HUB</div>
-      <h1 class="hero-wordmark" aria-label="ZADS">
-        <span style="--i:0">Z</span><span style="--i:1">A</span><span style="--i:2">D</span><span style="--i:3">S</span>
-      </h1>
-      <p class="hero-subtitle">ORBITAL 6-DOF FLIGHT &amp; <span class="accent">FLEET PLATFORM</span></p>
-      <div class="hero-cta-row">
-        <a class="zads-btn zads-btn-primary zads-sweep" href="sim-full.html">Enter Flight Sim →</a>
-        <a class="zads-btn zads-sweep" href="#bases">Explore Launch Bases</a>
-      </div>
+const V = [
+  { base:'lc-39a', id:'f9b5', name:'Falcon 9', stats:[['Height','70 m'],['Engines','9 Merlin 1D']] },
+  { base:'pad-39a-h', id:'fh', name:'Falcon Heavy', stats:[['Height','70 m'],['Engines','27 Merlin 1D']] },
+  { base:'starbase-a', name:'Starship', stats:[['Height','124.4 m'],['Engines','33 + 6 Raptor 3'],['Figures','Design targets']] },
+  { name:'Recovery', stats:[['Stage','Falcon 9 booster'],['Landed on','Droneship'],['Legs, grid fins','Deployed']], cam:{ radius: 200, theta: 0.3, targetY: 25, targetX: 0, half: 45 } },
+  { name:'Scale', stats:[['Falcon 9','70 m'],['Falcon Heavy','70 m'],['Starship','124.4 m']], cam:{ radius: 300, theta: 0, targetY: 82, targetX: 0, half: 38 } },
+];
+let cur = 0, want = 0, auto = !calm;
+function caption() {
+  $('#name').textContent = V[want].name;
+  $('#spec').innerHTML = V[want].stats.map(([k, x]) => `<div><dt>${k}</dt><dd>${x}</dd></div>`).join('');
+  [...$('#pick').children].forEach((b, i) => { b.setAttribute('aria-pressed', i === want); b.style.removeProperty('--p'); });
+}
+V.forEach((v, i) => {
+  const b = document.createElement('button');
+  b.textContent = v.name; b.onclick = () => { want = i; auto = false; caption(); };
+  $('#pick').append(b);
+});
+caption();
+function onScroll() {
+  const x = clamp(scrollY / (innerHeight * 0.8)), p = x * x * (3 - 2 * x), el = $('#title');
+  el.style.top = `calc(${48 * (1 - p)}% + ${34 * p}px)`;
+  el.style.width = `${Math.min(innerWidth * 0.72, 640) * (1 - p) + 104 * p}px`;
+  el.querySelector('small').style.visibility = p > 0.3 ? 'hidden' : 'visible';
+  el.style.pointerEvents = p > 0.9 ? 'auto' : 'none';
+}
+addEventListener('scroll', onScroll, { passive: true }); addEventListener('resize', onScroll); onScroll();
+$('#title').onclick = () => scrollTo({ top: 0, behavior: 'smooth' });
 
-      <aside class="hero-hud zads-glass" aria-label="Live system status">
-        <div class="hero-hud-line">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span>SYSTEMS NOMINAL · 80 HZ 6-DOF · SSOT LINKED</span>
-        </div>
-        <div class="hero-hud-line">
-          <span>LIVE BASE</span>
-          <b id="hudBase">LC-39A · FALCON 9 B5</b>
-        </div>
-        <div class="showcase-light-bar" role="group" aria-label="Showcase lighting mode">
-          <button class="showcase-light-btn is-active" type="button" data-light-mode="studio" aria-pressed="true">☀ Studio</button>
-          <button class="showcase-light-btn" type="button" data-light-mode="bright" aria-pressed="false">☀ Bright</button>
-          <button class="showcase-light-btn" type="button" data-light-mode="night" aria-pressed="false">🌙 Night</button>
-        </div>
-      </aside>
+const root = document.body;
+const loadFont = async () => { try { const f = await import('../src/ui/zads-font.js'); await f.loadZadsFont(); } catch (e) { console.warn(e); } };
+try {
+  const json = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${r.status} ${u}`); return r.json(); };
+  const [THREE, engine, vehicles, parts] = await Promise.all([
+    import('three'), import('../src/render/showcase-stage.js'),
+    json('../data/vehicles/f9-vehicles.json'), json('../data/parts/f9b5-structures.json'), loadFont(),
+  ]);
+  const find = (o, q) => {
+    if (!o || typeof o !== 'object') return null;
+    if (o.quantity === q) return o.expected;
+    for (const k of Object.values(o)) { const hit = find(k, q); if (hit != null) return hit; }
+    return null;
+  };
+  for (const v of V.slice(0, 2)) {
+    const N = find(Object.values(vehicles.vehicles).find((x) => x.id === v.id), 'liftoffThrustSlN');
+    if (N) v.stats.push(['Liftoff thrust', `${Math.round(N / 1000).toLocaleString('en-US')} kN`]);
+  }
+  caption();
+  // the engine builds the real meshes; this page draws them purely as points
+  const stage = engine.createShowcaseStage({ THREE, canvas: $('#solid'), data: { vehicles, structures: parts.parts }, structures: parts.parts, autoStart: false });
+  const { camera, renderer } = stage;
+  const scene = new THREE.Scene();
+  const dots = new THREE.WebGLRenderer({ canvas: $('#pad'), alpha: true });
+  const size = () => { dots.setPixelRatio(Math.min(devicePixelRatio, 2)); dots.setSize($('#pad').clientWidth, $('#pad').clientHeight, false); };
+  addEventListener('resize', size); size(); stage.setLightMode('studio');
+  const small = innerWidth < 800, N = small ? 90000 : 150000;
+  const blank = () => ({ p: new Float32Array(N * 3), n: new Float32Array(N * 3), c: new Float32Array(N * 3) });
+  const put = (cloud, i, p, n, c) => { cloud.p.set(p, i * 3); cloud.n.set(n, i * 3); cloud.c.set(c, i * 3); };
 
-      <a class="hero-scroll" href="#bases">SCROLL TO LAUNCH BASES ↓</a>
-    </section>
-
-    <!-- ── Section 2: Global launch bases showcase ─────────────────── -->
-    <section id="bases" class="bases-section" aria-label="Global launch bases showcase">
-      <div class="zads-shell">
-        <div class="bases-head">
-          <div class="zads-kicker">02 // GLOBAL LAUNCH BASES</div>
-          <h2 class="zads-section-title">ZADS Launch Complexes</h2>
-          <p>Drag directly on the 3D viewport to orbit each rocket on its pad. Live vehicle specs are computed from the same 6-DOF engine dataset and hardware SSOT that drives the simulator — never hardcoded.</p>
-          <div class="showcase-light-bar" role="group" aria-label="Showcase lighting mode">
-            <button class="showcase-light-btn is-active" type="button" data-light-mode="studio" aria-pressed="true">☀ Studio</button>
-            <button class="showcase-light-btn" type="button" data-light-mode="bright" aria-pressed="false">☀ Bright</button>
-            <button class="showcase-light-btn" type="button" data-light-mode="night" aria-pressed="false">🌙 Night</button>
-          </div>
-        </div>
-
-        <div class="bases-layout">
-          <div class="bases-selector" role="group" aria-label="Choose launch base">
-            <button class="base-pick zads-glass zads-reticle is-active" type="button" data-base="lc-39a" aria-pressed="true">
-              <span class="base-pick-num">01</span>
-              <span class="base-pick-body">
-                <span class="base-pick-name">LC-39A · Falcon 9 B5</span>
-                <span class="base-pick-sub">Kennedy Space Center · Falcon 9 Block 5 · ACTIVE</span>
-              </span>
-              <span class="base-pick-arrow" aria-hidden="true">→</span>
-            </button>
-            <button class="base-pick zads-glass zads-reticle" type="button" data-base="pad-39a-h" aria-pressed="false">
-              <span class="base-pick-num">02</span>
-              <span class="base-pick-body">
-                <span class="base-pick-name">Pad 39A-H · Falcon Heavy</span>
-                <span class="base-pick-sub">Cape Canaveral · Tri-core Heavy · ACTIVE</span>
-              </span>
-              <span class="base-pick-arrow" aria-hidden="true">→</span>
-            </button>
-            <button class="base-pick zads-glass zads-reticle" type="button" data-base="starbase-a" aria-pressed="false">
-              <span class="base-pick-num">03</span>
-              <span class="base-pick-body">
-                <span class="base-pick-name">Starbase Pad A · Starship M3</span>
-                <span class="base-pick-sub">Boca Chica · Starship / Super Heavy · M3 DEVELOPMENT</span>
-              </span>
-              <span class="base-pick-arrow" aria-hidden="true">→</span>
-            </button>
-          </div>
-
-          <div class="bases-center-gap" aria-hidden="true"></div>
-
-          <aside class="bases-spec zads-glass zads-reticle" id="baseSpecCard" aria-live="polite" aria-label="Active launch base telemetry">
-            <div class="spec-head">
-              <div>
-                <div class="zads-kicker" id="baseSite">Kennedy Space Center</div>
-                <h3 id="baseVehicleName">Falcon 9 Block 5</h3>
-              </div>
-              <span class="spec-status" id="baseStatus">ACTIVE</span>
-            </div>
-            <div class="spec-grid" id="baseSpecGrid">
-              <div class="spec-row"><span class="spec-label">Height</span><span class="spec-value accent">computing…</span></div>
-            </div>
-            <p class="spec-note" id="baseSpecNote">Computing live SSOT specs from the canonical pad-ready assembly…</p>
-            <div class="spec-actions">
-              <a class="zads-btn zads-btn-primary zads-sweep" href="sim-full.html">Launch in 3D Sim →</a>
-              <a class="zads-btn zads-sweep" href="fleet.html">Configure in Vehicle Control →</a>
-              <a class="zads-btn zads-sweep" href="components.html">Inspect Parts →</a>
-            </div>
-          </aside>
-        </div>
-      </div>
-    </section>
-
-    <!-- ── Section 3: Operations modules ───────────────────────────── -->
-    <section id="modules" class="modules-section" aria-label="Operations modules">
-      <div class="zads-shell">
-        <div class="modules-head">
-          <div class="zads-kicker">03 // OPERATIONS DECK</div>
-          <h2 class="zads-section-title">ZADS Operations Modules</h2>
-        </div>
-        <div class="modules-grid">
-          <a class="module-card zads-glass zads-reticle zads-sweep" href="sim-full.html">
-            <span class="module-top"><span>01 //</span><span class="module-arrow" aria-hidden="true">→</span></span>
-            <h3 class="module-title">FLIGHT SIMULATION</h3>
-            <p class="module-desc">Full 3D 6-DOF mission control — 80 Hz deterministic physics, 9-engine Octaweb, titanium grid fins, live telemetry, quicksave/quickload and orbit planet view.</p>
-            <span class="module-meta">Falcon 9 B5 · Falcon Heavy · Custom Stacks</span>
-          </a>
-          <a class="module-card zads-glass zads-reticle zads-sweep" href="fleet.html">
-            <span class="module-top"><span>02 //</span><span class="module-arrow" aria-hidden="true">→</span></span>
-            <h3 class="module-title">VEHICLE CONTROL</h3>
-            <p class="module-desc">Families → base + members, role-aware live hardware SSOT editing, stack builder, payloads, missions and launch hand-off into the 6-DOF simulator.</p>
-            <span class="module-meta">Vehicles · Stacks · Payloads · Missions</span>
-          </a>
-          <a class="module-card zads-glass zads-reticle zads-sweep" href="components.html">
-            <span class="module-top"><span>03 //</span><span class="module-arrow" aria-hidden="true">→</span></span>
-            <h3 class="module-title">COMPONENTS LIBRARY</h3>
-            <p class="module-desc">Technology Bay — read-only hardware types, engine layouts, recovery mechanisms, propellants, materials and payload spaces from the canonical catalogs.</p>
-            <span class="module-meta">Read-only Type Catalog · Live SSOT Linked</span>
-          </a>
-          <a class="module-card zads-glass zads-reticle zads-sweep" href="bases.html">
-            <span class="module-top"><span>04 //</span><span class="module-arrow" aria-hidden="true">→</span></span>
-            <h3 class="module-title">GROUND CONTROL</h3>
-            <p class="module-desc">Launch pads, Mechazilla catch towers, RTLS landing zones, dynamic-ocean ASDS droneships and ocean recovery areas — live 3D inspection and persistent SSOT for missions and simulator scenery.</p>
-            <span class="module-meta">Launch Pads · Mechazilla · LZs · ASDS · Ocean Zones</span>
-          </a>
-        </div>
-      </div>
-    </section>
-  </main>
-
-  <footer class="hub-footer">
-    <span><b>ZADS</b> · Aerospace Command Hub</span>
-    <span>Idea &amp; research: Sehran · 3D engine: Project-F9-SOA · SSOT live</span>
-  </footer>
-
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+  function sample(meshes, cloud, from, to, dim) {
+    const tris = []; let total = 0;
+    for (const m of meshes) {
+      const pos = m.geometry.attributes.position, idx = m.geometry.index, count = idx ? idx.count : pos.count;
+      const colour = [].concat(m.material)[0].color ?? new THREE.Color(0x9aa4b5);
+      const inst = new THREE.Matrix4(), world = new THREE.Matrix4();
+      for (let k = 0; k < (m.isInstancedMesh ? m.count : 1); k++) {
+        world.copy(m.matrixWorld);
+        if (m.isInstancedMesh) { m.getMatrixAt(k, inst); world.multiply(inst); }
+        for (let i = 0; i + 2 < count; i += 3) {
+          const t = new THREE.Triangle(...[0, 1, 2].map((j) => new THREE.Vector3().fromBufferAttribute(pos, idx ? idx.getX(i + j) : i + j).applyMatrix4(world)));
+          const area = t.getArea();
+          if (area > 0) { total += area; tris.push({ t, total, colour, normal: t.getNormal(new THREE.Vector3()).toArray() }); }
+        }
+      }
+    }
+    const p = new THREE.Vector3();
+    for (let i = from; i < to && tris.length; i++) {
+      const r = Math.random() * total; let lo = 0, hi = tris.length - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (tris[mid].total < r) lo = mid + 1; else hi = mid; }
+      const { t, colour, normal } = tris[lo];
+      let a = Math.random(), b = Math.random(); if (a + b > 1) { a = 1 - a; b = 1 - b; }
+      p.copy(t.a).multiplyScalar(1 - a - b).addScaledVector(t.b, a).addScaledVector(t.c, b);
+      put(cloud, i, p.toArray(), normal, [colour.r, colour.g, colour.b].map((x) => (x * 0.55 + 0.4) * dim));
     }
   }
-  </script>
-  <script type="module">
-    import * as THREE from 'three';
-    import { loadZadsFont } from '../src/ui/zads-font.js';
-    import { loadHardwareOverrides, GRID_FIN_SPEC, ACTUATOR_SPECS } from '../src/config/hardware-specs.js';
-    import { createScenario } from '../src/sim/scenarios.js';
-    import { createSitesRegistry } from '../src/world/sites.js';
-    import { summariseVehicle } from '../src/vehicle/vehicle-report.js';
-    import { getEngine } from '../src/parts/engines.js';
-    import { createShowcaseStage } from '../src/render/showcase-stage.js';
-
-    const safeStorage = {
-      getItem(key) { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
-      setItem(key, value) { try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ } },
-    };
-
-    // Live SSOT must be applied BEFORE any vehicle assembly is built.
-    loadHardwareOverrides(safeStorage);
-
-    const fmtMass = (kg) => (Number.isFinite(kg) ? `${(kg / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} t` : '—');
-    const fmtLen = (m) => (Number.isFinite(m) ? `${m.toLocaleString(undefined, { maximumFractionDigits: 2 })} m` : '—');
-    const fmtKn = (n) => (Number.isFinite(n) ? `${(n / 1000).toLocaleString(undefined, { maximumFractionDigits: 0 })} kN` : '—');
-
-    async function readJson(url) {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-      return response.json();
+  const SITE = [{ x: 0, r: 34 }, { x: 0, r: 36 }, { x: -8, r: 44 }];
+  V.slice(0, 3).forEach((v, i) => stage.getBaseGroup(v.base).traverse((o) => {
+    if (!o.isMesh) return;
+    stage.getBaseGroup(v.base).updateMatrixWorld(true);
+    const b = new THREE.Box3().setFromObject(o);
+    const reach = Math.max(...[b.min.x, b.max.x].flatMap((x) => [b.min.z, b.max.z].map((z) => Math.hypot(x - SITE[i].x, z))));
+    if (reach > SITE[i].r) o.visible = false;
+  }));
+  const nVeh = Math.floor(N * 0.58), nRest = N;
+  const clouds = V.slice(0, 3).map((v, index) => {
+    const group = stage.getBaseGroup(v.base); group.updateMatrixWorld(true);
+    const vehicle = new Set();
+    (index === 2 ? ['super-heavy-booster', 'starship-upper-stage'] : [v.id]).forEach((n) => group.getObjectByName(n)?.traverse((o) => o.isMesh && vehicle.add(o)));
+    const rest = [], box = new THREE.Box3(), size = new THREE.Vector3();
+    group.traverse((o) => {
+      if (!o.isMesh || !o.visible || vehicle.has(o)) return;
+      box.setFromObject(o).getSize(size);
+      if (size.y > 3 && size.x < 90 && size.z < 90) rest.push(o);
+    });
+    const cloud = blank();
+    sample([...vehicle], cloud, 0, nVeh, 1);
+    sample(rest, cloud, nVeh, nRest, 0.55);
+    for (let i = nRest; i < N; i++) { // pad drawn as fine concentric rings
+      const ring = 1 + (i % 9), a = Math.random() * 6.2832, r = 8 + ring * ring * 0.62;
+      put(cloud, i, [Math.cos(a) * r, 0, Math.sin(a) * r], [0, 0, 0], [0.1, 0.2, 0.38].map((x) => x * (1.5 - ring / 10)));
     }
+    return cloud;
+  });
 
-    /** Real engine-computed specs for one canonical vehicle, read structurally from the assembly. */
-    function computeVehicleSpecs({ vehiclesFile, structuresFile, sites, vehicleId }) {
-      const scenario = createScenario('pad-ready', {
-        data: { vehicles: vehiclesFile, structures: structuresFile.parts },
-        sites,
-        vehicleId,
-      });
-      const built = scenario.built;
-      const summary = summariseVehicle(built);
+  for (const id of ['#titlemark']) {
+    const g = $(id).getContext('2d', { willReadFrequently: true });
+    Object.assign(g, { font: '260px SpaceXFont, sans-serif', textAlign: 'center', textBaseline: 'middle', fillStyle: '#14171c' });
+    g.fillText('ZADS', 600, 160, 1160);
+  }
+  const wordmark = () => {
+    const cloud = blank(), v = new THREE.Vector3();
+    for (let i = 0; i < N; i++) v.randomDirection().multiplyScalar(50 + Math.random() * 110).add({ x: 0, y: 40, z: 0 }).toArray(cloud.p, i * 3);
+    return cloud;
+  };
+  stage.setLightMode('bright');
+  const lamps = [];
+  stage.scene.traverse((o) => { if (o.isLight) lamps.push(o); });
 
-      let propellantKg = 0;
-      let dryKg = 0;
-      const radii = [];
-      const firstStageEngines = [];
-      for (const part of built.assembly.nodes.values()) {
-        const tank = part.capabilities?.propellantTank;
-        const tankMasses = tank?.masses ?? {};
-        const propMass = Object.values(tankMasses).reduce((sum, v) => sum + (Number.isFinite(v) ? v : 0), 0);
-        propellantKg += propMass;
-        if (part.capabilities?.stage !== 'payload') {
-          dryKg += (Number.isFinite(part.local?.mass) ? part.local.mass : 0) - propMass;
+  // the plinth each site stands on, and the soft shadow it casts
+  const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  const g2 = cv.getContext('2d'), fall = g2.createRadialGradient(128, 128, 30, 128, 128, 128);
+  fall.addColorStop(0, '#1a243688'); fall.addColorStop(1, '#1a243600'); g2.fillStyle = fall; g2.fillRect(0, 0, 256, 256);
+  const shade = new THREE.CanvasTexture(cv);
+  V.slice(0, 3).forEach((v, i) => {
+    const { x, r } = SITE[i], group = stage.getBaseGroup(v.base);
+    const side = new THREE.MeshStandardMaterial({ color: 0x8d95a3, roughness: 0.9 }), top = new THREE.MeshStandardMaterial({ color: 0xc3c8d0, roughness: 1 });
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(r + 1.5, r, 4, 128), [side, top, side]);
+    plinth.position.set(x, -2.1, 0);
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(r * 2.8, r * 2.8), new THREE.MeshBasicMaterial({ map: shade, transparent: true, depthWrite: false, fog: false }));
+    shadow.rotation.x = -Math.PI / 2; shadow.position.set(x, -13, 0);
+    group.add(plinth, shadow);
+  });
+
+  // two extra displays: a landed booster, and all three vehicles side by side
+  const { buildVehicleMesh, updateArticulation } = await import('../src/render/vehicle-mesh.js');
+  const { buildDroneshipAsset } = await import('../src/render/ground-assets.js');
+  const { buildVehicle } = await import('../src/vehicle/stack-builder.js');
+  const meshesIn = (g) => { const list = []; g.traverseVisible((o) => o.isMesh && list.push(o)); return list; };
+  const lowest = (g) => { g.updateMatrixWorld(true); const b = new THREE.Box3(); for (const m of meshesIn(g)) b.expandByObject(m); return b.min.y; };
+  const shadowUnder = (g, size, y) => {
+    const s = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ map: shade, transparent: true, depthWrite: false, fog: false }));
+    s.rotation.x = -Math.PI / 2; s.position.y = y; g.add(s);
+  };
+  const recovery = new THREE.Group(), DECK = 6;
+  const ship = buildDroneshipAsset({ contactAltM: DECK }, { THREE, material: (color, extra) => new THREE.MeshStandardMaterial({ color, roughness: 0.85, ...extra }) }).group;
+  const span = new THREE.Box3().setFromObject(ship).getSize(new THREE.Vector3());
+  if (span.x > span.z) ship.rotation.y = Math.PI / 2;
+  // booster only: drop the second stage and everything mounted on it
+  const { assembly } = buildVehicle({ vehicles, structures: parts.parts }.vehicles, 'f9b5', { structureDefinitions: parts.parts });
+  const drop = (part) => { for (const child of [...part.children.values()]) drop(child); part.children.clear(); assembly.nodes.delete(part.id); };
+  const second = assembly.nodes.get('s2-skirt');
+  for (const [key, child] of second.parent.children) if (child === second) second.parent.children.delete(key);
+  drop(second);
+  const rig = buildVehicleMesh(assembly, { THREE, detailLevel: 'medium', segments: 24, textureSize: 256 });
+  updateArticulation(rig, { legDeployFraction: 1, finDeployFraction: 1 });
+  rig.group.rotation.x = -Math.PI / 2;
+  rig.group.position.y = DECK - lowest(rig.group); // footpads rest exactly on the deck
+  recovery.add(ship, rig.group);
+  shadowUnder(recovery, 150, -6);
+
+  const lineup = new THREE.Group();
+  [['lc-39a', ['f9b5'], -24], ['pad-39a-h', ['fh'], 0], ['starbase-a', ['super-heavy-booster', 'starship-upper-stage'], 24]].forEach(([base, names, x]) => {
+    const one = new THREE.Group();
+    for (const n of names) one.add(stage.getBaseGroup(base).getObjectByName(n).clone());
+    one.position.set(x, -lowest(one), 0); lineup.add(one);
+  });
+  const stand = new THREE.Mesh(new THREE.CylinderGeometry(37, 36, 4, 128), new THREE.MeshStandardMaterial({ color: 0xc3c8d0, roughness: 1 }));
+  stand.position.y = -2.05; lineup.add(stand); shadowUnder(lineup, 100, -13);
+
+  const extras = [recovery, lineup];
+  extras.forEach((g) => {
+    stage.scene.add(g); g.updateMatrixWorld(true);
+    const cloud = blank();
+    sample(meshesIn(g).filter((m) => m.geometry.type !== 'PlaneGeometry'), cloud, 0, N, 1);
+    clouds.push(cloud); g.visible = false;
+  });
+  function show(i) {
+    extras.forEach((g, n) => { g.visible = i === n + 3; });
+    if (V[i].base) stage.setActiveBase(V[i].base);
+    for (const v of V.slice(0, 3)) stage.getBaseGroup(v.base).visible = v === V[i];
+  }
+
+  // a person for scale in every display: true height, round head, waving
+  const skin = new THREE.MeshStandardMaterial({ color: 0xf4f1ec, roughness: 0.7 }), suit = new THREE.MeshStandardMaterial({ color: 0x2c3a57, roughness: 0.8 });
+  function person() {
+    const g = new THREE.Group(), arm = new THREE.Group();
+    const add = (to, geo, mat, x, y, z = 0, tilt = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.z = tilt; to.add(m); };
+    const limb = (r, len) => new THREE.CapsuleGeometry(r, len, 4, 10);
+    add(g, new THREE.SphereGeometry(0.3, 24, 18), skin, 0, 1.5);
+    for (const x of [-0.1, 0.1]) add(g, new THREE.SphereGeometry(0.04, 10, 8), suit, x, 1.53, 0.28);
+    add(g, limb(0.17, 0.4), suit, 0, 0.9);
+    for (const x of [-0.11, 0.11]) add(g, limb(0.075, 0.45), suit, x, 0.3);
+    add(g, limb(0.06, 0.45), suit, -0.29, 0.92, 0, -0.35);
+    add(arm, limb(0.06, 0.45), suit, 0, 0.27);
+    arm.position.set(0.2, 1.1, 0); g.add(arm); g.userData.arm = arm;
+    return g;
+  }
+  const up = (y, text) => [y, text];
+  const INFO = [
+    { floor: 0, D: 27, th: 1.07, y0: 4.2, H: 70, parts: [up(67, 'Fairing'), up(48, 'Interstage'), up(6, '9 × Merlin 1D')] },
+    { floor: 0, D: 29, th: 1.19, y0: 4.8, H: 70, parts: [up(68, 'Fairing'), up(30, 'Side boosters'), up(6, '27 × Merlin 1D')] },
+    { floor: 0, D: 30, th: 1.23, y0: 19.5, H: 124.4, parts: [up(118, 'Starship'), up(89, 'Hot stage'), up(22, '33 × Raptor 3')] },
+    { floor: DECK, D: 17, th: 0.8, y0: DECK, H: Math.round(new THREE.Box3().setFromObject(rig.group).max.y - DECK), parts: [] },
+    { floor: 0, D: 27, th: 0.4, y0: 0, H: 124.4, parts: [] },
+  ];
+  const top3 = DECK + INFO[3].H;
+  INFO[3].parts = [up(top3 - 1, 'Interstage'), up(top3 - 5, 'Grid fins'), up(DECK + 2, 'Landing legs')];
+  const people = INFO.map((n, i) => {
+    const p = person(); p.position.set(Math.sin(n.th) * n.D, n.floor, Math.cos(n.th) * n.D);
+    (i < 3 ? stage.getBaseGroup(V[i].base) : extras[i - 3]).add(p); return p;
+  });
+
+  const part = (g, node, radius, title, detail) => {
+    const o = g.getObjectByName(node);
+    return o ? [new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3()).y, radius, title, detail] : null;
+  };
+  stage.scene.updateMatrixWorld(true);
+  const f9 = stage.getBaseGroup('lc-39a').getObjectByName('f9b5'), heavy = stage.getBaseGroup('pad-39a-h').getObjectByName('fh'), ss = stage.getBaseGroup('starbase-a');
+  [
+    [part(f9, 'fairing-a', 2.6, 'Fairing', '5.2 m diameter'), part(f9, 'interstage', 1.85, 'Interstage', 'Carbon composite'), part(f9, 'skirt', 1.85, 'Octaweb', '9 × Merlin 1D')],
+    [part(heavy, 'fairing-a', 2.6, 'Fairing', '5.2 m diameter'), part(heavy, 'sr-lox', 5.6, 'Side boosters', 'Two Falcon 9 cores'), part(heavy, 'core-skirt', 5.6, 'Engines', '27 × Merlin 1D')],
+    [part(ss, 'starship-upper-stage', 4.5, 'Starship', 'Upper stage'), part(ss, 'hot-stage-lower-collar', 4.5, 'Hot stage ring', 'Vented interstage'), part(ss, 'superheavy-engine-skirt', 4.5, 'Super Heavy', '33 × Raptor 3')],
+    [part(rig.group, 'interstage', 1.85, 'Interstage', 'Carbon composite'), part(rig.group, 'gridfin-1', 2.6, 'Grid fins', 'Titanium, deployed'), part(rig.group, 'legs', 4, 'Landing legs', 'Four, deployed')],
+    [],
+  ].forEach((list, i) => { INFO[i].parts = list.filter(Boolean); });
+
+  // walk mode: joystick moves the person, dragging anywhere else turns the view
+  const walk = $('#walk'), stick = $('#stick'), knob = $('#knob'), move = { x: 0, y: 0 }, keys = {};
+  let yaw = 0, pitch = 0, stickId = null, lookId = null, lx = 0, ly = 0, inside = false;
+  const steer = (e) => {
+    const box = stick.getBoundingClientRect(), dx = e.clientX - box.left - 56, dy = e.clientY - box.top - 56, s = Math.min(1, 40 / (Math.hypot(dx, dy) || 1));
+    move.x = dx * s / 40; move.y = dy * s / 40; knob.style.translate = `${dx * s}px ${dy * s}px`;
+  };
+  walk.onpointerdown = (e) => {
+    if (e.target.closest('#back')) return;
+    walk.setPointerCapture(e.pointerId);
+    if (e.target === stick) { stickId = e.pointerId; steer(e); } else { lookId = e.pointerId; lx = e.clientX; ly = e.clientY; }
+  };
+  walk.onpointermove = (e) => {
+    if (e.pointerId === stickId) steer(e);
+    if (e.pointerId === lookId) { yaw += (e.clientX - lx) * 0.005; pitch = THREE.MathUtils.clamp(pitch + (e.clientY - ly) * 0.004, -0.5, 1.45); lx = e.clientX; ly = e.clientY; }
+  };
+  walk.onpointerup = walk.onpointercancel = (e) => {
+    if (e.pointerId === stickId) { stickId = null; move.x = move.y = 0; knob.style.translate = '0px'; }
+    if (e.pointerId === lookId) lookId = null;
+  };
+  walk.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') zoomed = false; if (zoomed) keys[e.key.toLowerCase()] = true; });
+  addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  const anno = $('#anno'), hi = $('#hi'), back = $('#back'), v3 = new THREE.Vector3(), nearEye = new THREE.Vector3(), nearLook = new THREE.Vector3(), aim = new THREE.Vector3();
+  let zoom = 0, zoomed = false, built = -2;
+  hi.onclick = () => { zoomed = true; }; back.onclick = () => { zoomed = false; };
+  $('#pick').addEventListener('click', () => { zoomed = false; });
+  const screen = (x, y, z) => { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * anno.clientWidth, (1 - v3.y) / 2 * anno.clientHeight]; };
+  function frame(dt, settled) {
+    if (cur < 0) zoomed = false;
+    zoom = clamp(zoom + (zoomed ? dt : -dt) / (calm ? 0.01 : 2.2));
+    const z = smooth(zoom, 0, 1), n = INFO[cur], p = people[cur];
+    camera.position.copy(eye); aim.copy(look); camera.fov = 40;
+    let walking = false;
+    if (n && zoomed && !inside) { inside = true; yaw = Math.atan2(-p.position.x, -p.position.z); pitch = 0.38; }
+    if (n && z > 0) {
+      const fx = Math.sin(yaw), fz = Math.cos(yaw);
+      const mx = (keys.d || keys.arrowright ? 1 : 0) - (keys.a || keys.arrowleft ? 1 : 0) + move.x;
+      const my = (keys.s || keys.arrowdown ? 1 : 0) - (keys.w || keys.arrowup ? 1 : 0) + move.y;
+      walking = zoomed && Math.hypot(mx, my) > 0.08;
+      if (walking) {
+        const vx = -fx * my - fz * mx, vz = -fz * my + fx * mx;
+        let x = p.position.x + vx * 7 * dt, zz = p.position.z + vz * 7 * dt;
+        for (const [ax, min] of [[[0, 6]], [[0, 9]], [[0, 9]], [[0, 6]], [[-24, 6], [0, 9], [24, 7]]][cur]) { // keep clear of the hulls
+          const d = Math.hypot(x - ax, zz); if (d < min) { x = ax + (x - ax) * min / d; zz *= min / d; }
         }
-        const geometry = part.capabilities?.geometry;
-        if (geometry?.params) {
-          for (const key of ['radius', 'outerRadius', 'aftRadius', 'forwardRadius']) {
-            const value = geometry.params[key];
-            if (Number.isFinite(value)) radii.push(value);
-          }
-        }
-        const tankParams = tank?.tank?.params;
-        if (tankParams && Number.isFinite(tankParams.outerRadius)) radii.push(tankParams.outerRadius);
-        if (part.kind === 'engine' && part.capabilities?.stage !== 's2' && part.capabilities?.resolvedEngine) {
-          firstStageEngines.push(part.capabilities.resolvedEngine);
-        }
+        if (cur === 3) { x = THREE.MathUtils.clamp(x, -18, 18); zz = THREE.MathUtils.clamp(zz, -30, 30); }
+        else { const cx = cur === 2 ? -8 : 0, max = [32, 34, 42, 0, 35][cur], d = Math.hypot(x - cx, zz); if (d > max) { x = cx + (x - cx) * max / d; zz *= max / d; } }
+        p.position.x = x; p.position.z = zz; p.rotation.y = Math.atan2(vx, vz);
       }
-
-      const counts = new Map();
-      for (const radius of radii) {
-        const key = radius.toFixed(3);
-        counts.set(key, (counts.get(key) ?? 0) + 1);
+      nearEye.set(p.position.x - fx * 7, n.floor + 2.4, p.position.z - fz * 7);
+      nearLook.set(nearEye.x + fx * Math.cos(pitch) * 20, nearEye.y + Math.sin(pitch) * 20, nearEye.z + fz * Math.cos(pitch) * 20);
+      camera.position.lerp(nearEye, z); aim.lerp(nearLook, z); camera.fov = 40 + 44 * z;
+    } else if (inside && n) { inside = false; people.forEach((q, i) => q.position.set(Math.sin(INFO[i].th) * INFO[i].D, INFO[i].floor, Math.cos(INFO[i].th) * INFO[i].D)); }
+    camera.updateProjectionMatrix(); camera.lookAt(aim); camera.updateMatrixWorld();
+    walk.classList.toggle('on', zoomed);
+    for (const el of [$('#title'), $('#fleet')]) el.style.opacity = 1 - z;
+    $('#fleet').style.visibility = z > 0.9 ? 'hidden' : 'visible';
+    if (p) {
+      p.position.y = n.floor + (walking ? Math.abs(Math.sin(clock * 10)) * 0.14 : 0);
+      if (!walking) p.lookAt(camera.position.x, p.position.y, camera.position.z);
+      p.userData.arm.rotation.z = walking ? -2.7 + Math.sin(clock * 10) * 0.25 : -0.95 + Math.sin(clock * 7) * 0.35;
+    }
+    const rest = Math.abs($('#fleet').getBoundingClientRect().top) < innerHeight * 0.06; // never over the next section
+    const show_ = settled && rest && cur >= 0 && !zoomed && z === 0;
+    anno.classList.toggle('on', show_); hi.classList.toggle('on', settled && rest && cur >= 0 && !zoomed);
+    if (!n) return;
+    const [hx, hy] = screen(p.position.x, p.position.y + 2.2, p.position.z);
+    hi.style.left = `${hx}px`; hi.style.top = `${hy}px`;
+    if (built !== cur) {
+      built = cur;
+      const item = (d, extra) => `<g style="--d:${d}s"><path pathLength="1"/>${extra}<text></text></g>`;
+      anno.innerHTML = item(0, '') + [0.25, 0.45, 0.65].map((d) => item(d, '<circle r="2.5"/><text class="t"></text>')).join('');
+    }
+    const [ruler, ...tags] = anno.children, W = anno.clientWidth;
+    // height ruler on the left
+    const step = n.H > 80 ? 50 : 20, marks = [0, step, step * 2, n.H].filter((m, i) => i === 3 || m < n.H - step * 0.4);
+    let d = `M14 ${screen(0, n.y0, 0)[1]}V${screen(0, n.y0 + n.H, 0)[1]}`, text = '';
+    for (const m of marks) { const y = screen(0, n.y0 + m, 0)[1]; d += `M14 ${y}h8`; text += `<tspan x="26" y="${y + 4}">${m} m</tspan>`; }
+    ruler.firstChild.setAttribute('d', d); ruler.lastChild.innerHTML = text;
+    // labelled parts on the right, kept from colliding
+    let floorY = 0;
+    const right = v3.setFromMatrixColumn(camera.matrixWorld, 0).clone();
+    tags.forEach((g, i) => {
+      const item = n.parts[i]; g.style.display = item ? '' : 'none';
+      if (!item) return;
+      const [wy, radius, title, detail] = item, [x, y] = screen(right.x * radius, wy, right.z * radius);
+      const ty = Math.max(y, floorY), tx = W - 10, col = W - 108;
+      floorY = ty + 40;
+      const [line, dot, small, name] = g.children;
+      line.setAttribute('d', ty === y ? `M${x} ${y}H${tx}` : `M${x} ${y}H${col - 12}L${col} ${ty}H${tx}`);
+      dot.setAttribute('cx', x); dot.setAttribute('cy', y);
+      for (const [el, value, dy] of [[name, title, -6], [small, detail, 14]]) {
+        el.setAttribute('x', tx); el.setAttribute('y', ty + dy); el.setAttribute('text-anchor', 'end'); el.textContent = value;
       }
-      let coreRadius = null;
-      let best = 0;
-      for (const [key, count] of counts) {
-        if (count > best) { best = count; coreRadius = Number(key); }
-      }
+    });
+  }
 
-      const liftoffBurn = summary.burns.find((burn) => burn.liftoff || burn.id === 'liftoff') ?? summary.burns[0] ?? null;
-      const engineId = firstStageEngines[0]?.id ?? null;
-      const engineName = engineId ? (getEngine(engineId)?.name ?? engineId).split(' (')[0] : 'engine';
+  const first = wordmark(), geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(first.p.slice(), 3));
+  geo.setAttribute('to', new THREE.BufferAttribute(first.p.slice(), 3));
+  geo.setAttribute('seed', new THREE.BufferAttribute(new Float32Array(N).map(() => Math.random()), 1));
+  const u = { m: { value: 1 }, a: { value: 0 }, time: { value: 0 }, px: { value: Math.min(devicePixelRatio, 2) * 1.15 } };
+  const points = new THREE.Points(geo, new THREE.ShaderMaterial({
+    uniforms: u, transparent: true, depthWrite: false,
+    vertexShader: `attribute vec3 to; attribute float seed; uniform float m, a, time, px; varying float alpha;
+      void main(){
+        float k=clamp(m*1.3-seed*.3,0.,1.); k=k*k*k*(k*(k*6.-15.)+10.);
+        vec3 p=mix(position,to,k);
+        p+=vec3(sin(seed*40.+time*.9), cos(seed*23.+time*.7), sin(seed*71.+time*.6))*sin(k*3.14159)*(1.+fract(seed*9.)*3.);
+        alpha=a*(.25+fract(seed*5.)*.5);
+        gl_PointSize=px*(.7+fract(seed*3.)*.6);
+        gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+      }`,
+    fragmentShader: `varying float alpha; void main(){ if(length(gl_PointCoord-.5)>.5) discard; gl_FragColor=vec4(.11,.14,.19,alpha); }`,
+  }));
+  points.frustumCulled = false; scene.add(points);
+  // a few slow motes keep the air alive
+  const motes = new THREE.Points(new THREE.BufferGeometry().setFromPoints(Array.from({ length: 500 }, () => new THREE.Vector3((Math.random() - 0.5) * 300, Math.random() * 180 - 40, (Math.random() - 0.5) * 120))),
+    new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, color: 0x65707f, transparent: true, opacity: 0.35, depthWrite: false }));
+  scene.add(motes);
+  requestAnimationFrame(() => root.classList.remove('intro'));
 
-      return {
-        site: vehicleId === 'fh' ? 'Cape Canaveral · Pad 39A-H' : 'Kennedy Space Center · LC-39A',
-        vehicleName: built.info.name,
-        status: vehicleId === 'fh' ? 'ACTIVE TRI-CORE' : 'ACTIVE',
-        statusKind: 'active',
-        specs: [
-          ['Height', fmtLen(summary.heightM), true],
-          ['Core diameter', Number.isFinite(coreRadius) ? fmtLen(coreRadius * 2) : '—', false],
-          ['Liftoff mass', fmtMass(summary.massKg), false],
-          ['Propellant', fmtMass(propellantKg), false],
-          ['Main engines', liftoffBurn ? `${liftoffBurn.engineCount} × ${engineName}` : '—', true],
-          ['Liftoff thrust (SL)', liftoffBurn ? fmtKn(liftoffBurn.thrustSlN) : '—', true],
-          ['Isp (vacuum)', liftoffBurn && Number.isFinite(liftoffBurn.ispVacS) ? `${Math.round(liftoffBurn.ispVacS)} s` : '—', false],
-          ['Ideal Δv (vac)', Number.isFinite(summary.totalDvVacMps) ? `${Math.round(summary.totalDvVacMps).toLocaleString()} m/s` : '—', false],
-        ],
-        note: `${summary.partCount} parts · ${summary.burns.length} staged burns · dry ${fmtMass(dryKg)} · live SSOT (hardware-specs.js + f9-vehicles.json). Grid fins ${GRID_FIN_SPEC.spanM.toFixed(2)} m × ${GRID_FIN_SPEC.widthM.toFixed(2)} m · leg deploy ${ACTUATOR_SPECS.legDeploy.maxRate > 0 ? (1 / ACTUATOR_SPECS.legDeploy.maxRate).toFixed(2) : '—'} s.`,
-        hudLabel: vehicleId === 'fh' ? 'PAD 39A-H · FALCON HEAVY' : 'LC-39A · FALCON 9 B5',
-      };
+  const smooth = THREE.MathUtils.smootherstep;
+  let cur = -1, prev = -1, T = 9, held = 0, clock = 0, drag = 0, down = null, last = performance.now();
+  const look = new THREE.Vector3(0, 40, 0), eye = new THREE.Vector3(0, 40, 150), fromLook = look.clone(), fromEye = eye.clone(), toLook = look.clone(), toEye = eye.clone();
+  addEventListener('pointermove', (e) => { if (down !== null) { drag += (e.clientX - down) * 0.006; down = e.clientX; } });
+  $('#fleet').onpointerdown = (e) => { down = e.clientX; };
+  addEventListener('pointerup', () => { down = null; }); addEventListener('pointercancel', () => { down = null; });
+
+  function go(next) {
+    geo.attributes.position.array.set(geo.attributes.to.array);
+    geo.attributes.to.array.set((next < 0 ? wordmark() : clouds[next]).p);
+    geo.attributes.position.needsUpdate = geo.attributes.to.needsUpdate = true;
+    fromLook.copy(look); fromEye.copy(eye);
+    prev = cur; cur = next; T = 0; held = 0; u.m.value = 0;
+  }
+  requestAnimationFrame(function loop(now) {
+    requestAnimationFrame(loop);
+    const dt = Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now; clock += calm ? 0 : dt;
+    const covered = $('#index').getBoundingClientRect().top;
+    if (covered < innerHeight * 0.6) { anno.classList.remove('on'); hi.classList.remove('on'); zoomed = false; }
+    if (covered <= 0) return;
+    T += calm ? 10 : dt;
+    const next = scrollY < innerHeight * 0.45 ? -1 : want;
+    if (next !== cur && T > 2.3) go(next);
+    u.m.value = clamp((T - 0.2) / 1.6); u.time.value = clock;
+    u.a.value = smooth(T, 0, 0.45) * (1 - smooth(T, 1.6, 2.3));
+    if (auto && !zoomed && cur >= 0 && cur === want && T > 2.3) {
+      held += dt;
+      $('#pick').children[cur].style.setProperty('--p', `${clamp(held / 7) * 100}%`);
+      if (held > 7) { want = (cur + 1) % V.length; caption(); }
     }
 
-    /** Clear M3 DEVELOPMENT roadmap specs for Starship / Super Heavy (not engine-computed). */
-    const STARSHIP_SPECS = {
-      site: 'Boca Chica · Starbase Pad A',
-      vehicleName: 'Starship / Super Heavy',
-      status: 'M3 DEVELOPMENT',
-      statusKind: 'dev',
-      specs: [
-        ['Height', '124.4 m (stacked)', true],
-        ['Diameter', '9 m', false],
-        ['Material', '304L stainless steel', false],
-        ['Super Heavy booster', '72.3 m · 33 × Raptor 3 · 4 chines · 3 V3 grid fins', true],
-        ['Starship upper stage', '52.1 m · 6 × Raptor 3 · 140° fwd flaps', false],
-        ['Thermal protection', '180° windward heatshield tiles + 4 swept flaps', false],
-        ['Catch system', 'Mechazilla chopsticks @ ship catch pins + aft SQD arm', false],
-        ['Roadmap', 'M3 DEVELOPMENT · orbital catch & reuse', true],
-      ],
-      note: 'M3 DEVELOPMENT roadmap preview — procedural 3D concept in the showcase, not yet wired into the 6-DOF engine dataset. Figures are public Starship / Super Heavy design targets.',
-      hudLabel: 'STARBASE PAD A · STARSHIP M3',
-    };
-
-    const specByBase = {};
-    let activeBase = 'lc-39a';
-    const baseButtons = [...document.querySelectorAll('.base-pick')];
-
-    function renderSpecCard(entry) {
-      document.getElementById('baseSite').textContent = entry.site;
-      document.getElementById('baseVehicleName').textContent = entry.vehicleName;
-      const status = document.getElementById('baseStatus');
-      status.textContent = entry.status;
-      status.classList.toggle('is-dev', entry.statusKind === 'dev');
-      const grid = document.getElementById('baseSpecGrid');
-      grid.replaceChildren();
-      for (const [label, value, accent] of entry.specs) {
-        const row = document.createElement('div');
-        row.className = 'spec-row';
-        const labelNode = document.createElement('span');
-        labelNode.className = 'spec-label';
-        labelNode.textContent = label;
-        const valueNode = document.createElement('span');
-        valueNode.className = accent ? 'spec-value accent' : 'spec-value';
-        valueNode.textContent = value;
-        row.append(labelNode, valueNode);
-        grid.append(row);
-      }
-      document.getElementById('baseSpecNote').textContent = entry.note;
-      const hud = document.getElementById('hudBase');
-      if (hud) hud.textContent = entry.hudLabel;
+    if (cur < 0) { toLook.set(0, 40, 0); toEye.set(0, 40, 150); }
+    else {
+      const c = V[cur].cam ?? engine.SHOWCASE_BASE_CATALOG[V[cur].base].camera, tall = camera.aspect < 0.8, big = cur === 2;
+      const r = c.half ? Math.max(c.radius, c.half * 1.1 / (0.364 * camera.aspect)) : c.radius * (tall ? (big ? 1.85 : 1.52) : (big ? 1.2 : 1.08));
+      const th = c.theta + Math.sin(clock * 0.12) * 0.25 + drag;
+      toLook.set(c.targetX, c.targetY - r * (tall ? 0.11 : 0.06), 0);
+      toEye.set(toLook.x + Math.sin(th) * r, toLook.y + r * 0.2, Math.cos(th) * r);
     }
+    const k = smooth(T, 0, 2.1);
+    look.lerpVectors(fromLook, toLook, k); eye.lerpVectors(fromEye, toEye, k);
+    frame(dt, T > 2.3);
 
-    let stage = null;
-    const LIGHT_MODES = ['studio', 'bright', 'night'];
-    const lightButtons = [...document.querySelectorAll('.showcase-light-btn')];
-    let activeLightMode = 'studio';
-
-    function applyShowcaseLightMode(mode) {
-      const next = LIGHT_MODES.includes(mode) ? mode : 'studio';
-      activeLightMode = next;
-      document.body.dataset.lightMode = next;
-      stage?.setLightMode(next);
-      for (const button of lightButtons) {
-        const on = button.dataset.lightMode === next;
-        button.classList.toggle('is-active', on);
-        button.setAttribute('aria-pressed', on ? 'true' : 'false');
-      }
-      return next;
+    const leaving = T < 0.55, shown = leaving ? prev : cur;
+    const opacity = leaving ? 1 - smooth(T, 0, 0.55) : smooth(T, 1.45, 2.25);
+    $('#solid').style.opacity = shown >= 0 ? opacity : 0;
+    if (shown >= 0 && opacity > 0) {
+      show(shown);
+      stage.scene.background.set(0xdce1e8); // the stage repaints this when the base changes
+      if (stage.scene.fog) { stage.scene.fog.color.set(0xdce1e8); stage.scene.fog.near = 300; stage.scene.fog.far = 900; }
+      for (const l of lamps) { l.color.set(0xffffff); l.groundColor?.set(0xaab0bb); }
+      stage.render();
     }
-    for (const button of lightButtons) {
-      button.addEventListener('click', () => applyShowcaseLightMode(button.dataset.lightMode));
-    }
-    applyShowcaseLightMode('studio');
-
-    function selectBase(id, { immediate = false } = {}) {
-      if (!specByBase[id]) return;
-      activeBase = id;
-      stage?.setActiveBase(id, { immediate });
-      for (const button of baseButtons) {
-        const on = button.dataset.base === id;
-        button.classList.toggle('is-active', on);
-        button.setAttribute('aria-pressed', on ? 'true' : 'false');
-      }
-      renderSpecCard(specByBase[id]);
-    }
-
-    for (const button of baseButtons) {
-      button.addEventListener('click', () => selectBase(button.dataset.base));
-    }
-
-    try {
-      // ZADS embedded brand font (SpaceXFont) — loaded before any 3D vehicle mesh / canvas livery.
-      const [, vehiclesFile, structuresFile, sitesFile] = await Promise.all([
-        loadZadsFont(),
-        readJson('../data/vehicles/f9-vehicles.json'),
-        readJson('../data/parts/f9b5-structures.json'),
-        readJson('../data/sites.json'),
-      ]);
-      const sites = createSitesRegistry(sitesFile);
-
-      specByBase['lc-39a'] = computeVehicleSpecs({ vehiclesFile, structuresFile, sites, vehicleId: 'f9b5' });
-      specByBase['pad-39a-h'] = computeVehicleSpecs({ vehiclesFile, structuresFile, sites, vehicleId: 'fh' });
-      specByBase['starbase-a'] = STARSHIP_SPECS;
-
-      // Single WebGLRenderer context for the whole hub — mobile GPU safe.
-      const showcaseCanvas = document.getElementById('showcaseCanvas');
-      stage = createShowcaseStage({
-        THREE,
-        canvas: showcaseCanvas,
-        data: { vehicles: vehiclesFile, structures: structuresFile.parts },
-        structures: structuresFile.parts,
-        activeBase: 'lc-39a',
-        orbitElement: document.getElementById('basesDrag'),
-        autoStart: true,
-      });
-      window.zadsShowcase = stage;
-      applyShowcaseLightMode(activeLightMode);
-
-      selectBase('lc-39a', { immediate: true });
-    } catch (error) {
-      window.f9ShowError?.(error);
-    }
-  </script>
+    motes.rotation.y = clock * 0.008;
+    dots.render(scene, camera);
+  });
+} catch (e) {
+  console.error(e);
+  root.classList.remove('intro');
+  $('#spec').textContent = '3D view could not load. Serve the repo root over HTTP, check your connection and reload.';
+}
+</script>
 </body>
 </html>
