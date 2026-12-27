@@ -31,12 +31,12 @@ const SITE_SURFACE_KIND = Object.freeze({
 const SITE_MAX_DISTANCE_M = 5000;
 const LOW_ALTITUDE_MAX_M = 400;
 const DELUGE_MAX_HEIGHT_M = 120;
-const TRANSMITTANCE_MIN = 0.05;
 const DEFAULT_CAMERA_FAR_M = 5e8;
 const DEFAULT_EXPOSURE = 1;
 const DEFAULT_DT_S = 1 / 60;
 const DEFAULT_EXIT_DIAMETER_M = 0.92;
 const MAX_RCS_PUFFS = 16;
+const CLEAR_AIR = Object.freeze([1, 1, 1]);
 const ZERO3 = Object.freeze([0, 0, 0]);
 const UP_Y = Object.freeze([0, 1, 0]);
 const FALLBACK_HEIGHT_M = 1e9;
@@ -91,27 +91,6 @@ function collectGroundSites(registry) {
       }
     }
   }
-  return out;
-}
-
-function readAtmoTransmittance(atmoUniforms, out) {
-  const value = atmoUniforms?.uSunT?.value;
-  let r = 1;
-  let g = 1;
-  let b = 1;
-  if (value) {
-    const vr = value.x ?? value.r ?? value[0];
-    const vg = value.y ?? value.g ?? value[1];
-    const vb = value.z ?? value.b ?? value[2];
-    if (isNumber(vr) && isNumber(vg) && isNumber(vb)) {
-      r = vr;
-      g = vg;
-      b = vb;
-    }
-  }
-  out[0] = clamp(r, TRANSMITTANCE_MIN, 1);
-  out[1] = clamp(g, TRANSMITTANCE_MIN, 1);
-  out[2] = clamp(b, TRANSMITTANCE_MIN, 1);
   return out;
 }
 
@@ -244,7 +223,6 @@ export function createVolumetricFx({
   groundFx.mesh.visible = layerVisibleBool;
   groundFx.light.visible = layerVisibleBool;
 
-  const _transmittance = [1, 1, 1];
   const _siteEnu = new Float64Array(3);
   const _anchorEci = new Float64Array(3);
   const _surfaceEcef = new Float64Array(3);
@@ -535,7 +513,8 @@ export function createVolumetricFx({
       ignitionTick: record.ignitionTick,
       rcsPuffs,
       cameraFar,
-      atmoTransmittance: _transmittance,
+      // The plume is self-luminous: uSunT (sun-to-ground) must not dim it at night or sunset.
+      atmoTransmittance: CLEAR_AIR,
       screenCoverage: 0.25,
       frameMs,
       dtS,
@@ -571,7 +550,6 @@ export function createVolumetricFx({
     const exposure = renderer && isNumber(renderer.toneMappingExposure)
       ? renderer.toneMappingExposure : DEFAULT_EXPOSURE;
     const dt = isNumber(dtS) && dtS > 0 ? dtS : DEFAULT_DT_S;
-    readAtmoTransmittance(atmoUniforms, _transmittance);
 
     for (const [bodyId, record] of [...clusters]) {
       if (!sim.state.bodies.has(bodyId)) disposeRecord(record, bodyId);

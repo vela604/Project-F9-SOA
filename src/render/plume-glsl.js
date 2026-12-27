@@ -46,6 +46,127 @@ float diamonds(float x, float d, float sM, float L) {
 }
 `;
 
+// high/ultra march body: rhombic Mach disks, hot core, heat colour ramp, sooty tail, vacuum bell.
+const CINE_BODY = `    vec3 p = vCam + rd * t;
+    t += dt;
+    float x = max(p.x, 0.0);
+    float vac = clamp(1.0 - uAB / 0.88, 0.0, 1.0);
+    float r = jetRadius(x);
+    // First-stage cluster at altitude: extra bell flare.
+    if (uHalfGap > 1e-3) r *= 1.0 + vac * vac * (1.0 - exp(-x / (14.0 * max(uRe, 1e-3))));
+    float along = x / max(uLen, 1e-3);
+    vec2 nz = nearest(p.yz);
+    float u = nz.x / r;
+    float adv = x - mod(uTimeS, 64.0) * 90.0;
+    vec3 q = vec3(adv / (2.6 * re), p.yz / (0.9 * re));
+    float turb = 0.55 * noise(q) + 0.30 * noise(q * 2.03 + 17.0) + 0.15 * noise(q * 4.11 + 41.0);
+    float mixing = smoothstep(1.5 * re, 18.0 * re, x);
+    float edge = u + (turb - 0.5) * 2.1 * mixing;
+    float soot = clamp(uSootExt / 0.08, 0.0, 1.0);
+    float dense = 1.0 - vac;
+    float falloff = mix(2.0, 1.2, dense);
+    float tube = min(pow(re / r, falloff), 4.0);
+    float body = (1.0 - smoothstep(0.55, 1.2, edge)) * tube * nz.y;
+    float fade = 1.0 - smoothstep(0.45, 1.0, along);
+    fade *= mix(1.0, smoothstep(0.25, 0.75, turb) * 1.8, smoothstep(0.25, 0.75, along));
+    // Heat ramp: white-yellow, orange-amber, sooty red. Presets keep their hue.
+    float heatX = x / re + 7.0 * (edge - 0.4);
+    vec3 ember = uShearRgb * mix(vec3(1.0), vec3(0.55, 0.22, 0.14), soot);
+    vec3 flame = mix(uCoreRgb, uShearRgb * vec3(1.0, 0.82, 0.6), smoothstep(-1.0, 13.0, heatX));
+    flame = mix(flame, ember, smoothstep(28.0, 70.0, heatX));
+    vec3 jet = flame * body * (0.08 + 0.75 * turb * turb) * mix(1.0, 0.45, smoothstep(20.0 * re, 70.0 * re, x));
+    // Under-expanded: limb-bright translucent bell.
+    float rim = exp(-12.0 * (edge - 0.8) * (edge - 0.8));
+    vec3 bell = mix(uShearRgb, vec3(0.42, 0.52, 0.85), 0.45 * rim) * (0.25 + 1.1 * rim) * body * (0.7 + 0.6 * turb) * 2.2;
+    jet = mix(jet, bell, vac);
+    float dens = body;
+    // Far field: neighbouring jets merge into one column. Never for a single engine.
+    if (uHalfGap > 1e-3) {
+      float m = smoothstep(1.1, 2.6, r / uHalfGap);
+      float R = max(uClusterR + r, 1e-3);
+      float v = length(p.yz) / R;
+      float ve = v + (turb - 0.5) * 0.9 * mixing;
+      float md = (1.0 - smoothstep(0.5, 1.2, ve)) * min(uActiveCount * pow(re / R, falloff), 4.0) * uThrAvg;
+      vec3 mc = mix(uCoreRgb, uShearRgb * vec3(1.0, 0.82, 0.6), smoothstep(0.0, 18.0, heatX + 14.0 * v));
+      mc = mix(mc, ember, smoothstep(30.0, 75.0, x / re + 18.0 * (v - 0.3)));
+      vec3 merged = mc * md * (0.06 + 0.85 * turb * turb) * mix(1.0, 0.5, smoothstep(20.0 * re, 70.0 * re, x));
+      merged = mix(merged, vec3(0.62, 0.6, 0.82) * md * (0.3 + 0.7 * turb), 0.6 * vac) * (1.0 + 1.6 * vac);
+      jet = mix(jet, merged, m);
+      dens = mix(dens, md, m);
+    }
+    // Core and diamonds are added after the merge, so a cluster keeps them.
+    float cell = max(uL, 1e-3);
+    float k = floor(x / cell + 0.5);
+    float shockK = clamp(uShock * 3.0, 0.0, 1.0) * dense * dense * dense * dense;
+    float node = abs(x - k * cell - (turb - 0.5) * 0.5 * re * mixing) / (0.27 * cell) + nz.x / (0.58 * r);
+    float disk = (1.0 - smoothstep(0.45, 1.05, node)) * step(0.5, k) * exp(-pow(max(k - 1.0, 0.0) / 2.8, 2.0));
+    float lattice = u < 0.9 ? diamonds(x, nz.x, uSM, uL) : 0.0;
+    float gapDim = 1.0 - 0.7 * shockK * exp(-x / (5.0 * cell)) * (1.0 - disk) * smoothstep(0.25 * cell, 0.7 * cell, x);
+    float core = exp(-4.0 * u * u) * (1.0 - smoothstep(3.0 * re, max(0.4 * uAB * uLen, 6.0 * re), x)) * tube * nz.y;
+    vec3 white = mix(uCoreRgb, vec3(1.0), 0.45);
+    vec3 hotEmit = mix(uCoreRgb, white, exp(-x / (6.0 * re))) * core * 1.05 * gapDim * mix(1.0, 0.6, vac)
+      + white * (disk * 6.5 + lattice * 0.5) * shockK * nz.y;
+    vec3 emit = jet + hotEmit;
+    float flash = uTeaTeb * (1.0 - smoothstep(0.0, 2.5 * re, x)) * (1.0 - smoothstep(0.8, 1.6, u)) * step(0.0, nz.y - 1e-4);
+    emit += vec3(0.25, 3.0, 0.45) * flash;
+    float ds = dt / re;
+    col += trans * emit * fade * ds * 0.35;
+    float smoke = 1.0 + 1.6 * soot * smoothstep(0.2, 0.6, along);
+    trans *= exp(-max(uSootExt * dens * smoke * (1.0 - 0.8 * vac) * fade * ds, 0.0));`;
+
+// Cone around the visible jet: concentrates the samples where there is gas.
+const CINE_CLIP = `  {
+    float r0 = uClusterR + 2.8 * max(uRe, uRj);
+    float kc = 2.8 * uSpread;
+    float rad = r0 + kc * vCam.x;
+    float qa = a - kc * kc * rd.x * rd.x;
+    float qb = dot(vCam.yz, rd.yz) - kc * rd.x * rad;
+    float qc = dot(vCam.yz, vCam.yz) - rad * rad;
+    if (qa > 1e-6) {
+      float h = qb * qb - qa * qc;
+      if (h <= 0.0) discard;
+      h = sqrt(h);
+      t0 = max(t0, (-qb - h) / qa);
+      t1 = min(t1, (-qb + h) / qa);
+    }
+  }
+`;
+
+const CLASSIC_BODY = `    vec3 p = vCam + rd * t;
+    t += dt;
+    float x = max(p.x, 0.0);
+    float r = jetRadius(x);
+    float along = x / max(uLen, 1e-3);
+    float fade = 1.0 - smoothstep(0.45, 1.0, along);
+    vec2 nz = nearest(p.yz);
+    float u = nz.x / r;
+    float turb = noise(vec3((x - mod(uTimeS, 64.0) * 90.0) / (2.0 * re), p.yz / re));
+    float edge = u + (turb - 0.5) * 0.7 * smoothstep(0.0, 8.0 * re, x);
+    float dense = clamp(uAB / 0.88, 0.0, 1.0);
+    float falloff = mix(2.0, 1.2, dense);
+    float tube = min(pow(re / r, falloff), 4.0);
+    float body = (1.0 - smoothstep(0.6, 1.25, edge)) * tube * nz.y;
+    float core = exp(-3.0 * u * u) * (1.0 - smoothstep(0.0, max(uAB, 0.05) * uLen, x)) * tube * nz.y;
+    float shock = u < 0.85 ? diamonds(x, nz.x, uSM, uL) * uShock * uAB * nz.y : 0.0;
+    vec3 emit = uShearRgb * body * (0.35 + 0.4 * turb) + uCoreRgb * (core * 1.4 + shock * 2.5);
+    float dens = body;
+    // Far field: neighbouring jets merge into one column. Never for a single engine.
+    if (uHalfGap > 1e-3) {
+      float m = smoothstep(0.8, 2.0, r / uHalfGap);
+      float R = max(uClusterR + r, 1e-3);
+      float v = length(p.yz) / R;
+      float md = (1.0 - smoothstep(0.6, 1.2, v + (turb - 0.5) * 0.5))
+        * min(uActiveCount * pow(re / R, falloff), 4.0) * uThrAvg;
+      emit = mix(emit, mix(uShearRgb, uCoreRgb, exp(-2.5 * v * v)) * md * (0.45 + 0.35 * turb), m);
+      dens = mix(dens, md, m);
+    }
+    float flash = uTeaTeb * (1.0 - smoothstep(0.0, 2.5 * re, x)) * (1.0 - smoothstep(0.8, 1.6, u)) * step(0.0, nz.y - 1e-4);
+    emit += vec3(0.25, 3.0, 0.45) * flash;
+    emit *= mix(vec3(1.0), vec3(1.0, 0.7, 0.45), smoothstep(0.2, 0.85, along) * dense);
+    float ds = dt / re;
+    col += trans * emit * fade * ds * 0.35;
+    trans *= exp(-max(uSootExt * dens * fade * ds, 0.0));`;
+
 /**
  * One draw per booster cluster. uRing[i] = (radius, count, phase, firstIndex); ring angle is
  * atan(z, y). uThr[k] = throttle of engine k (0 = out). uHalfGap = half the nozzle spacing,
@@ -54,6 +175,7 @@ float diamonds(float x, float d, float sM, float L) {
  */
 export function buildPlumeRaymarchFrag({ steps = 28, useAtmoTransmittance = true } = {}) {
   const n = Math.max(1, Math.min(96, Math.floor(Number(steps)) || 28));
+  const cine = n >= 28;
   return `
 #define STEPS ${n}
 uniform float uLen, uBoundR, uL, uSM, uShock, uAB, uTimeS, uTeaTeb, uSootExt, uGain;
@@ -121,7 +243,7 @@ void main() {
     t0 = max(t0, (-b - h) / a);
     t1 = min(t1, (-b + h) / a);
   } else if (c > 0.0) discard;
-  if (uHasDepth > 0.5) {
+${cine ? CINE_CLIP : ''}  if (uHasDepth > 0.5) {
     float d = texture(uDepth, gl_FragCoord.xy / max(uResolution, vec2(1.0))).r;
     float w = exp2(d * uLogFar) - 1.0;
     t1 = min(t1, w / max(dot(rd, vFwd), 1e-4));
@@ -135,40 +257,7 @@ void main() {
   float re = max(uRe, 1e-3);
   for (int i = 0; i < STEPS; i++) {
     if (i >= count) break;
-    vec3 p = vCam + rd * t;
-    t += dt;
-    float x = max(p.x, 0.0);
-    float r = jetRadius(x);
-    float along = x / max(uLen, 1e-3);
-    float fade = 1.0 - smoothstep(0.45, 1.0, along);
-    vec2 nz = nearest(p.yz);
-    float u = nz.x / r;
-    float turb = noise(vec3((x - mod(uTimeS, 64.0) * 90.0) / (2.0 * re), p.yz / re));
-    float edge = u + (turb - 0.5) * 0.7 * smoothstep(0.0, 8.0 * re, x);
-    float dense = clamp(uAB / 0.88, 0.0, 1.0);
-    float falloff = mix(2.0, 1.2, dense);
-    float tube = min(pow(re / r, falloff), 4.0);
-    float body = (1.0 - smoothstep(0.6, 1.25, edge)) * tube * nz.y;
-    float core = exp(-3.0 * u * u) * (1.0 - smoothstep(0.0, max(uAB, 0.05) * uLen, x)) * tube * nz.y;
-    float shock = u < 0.85 ? diamonds(x, nz.x, uSM, uL) * uShock * uAB * nz.y : 0.0;
-    vec3 emit = uShearRgb * body * (0.35 + 0.4 * turb) + uCoreRgb * (core * 1.4 + shock * 2.5);
-    float dens = body;
-    // Far field: neighbouring jets merge into one column. Never for a single engine.
-    if (uHalfGap > 1e-3) {
-      float m = smoothstep(0.8, 2.0, r / uHalfGap);
-      float R = max(uClusterR + r, 1e-3);
-      float v = length(p.yz) / R;
-      float md = (1.0 - smoothstep(0.6, 1.2, v + (turb - 0.5) * 0.5))
-        * min(uActiveCount * pow(re / R, falloff), 4.0) * uThrAvg;
-      emit = mix(emit, mix(uShearRgb, uCoreRgb, exp(-2.5 * v * v)) * md * (0.45 + 0.35 * turb), m);
-      dens = mix(dens, md, m);
-    }
-    float flash = uTeaTeb * (1.0 - smoothstep(0.0, 2.5 * re, x)) * (1.0 - smoothstep(0.8, 1.6, u)) * step(0.0, nz.y - 1e-4);
-    emit += vec3(0.25, 3.0, 0.45) * flash;
-    emit *= mix(vec3(1.0), vec3(1.0, 0.7, 0.45), smoothstep(0.2, 0.85, along) * dense);
-    float ds = dt / re;
-    col += trans * emit * fade * ds * 0.35;
-    trans *= exp(-max(uSootExt * dens * fade * ds, 0.0));
+${cine ? CINE_BODY : CLASSIC_BODY}
   }
   col *= uGain;
   ${useAtmoTransmittance ? 'col *= uAtmoT;' : ''}

@@ -1711,3 +1711,44 @@ button { font: inherit; color: inherit; }
   margin: 0;
   touch-action: none;
 }
+
+/* ── Split-lens active: the roster zone grows by the banner, so move what sits under it ── */
+.z6b-split-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+@media (max-width: 899px) and (orientation: portrait) {
+  .z6b-shell:has(.z6b-split-bar:not(.hidden)) .z6b-hero-zone {
+    top: calc(max(8px, env(safe-area-inset-top)) + 236px);
+  }
+  .z6b-shell:has(.z6b-split-bar:not(.hidden)) .z6b-engineer-zone {
+    top: calc(max(8px, env(safe-area-inset-top)) + 310px);
+    max-height: calc(100vh - 498px);
+  }
+  /* The below-horizon pill pushes the buttons to a second row. */
+  .z6b-shell:has(.z6b-split-bar:not(.hidden) .z6b-below-horizon:not(.hidden)) .z6b-hero-zone {
+    top: calc(max(8px, env(safe-area-inset-top)) + 274px);
+  }
+  /* A vertical zoom slider would now collide with the readouts: lay it flat. */
+  .z6b-shell:has(.z6b-split-bar:not(.hidden)) .z6b-zoom {
+    flex-direction: row;
+    width: auto;
+  }
+  .z6b-shell:has(.z6b-split-bar:not(.hidden)) .z6b-zoom-range {
+    writing-mode: horizontal-tb;
+    direction: ltr;
+    width: 64px;
+    height: 30px;
+  }
+}
+
+@media (min-width: 900px) and (min-height: 481px) {
+  .z6b-shell:has(.z6b-split-bar:not(.hidden)) .z6b-hero-zone {
+    top: calc(max(8px, env(safe-area-inset-top)) + 244px);
+  }
+}

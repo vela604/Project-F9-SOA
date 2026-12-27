@@ -372,6 +372,21 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     return showoff;
   }
 
+  // The pad sits at site altitude while the distant Earth surface is at 0 m: close the gap with a
+  // battered earth-and-concrete skirt from the apron rim down to below that surface.
+  function addPadSkirt(parent, site, padStyle) {
+    const topY = -0.43; // underside of the apron rim
+    const bottomY = -(Math.max(site.frame?.alt ?? 0, 0) + 3);
+    const height = topY - bottomY;
+    const radius = padStyle === 'heavy-strongback' ? 48.4 : 42.4;
+    const geometry = new THREE.CylinderGeometry(radius, radius + height, height, 64, 1, true);
+    const skirt = mesh(geometry, 0x4e545c);
+    skirt.name = 'pad-skirt';
+    skirt.position.set(0, topY - height / 2, 0);
+    parent.add(skirt);
+    return skirt;
+  }
+
   function buildLaunchPad(site) {
     const padStyle = resolvePadStyle(site);
     const ctx = assetContext(site);
@@ -395,6 +410,7 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
       group.add(built.group);
     }
 
+    const skirt = addPadSkirt(group, site, padStyle);
     const showoff = addShowoffVehicle(group, opts.showoffVehicles);
     const builderParts = built.group.userData?.parts ?? {};
     const parts = {
@@ -409,6 +425,7 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
       masts: [],
       tankFarm: null,
       ...builderParts,
+      skirt,
       showoff,
     };
     group.userData = {
