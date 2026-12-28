@@ -13,6 +13,7 @@
  *   telescoping A-frame leg struts, cooling rings, MVac niobium hoops, and crisp PBR textures.
  */
 
+import { raoRadius } from './nozzle-profile.js';
 import { buildLegShell } from './leg-model.js';
 import { rootPositionEci } from '../sim/state.js';
 import { addRenderInterp } from './interp.js';
@@ -577,12 +578,14 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     // Ascending-y parabolic Rao-contour bell (outward normals + DoubleSide):
     // s = 0 -> wide exit lip at y = 0 (z = -length); s = 1 -> narrow throat at y = length (z = 0).
     const steps = Math.max(12, Math.round(radialSegments * 0.8));
-    const throatRadius = Math.max(0.02, exitRadius * 0.33);
+    const throatRadius = Math.max(0.02, exitRadius * (isVacuum ? 0.15 : 0.27));
+    // t = 0 at the throat, 1 at the exit lip.
+    const bellRadius = (t) => raoRadius(throatRadius, exitRadius, length, t * length);
     const points = [];
     for (let i = 0; i <= steps; i += 1) {
       const s = i / steps;
       const t = 1 - s;
-      const r = throatRadius + (exitRadius - throatRadius) * Math.pow(t, 0.60);
+      const r = bellRadius(t);
       points.push(new THREE.Vector2(r, s * length));
     }
     const bellGeometry = new THREE.LatheGeometry(points, radialSegments);
@@ -598,7 +601,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     if (atLeast('medium')) {
       // Tight regenerative cooling manifold bands around the bell.
       for (const t of [0.32, 0.58, 0.84]) {
-        const r = throatRadius + (exitRadius - throatRadius) * Math.pow(t, 0.60);
+        const r = bellRadius(t);
         const ring = cylinderZ(r * 1.008, r * 1.008, 0.035, { material: materials.darkMetal, openEnded: true });
         ring.position.z = -length * t;
         ring.name = 'engine-cooling-ring';
@@ -608,7 +611,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
 
     // Offset turbopump gas-generator exhaust stub (signature Merlin 1D silhouette).
     const duct = cylinderZ(exitRadius * 0.08, exitRadius * 0.11, length * 0.62, { material: materials.darkMetal, seg: 10 });
-    duct.position.set(exitRadius * 0.68, exitRadius * 0.16, -length * 0.58);
+    duct.position.set(bellRadius(0.58) + exitRadius * 0.07, exitRadius * 0.16, -length * 0.58);
     duct.rotation.x = -0.06;
     duct.name = 'engine-turbopump-duct';
     pivot.add(duct);
@@ -617,7 +620,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       // Subtle thin stiffening hoops around the radiatively-cooled niobium MVac bell.
       for (let i = 0; i < 5; i += 1) {
         const t = 0.52 + 0.10 * i;
-        const r = throatRadius + (exitRadius - throatRadius) * Math.pow(t, 0.60);
+        const r = bellRadius(t);
         const rib = cylinderZ(r * 1.007, r * 1.007, 0.03, { material: materials.niobium, openEnded: true });
         rib.position.z = -length * t;
         rib.name = 'mvac-rib';

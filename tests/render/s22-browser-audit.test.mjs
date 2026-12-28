@@ -25,7 +25,8 @@ const DATA = loadVehicleData();
 const SITES = loadSitesFile();
 
 const WEB_PAGES = [
-  'web/sim-full.html',
+  'web/simulation.html',
+  'web/simulation-pro.html',
   'web/sim-minimal.html',
   'web/fleet.html',
   'web/bases.html',
@@ -46,12 +47,17 @@ function importSpecifiers(source) {
   return found;
 }
 
-/** Every `<script type="module">` body in an HTML page. */
+/** Every `<script type="module">` in an HTML page: inline body and/or external `src`. */
 function moduleScripts(html) {
   const scripts = [];
-  const pattern = /<script\b[^>]*\btype\s*=\s*["']module["'][^>]*>([\s\S]*?)<\/script>/gi;
+  const pattern = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   let match;
-  while ((match = pattern.exec(html)) !== null) scripts.push(match[1]);
+  while ((match = pattern.exec(html)) !== null) {
+    const attrs = match[1] ?? '';
+    if (!/\btype\s*=\s*["']module["']/i.test(attrs)) continue;
+    const src = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(attrs)?.[1] ?? null;
+    scripts.push({ src, body: match[2] ?? '' });
+  }
   return scripts;
 }
 
@@ -91,12 +97,19 @@ test('M1-FIX-1 browser audit: every web/ page graph is node-free, complete and s
     const html = readFileSync(page, 'utf8');
     const scripts = moduleScripts(html);
     assert.ok(scripts.length >= 1, `${rel} has a module entry point`);
-    for (const script of scripts) assertInlineModuleParses(script, rel);
     for (const script of scripts) {
-      for (const specifier of importSpecifiers(script)) {
-        const resolved = resolveSpecifier(specifier, page);
-        if (resolved.kind === 'node') assert.fail(`${rel} imports a Node builtin: "${specifier}"`);
-        if (resolved.kind === 'relative') queue.push({ file: resolved.target, from: rel, specifier });
+      if (script.src) {
+        const resolved = resolveSpecifier(script.src, page);
+        if (resolved.kind === 'node') assert.fail(`${rel} loads a Node builtin module: "${script.src}"`);
+        if (resolved.kind === 'relative') queue.push({ file: resolved.target, from: rel, specifier: script.src });
+      }
+      if (script.body.trim()) {
+        assertInlineModuleParses(script.body, rel);
+        for (const specifier of importSpecifiers(script.body)) {
+          const resolved = resolveSpecifier(specifier, page);
+          if (resolved.kind === 'node') assert.fail(`${rel} imports a Node builtin: "${specifier}"`);
+          if (resolved.kind === 'relative') queue.push({ file: resolved.target, from: rel, specifier });
+        }
       }
     }
   }

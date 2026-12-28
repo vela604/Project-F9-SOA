@@ -4,11 +4,11 @@ export function buildLegShell({ THREE, pivot, length, hullRadius, materials, geo
   const shell = new THREE.Group();
   shell.name = 'leg-fairing';
   pivot.add(shell);
-  const add = (geometry, material, name, parent = shell) => {
+  const add = (geometry, material, name, parent = shell, shadowCaster = false) => {
     geometries.push(geometry);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name;
-    mesh.userData.shadowCaster = true;
+    mesh.userData.shadowCaster = Boolean(shadowCaster);
     parent.add(mesh);
     meshes += 1;
     return mesh;
@@ -16,7 +16,7 @@ export function buildLegShell({ THREE, pivot, length, hullRadius, materials, geo
   // The skin wraps the hull, so points away from the centre line curve inboard with the tank.
   const hug = (y) => (y * y) / (2.3 * hullRadius);
   // Loft a chined section through stations [zFraction, centreY, halfWidth, depth].
-  const loft = (stations, material, name) => {
+  const loft = (stations, material, name, shadowCaster = false) => {
     const section = [[-1, 0.02], [-1, -0.34], [-0.64, -0.46], [-0.44, -1], [0.44, -1], [0.64, -0.46], [1, -0.34], [1, 0.02], [0.5, -0.12], [-0.5, -0.12]];
     const rings = stations.map(([t, cy, w, d]) => section.map(([u, v]) => { const y = cy + u * w; return [v * d + hug(y), y, t * length]; }));
     const verts = [];
@@ -32,13 +32,13 @@ export function buildLegShell({ THREE, pivot, length, hullRadius, materials, geo
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
     if (typeof geometry.computeVertexNormals === 'function') geometry.computeVertexNormals();
-    return add(geometry, material, name);
+    return add(geometry, material, name, shell, shadowCaster);
   };
   // Proportions follow pad and hangar photographs: broad root, straight taper, blunt rounded tip.
   for (const s of [-1, 1]) {
-    loft([[0, s * 1.02, 0.3, 0.34], [0.1, s * 0.8, 0.45, 0.42], [0.2, s * 0.56, 0.6, 0.46]], materials.carbon, 'leg-base-arm');
+    loft([[0, s * 1.02, 0.3, 0.34], [0.1, s * 0.8, 0.45, 0.42], [0.2, s * 0.56, 0.6, 0.46]], materials.carbon, 'leg-base-arm', true);
   }
-  loft([[0.18, 0, 1.15, 0.46], [0.35, 0, 0.98, 0.46], [0.55, 0, 0.78, 0.42], [0.75, 0, 0.58, 0.36], [0.9, 0, 0.45, 0.31], [0.965, 0, 0.42, 0.28], [0.99, 0, 0.33, 0.23], [1, 0, 0.2, 0.15]], materials.carbon, 'leg-body');
+  loft([[0.18, 0, 1.15, 0.46], [0.35, 0, 0.98, 0.46], [0.55, 0, 0.78, 0.42], [0.75, 0, 0.58, 0.36], [0.9, 0, 0.45, 0.31], [0.965, 0, 0.42, 0.28], [0.99, 0, 0.33, 0.23], [1, 0, 0.2, 0.15]], materials.carbon, 'leg-body', true);
 
   // A round fitting on the outer face, axis pointing outboard, with a raised rim.
   const fitting = (t, y, r, d, fill, name) => {
@@ -88,6 +88,6 @@ export function buildLegShell({ THREE, pivot, length, hullRadius, materials, geo
   add(new THREE.SphereGeometry(0.11, 20, 14), materials.metal, 'leg-foot-joint', foot).position.z = 0;
   const pad = new THREE.CylinderGeometry(0.3, 0.44, 0.16, 32);
   pad.rotateX(Math.PI / 2);
-  add(pad, materials.darkMetal, 'leg-footpad', foot).position.z = -0.13;
+  add(pad, materials.darkMetal, 'leg-footpad', foot, true).position.z = -0.13;
   return { footpad: foot, meshes };
 }

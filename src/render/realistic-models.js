@@ -1,12 +1,21 @@
+import { raoRadius } from './nozzle-profile.js';
 // Higher-fidelity type models for the component stage. THREE is injected; shapes are visual estimates.
-const merlin = (record, { THREE, mat, addMesh }) => {
+const merlin = (record, { THREE, mat, addMesh: addMeshRaw }) => {
+  const addMesh = (parent, geometry, material, x = 0, y = 0, z = 0, name = '', rot = null) => {
+    const mesh = addMeshRaw(parent, geometry, material, x, y, z, name, rot);
+    const primary = name === 'thruster-rao-bell' || name === 'thruster-niobium-extension';
+    mesh.userData.shadowCaster = primary;
+    mesh.castShadow = primary;
+    mesh.receiveShadow = primary;
+    return mesh;
+  };
   const vac = /vacuum/i.test(record.displayName ?? record.id);
   const g = new THREE.Group();
   g.name = 'model-thruster';
   const metal = (color, roughness = 0.38, metalness = 0.85) => mat({ color, roughness, metalness, side: THREE.DoubleSide });
   const steel = metal(0x9aa0a8), dark = metal(0x45474d, 0.5), copper = metal(0x9a6a4c, 0.42), black = metal(0x25262b, 0.62, 0.55);
   const exitR = vac ? 1.65 : 0.46, throatR = 0.13, base = 0.14, nozzle = vac ? 2.75 : 1.55, throat = base + nozzle;
-  const radius = (s) => throatR + (exitR - throatR) * Math.pow(s, 0.62); // s: 0 at throat, 1 at exit
+  const radius = (s) => raoRadius(throatR, exitR, nozzle, s * nozzle, { exitDeg: vac ? 7 : 8 }); // s: 0 at throat, 1 at exit
   const lathe = (from, to, material, name) => {
     const pts = [];
     for (let i = 0; i <= 24; i += 1) { const s = to + ((from - to) * i) / 24; pts.push(new THREE.Vector2(radius(s), throat - s * nozzle)); }

@@ -16,7 +16,7 @@ import { SIM_HZ } from '../src/config/constants.js';
 import { el } from '../src/ui/panels/dom.js';
 import { renderEngineBasalView } from '../src/ui/mini-instruments.js';
 import { focusTargetOptions, focusTargetValue, parseFocusTargetValue } from '../src/ui/focus-targets.js';
-import { createCompassTape } from '../src/ui/compass-hold.js';
+import { createCompassTape } from '../src/ui/compass-tape.js';
 import { createTargetIndicator } from '../src/ui/target-indicator.js';
 import { createSimAudioSourceAdapter, extractListenerEcef } from '../src/ui/audio/source-adapter.js';
 import { createRocketAudioEngine } from '../src/ui/audio/engine.js';

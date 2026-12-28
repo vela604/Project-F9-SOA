@@ -1,7 +1,7 @@
 /**
  * Shared ZADS ground-asset builders (launch pads, Mechazilla mount, landing zones, ASDS droneships).
  *
- * Pure, dependency-injected module: ZERO imports. Both `scenery.js` (data-driven Earth scenery) and
+ * Pure, dependency-injected module: no `three` import, only sibling geometry helpers. Both `scenery.js` (data-driven Earth scenery) and
  * `pad-stage.js` (Ground Control 3D stage) (and `showcase-stage.js` for LC-39A heavy geometry)
  * delegate here so every ground asset is built from a single geometry SSOT.
  *
@@ -17,6 +17,7 @@
  *     includeRadarRing,      dynamic-stationing radar ring (dynamic ASDS only)
  *   }
  */
+import { addCatchArms, addPyramidMount, addTowerDetail } from './starbase-models.js';
 
 const TWO_PI = Math.PI * 2;
 const CYAN = 0x35d6ff;
@@ -184,6 +185,7 @@ function createKit(site, ctx) {
   return {
     THREE, site: site ?? {}, palette, material, addMesh, box, cyl, sphere, strut, latheRing,
     floodlight, mountTopY, concreteTex, includeStudioOcean, includeRadarRing,
+    geometries: { push: (geometry) => trackGeo(geometry) },
     wedge: (w, h, d) => wedgeGeometry(THREE, w, h, d),
   };
 }
@@ -546,15 +548,10 @@ export function buildMechazillaPadAsset(site, ctx) {
   // Concrete-arch Orbital Launch Mount (OLM) with sloped blast buttress + hollow table ring.
   const olm = new kit.THREE.Group();
   olm.name = 'orbital-launch-mount';
-  for (const side of [-1, 1]) {
-    box(olm, 4.6, 17.5, 15, palette.concrete, side * 8.8, 8.75, 0, 'olm-arch-pier');
-    box(olm, 6.2, 5.0, 16, palette.concreteDark, side * 8.8, 2.5, 0, 'olm-arch-pier-footing');
-  }
-  addMesh(olm, kit.wedge(7.2, 14.2, 15), palette.concreteWedge, 11.0, 0, 0, 'olm-blast-buttress');
-  box(olm, 6.4, 4.7, 15, palette.concrete, -7.8, 17.15, 0, 'olm-bridge-deck');
-  box(olm, 6.4, 4.7, 15, palette.concrete, 7.8, 17.15, 0, 'olm-bridge-deck');
-  box(olm, 9.2, 4.7, 2.9, palette.concrete, 0, 17.15, -6.05, 'olm-bridge-deck');
-  box(olm, 9.2, 4.7, 2.9, palette.concrete, 0, 17.15, 6.05, 'olm-bridge-deck');
+  addPyramidMount({
+    THREE: kit.THREE, parent: olm, geometries: kit.geometries,
+    materials: { shell: palette.concrete, hood: palette.steelRaw, rail: palette.steelWarm, joint: palette.concreteDark, trench: palette.trench },
+  });
   box(olm, 9.2, 3.8, 9.2, palette.trench, 0, 16.8, 0, 'olm-flame-trench-interior');
   // Hollow circular launch table ring (open centre) + blast shield lip.
   const tableRing = latheRing(olm, 4.55, 5.4, 1.6, palette.steelDark, 0, 18.2, 0, 'olm-table-ring');
@@ -582,7 +579,7 @@ export function buildMechazillaPadAsset(site, ctx) {
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
       box(
-        tower, 1.32, columnHeight, 1.32, palette.steelRaw,
+        tower, 1.32, columnHeight, 1.32, palette.steel,
         towerX + sx * towerHalf, towerBaseY + columnHeight / 2, towerZ + sz * towerHalf, 'tower-column',
       );
     }
@@ -637,6 +634,11 @@ export function buildMechazillaPadAsset(site, ctx) {
   for (const y of [32, 56, 78, 100]) {
     box(tower, 0.8, 0.35, 0.5, palette.light, towerX + towerHalf + 0.62, y, towerZ, 'tower-light');
   }
+  addTowerDetail({
+    THREE: kit.THREE, parent: tower, geometries: kit.geometries, x: towerX, half: towerHalf,
+    baseY: towerBaseY, topY: towerTopY, levels: towerLevels, roofY: 113.85,
+    materials: { frame: palette.steel, dark: palette.steelRaw, rail: palette.steelWarm, panel: palette.steelDark, panelAlt: palette.steelRaw },
+  });
   group.add(tower);
 
   // Open skeletal wrap-around carriage with twin tapered 4-chord box-truss chopstick arms.
@@ -680,54 +682,17 @@ export function buildMechazillaPadAsset(site, ctx) {
   const armRootZ = 6.35;
   const armTipZ = 5.45;
   const armY = 0.85;
-  const armBays = 9;
-  const armRootHalfH = 2.25;
-  const armTipHalfH = 0.7;
   const armHalfW = 0.86;
+  addCatchArms({
+    THREE: kit.THREE, parent: chopstickArms, geometries: kit.geometries, hingeX, endX: armEndX,
+    rootZ: armRootZ, tipZ: armTipZ, rootDepth: 9, topY: armY - 0.15, carriageX: cFrontX - 0.1, carriageBottomY: cBot + 0.4,
+    materials: { chord: palette.steelDark, web: palette.steelRaw, rail: palette.steelWarm },
+  });
   for (const side of [-1, 1]) {
     const zRoot = side * armRootZ;
-    const zTip = side * armTipZ;
-    const zAt = (t) => zRoot + (zTip - zRoot) * t;
-    const hAt = (t) => armRootHalfH + (armTipHalfH - armRootHalfH) * t;
-    box(chopstickArms, 2.4, 5.2, 2.2, palette.steelRaw, hingeX - 0.55, armY, zRoot, 'chopstick-hinge-yoke');
-    cyl(chopstickArms, 0.55, 0.55, 5.6, 16, palette.steelDark, hingeX - 0.15, armY, zRoot, 'chopstick-hinge-pin');
-    for (const hSign of [-1, 1]) {
-      for (const wSign of [-1, 1]) {
-        strut(
-          chopstickArms,
-          hingeX, armY + hSign * armRootHalfH, zRoot + wSign * armHalfW,
-          armEndX, armY + hSign * armTipHalfH, zTip + wSign * armHalfW,
-          0.34, palette.steelRaw, 'chopstick-chord',
-        );
-      }
-    }
-    for (let bay = 0; bay <= armBays; bay += 1) {
-      const t = bay / armBays;
-      const x = hingeX + (armEndX - hingeX) * t;
-      const zc = zAt(t);
-      const halfH = hAt(t);
-      for (const wSign of [-1, 1]) {
-        strut(chopstickArms, x, armY - halfH, zc + wSign * armHalfW, x, armY + halfH, zc + wSign * armHalfW, 0.20, palette.steelRaw, 'chopstick-post');
-      }
-      for (const hSign of [-1, 1]) {
-        strut(chopstickArms, x, armY + hSign * halfH, zc - armHalfW, x, armY + hSign * halfH, zc + armHalfW, 0.18, palette.steelDark, 'chopstick-transverse');
-      }
-    }
-    for (let bay = 0; bay < armBays; bay += 1) {
-      const t0 = bay / armBays;
-      const t1 = (bay + 1) / armBays;
-      const xa = hingeX + (armEndX - hingeX) * t0;
-      const xb = hingeX + (armEndX - hingeX) * t1;
-      const za = zAt(t0);
-      const zb = zAt(t1);
-      const ha = hAt(t0);
-      const hb = hAt(t1);
-      const flip = bay % 2 === 0 ? 1 : -1;
-      strut(chopstickArms, xa, armY + flip * ha, za - side * armHalfW, xb, armY - flip * hb, zb - side * armHalfW, 0.20, palette.steelWarm, 'chopstick-lattice-web');
-      strut(chopstickArms, xa, armY - flip * ha, za + side * armHalfW, xb, armY + flip * hb, zb + side * armHalfW, 0.20, palette.steelWarm, 'chopstick-lattice-web');
-      strut(chopstickArms, xa, armY + ha, za - flip * armHalfW, xb, armY + hb, zb + flip * armHalfW, 0.18, palette.steelDark, 'chopstick-lattice-web');
-      strut(chopstickArms, xa, armY - ha, za + flip * armHalfW, xb, armY - hb, zb - flip * armHalfW, 0.18, palette.steelDark, 'chopstick-lattice-web');
-    }
+    const zAt = (t) => zRoot + (side * armTipZ - zRoot) * t;
+    box(chopstickArms, 2.4, 5.2, 2.2, palette.steelRaw, hingeX - 0.55, armY - 1.6, zRoot, 'chopstick-hinge-yoke');
+    cyl(chopstickArms, 0.55, 0.55, 7.6, 16, palette.steelDark, hingeX - 0.15, armY - 2.4, zRoot, 'chopstick-hinge-pin');
     box(chopstickArms, 14.5, 0.48, 0.56, palette.steelDark, -2.2, armY + 0.05, zAt(0.64) - side * (armHalfW + 0.34), 'chopstick-catch-rail');
     box(chopstickArms, 13.8, 0.12, 0.38, palette.steel, -2.2, armY + 0.33, zAt(0.64) - side * (armHalfW + 0.34), 'chopstick-track-cap');
   }
