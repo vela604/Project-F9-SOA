@@ -1,6 +1,319 @@
 <!doctype html>
+<html lang="en">
+<head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ZADS · Ground Control</title>
-<!-- Placeholder until the Z2 ground control page lands: forwards to the current bases page. -->
-<script>location.replace('bases.html' + location.search + location.hash)</script>
-<a href="bases.html">Open ground control</a>
+<script>try{document.documentElement.dataset.theme='light'}catch{}</script>
+<link rel="stylesheet" href="z2-theme.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.0/dist/maplibre-gl.css">
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:1280px;margin:0 auto;padding:14px clamp(14px,3vw,32px) 60px}
+h1,h2{font-family:var(--f-head,inherit);color:var(--deep)}h1{font-size:28px}
+.stage,.work{min-width:0}
+#map{position:relative;height:clamp(320px,56svh,680px);background:var(--surface);border-radius:var(--r);overflow:hidden}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+.tools{position:absolute;right:10px;bottom:10px;display:flex;gap:6px}
+.tools .z-btn,#hint{background:var(--raise);box-shadow:var(--shadow)}
+#hint{position:absolute;left:10px;right:10px;top:10px;padding:8px 12px;border-radius:10px;display:flex;justify-content:space-between;gap:10px;align-items:center}
+#hint[hidden]{display:none}
+.checks{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0}.checks input{width:auto;min-height:0;margin-right:6px;accent-color:var(--accent)}
+.plan{width:100%;max-height:300px;background:var(--surface);border-radius:var(--r);font:11px var(--f-ui),sans-serif;fill:var(--soft)}
+#list{max-height:340px;overflow:auto}
+@media(min-width:900px){main{grid-template-columns:minmax(0,11fr) minmax(0,9fr);column-gap:40px}.stage{position:sticky;top:12px;align-self:start}#map{height:calc(100svh - 170px)}}
+#map canvas{touch-action:none}#earth,#model,#real{position:absolute;inset:0;width:100%;height:100%;border:0}
+#map>[hidden]{display:none!important}#model canvas{width:100%;height:100%}
+.pin{display:flex;align-items:center;gap:6px;cursor:pointer;font:500 12px var(--f-ui),sans-serif}
+.pin i{width:14px;height:14px;border-radius:50%;border:2px solid #fff;background:var(--c);box-shadow:0 1px 6px #0008}
+.pin span{display:none;background:var(--raise);color:var(--ink);padding:2px 8px;border-radius:8px;box-shadow:var(--shadow);white-space:nowrap}
+.pin.on i{width:20px;height:20px}.pin.on span,.near .pin span{display:block}
+.views{position:absolute;left:10px;bottom:34px;display:flex;background:var(--raise);border-radius:22px;padding:3px;box-shadow:var(--shadow);z-index:3}
+.views button{padding:7px 14px;border-radius:20px;font-size:13px}.views button[aria-pressed=true]{background:var(--accent);color:#fff}.views button:disabled{opacity:.4}
+.tools{z-index:3;bottom:34px;flex-direction:column}#hint{z-index:4}
+dialog{border:0;border-radius:var(--r);padding:18px;width:min(420px,92vw);margin:auto;background:var(--raise);color:var(--ink);box-shadow:var(--shadow)}
+dialog::backdrop{background:#111a2e55}
+</style>
+</head>
+<body>
+<header class="z-top"></header>
+<main>
+  <section class="stage">
+    <div id="map">
+      <div id="earth"></div>
+      <div id="model" hidden><canvas aria-label="3D model of the selected site"></canvas></div>
+      <iframe id="real" title="Site as the simulator shows it" hidden></iframe>
+      <div id="hint" hidden></div>
+      <div class="views"><button data-v="earth">Earth</button><button data-v="model">Model</button><button data-v="real">Real view</button></div>
+      <div class="tools"><button class="z-btn" data-z="in" aria-label="Zoom in">+</button><button class="z-btn" data-z="out" aria-label="Zoom out">−</button></div>
+    </div>
+  </section>
+  <section class="work">
+    <h1>Ground Control</h1>
+    <div class="z-field"><label for="veh">Vehicle<small id="cover"></small></label><select id="veh"></select></div>
+    <div class="z-row"><button class="z-btn solid" id="new">+ Add ground asset</button></div>
+    <dialog id="menu"><h2>What do you want to add?</h2><div class="z-list" id="add"></div><div class="z-row"><button class="z-btn" id="close">Cancel</button></div></dialog>
+    <div class="z-tabs" id="tabs"></div>
+    <div class="z-list" id="list"></div>
+    <p class="warn" id="msg" role="status"></p>
+    <div id="detail"></div>
+    <details><summary>Backup and reset</summary>
+      <div class="z-row"><button class="z-btn" id="exp">Export sites</button><label class="z-btn">Import sites<input id="imp" type="file" accept=".json" hidden></label><button class="z-btn" id="reset">Reset to shipped sites</button></div>
+      <p class="soft">Changes are saved in this browser and the simulator reads them. data/sites.json is never edited.</p>
+    </details>
+  </section>
+</main>
+<script type="module">
+import * as THREE from 'three';
+import { createPadStage } from '../src/render/pad-stage.js';
+import { mountShell } from './z2-theme.js';
+import { createGroundStore } from '../src/world/sites-store.js';
+mountShell(document.querySelector('.z-top'), 'zads-bases.html');
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const json = (u) => fetch(u).then((r) => { if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.json(); });
+const fail = (e) => { $('#msg').textContent = e.message || String(e); };
+addEventListener('error', (e) => fail(e));
+addEventListener('unhandledrejection', (e) => fail(e.reason));
+
+const storage = {
+  getItem: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  setItem: (k, v) => { try { localStorage.setItem(k, v); } catch { fail(new Error('Browser storage is unavailable, so changes last only until you close this page.')); } },
+  removeItem: (k) => { try { localStorage.removeItem(k); } catch { /* private mode */ } },
+};
+const [base, fleet, views] = await Promise.all([json('../data/sites.json'), json('../data/vehicles/f9-vehicles.json'), json('../data/viewpoints.json')]);
+const store = createGroundStore({ baseData: base, storage });
+
+const vehicles = new Map(fleet.vehicles.map((v) => [v.id, v.name || v.id]));
+vehicles.set('starship', 'Starship');
+try { for (const v of JSON.parse(storage.getItem('f9soa.fleet.v1'))?.customVehicles ?? []) vehicles.set(v.id, v.name || v.id); } catch { /* no custom fleet */ }
+
+const KINDS = { launchPad: ['Launch pads', '#2456c9'], landingZone: ['Landing zones', '#0f7a6c'], droneship: ['Droneships', '#9a5b08'], ocean: ['Ocean areas', '#5a4fb0'] };
+const ADD = [['strongbackPad', 'Falcon pad'], ['heavyStrongbackPad', 'Heavy pad'], ['mechazillaPad', 'Catch tower'], ['landingZone', 'Landing zone'], ['droneship', 'Droneship'], ['ocean', 'Ocean area']];
+let tab = 'all', veh = '', sel = null, placing = null, armed = '';
+
+const all = () => [...store.listSites(), ...store.listOceanAreas().map((a) => ({ ...a, type: 'ocean' }))];
+const current = () => all().find((s) => s.id === sel);
+const fits = (s) => !veh || s.type === 'ocean' || s.compatibleVehicles?.includes(veh);
+
+const D = Math.PI / 180, R = 6371;
+const km = (a, b) => 2 * R * Math.asin(Math.min(1, Math.sqrt(Math.sin((b.lat - a.lat) * D / 2) ** 2 + Math.cos(a.lat * D) * Math.cos(b.lat * D) * Math.sin((b.lon - a.lon) * D / 2) ** 2)));
+const wrap = (l) => ((l + 540) % 360) - 180;
+
+/* Earth: MapLibre globe with satellite imagery, so it zooms from whole planet to a few metres. */
+const esri = (n) => ({ type: 'raster', tileSize: 256, maxzoom: 18, tiles: [`https://server.arcgisonline.com/ArcGIS/rest/services/${n}/MapServer/tile/{z}/{y}/{x}`], attribution: 'Esri, Maxar, Earthstar Geographics' });
+const map = new maplibregl.Map({ container: 'earth', center: [-90, 28], zoom: 2.2, maxZoom: 19, attributionControl: { compact: true }, style: {
+  version: 8, projection: { type: 'globe' }, sky: { 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 6, 0] },
+  sources: { sat: esri('World_Imagery'), names: esri('Reference/World_Boundaries_and_Places') },
+  layers: [{ id: 'sat', type: 'raster', source: 'sat' }, { id: 'names', type: 'raster', source: 'names' }] } });
+map.addControl(new maplibregl.ScaleControl(), 'top-left');
+const circle = (a) => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [Array.from({ length: 73 }, (_, i) => {
+  const b = i * 5 * D, d = a.radius / 1000 / R, la = a.lat * D, y = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b));
+  return [a.lon + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(y)) / D, y / D];
+})] } });
+function areas() {
+  const data = { type: 'FeatureCollection', features: store.listOceanAreas().map(circle) };
+  if (map.getSource('ocean')) { map.getSource('ocean').setData(data); return; }
+  map.addSource('ocean', { type: 'geojson', data });
+  map.addLayer({ id: 'ocean', type: 'line', source: 'ocean', paint: { 'line-color': '#fff', 'line-width': 2, 'line-dasharray': [3, 2] } });
+}
+let ready = false, pins = [];
+map.on('load', () => { ready = true; areas(); });
+const near = () => $('#earth').classList.toggle('near', map.getZoom() > 11);
+map.on('zoom', near);
+map.on('click', (e) => { if (placing) place(+e.lngLat.lat.toFixed(6), +wrap(e.lngLat.lng).toFixed(6)); });
+
+let stage = null, mode = 'earth';
+function model() {
+  if (!stage) {
+    const cv = $('#model canvas');
+    stage = createPadStage({ THREE, canvas: cv, orbitElement: cv, autoStart: true, reducedMotion: true });
+    stage.setLightMode('studio'); stage.scene.background = new THREE.Color('#f0f4fb'); stage.scene.fog?.color.set('#f0f4fb');
+    new ResizeObserver(() => cv.clientWidth && stage.resize(cv.clientWidth, cv.clientHeight)).observe(cv);
+  }
+  return stage;
+}
+function setMode(next) {
+  const s = current();
+  if (next !== 'earth' && (!s || s.type === 'ocean')) next = 'earth';
+  mode = next;
+  for (const id of ['earth', 'model', 'real']) $(`#${id}`).hidden = id !== next;
+  if (next === 'model') model().setSite(s);
+  $('#real').src = next === 'real' ? `zads-bases-view.html?site=${encodeURIComponent(s.id)}` : 'about:blank';
+  for (const b of document.querySelectorAll('[data-v]')) { b.setAttribute('aria-pressed', b.dataset.v === next); b.disabled = b.dataset.v !== 'earth' && (!s || s.type === 'ocean'); }
+  if (next === 'earth') map.resize();
+}
+function sync() {
+  pins.forEach((p) => p.remove());
+  pins = all().map((o) => {
+    const el = document.createElement('div');
+    el.className = `pin${o.id === sel ? ' on' : ''}`; el.style.setProperty('--c', KINDS[o.type][1]); el.style.opacity = fits(o) ? 1 : 0.35; el.title = o.name;
+    el.innerHTML = `<i></i><span>${esc(o.name)}</span>`;
+    el.onclick = (e) => { if (!placing) { e.stopPropagation(); select(o.id); } };
+    const pin = new maplibregl.Marker({ element: el, anchor: 'left', offset: [-8, 0], draggable: o.id === sel && !placing }).setLngLat([o.lon, o.lat]).addTo(map);
+    if (o.id === sel) { el.title = `Drag to move ${o.name}`; el.style.cursor = 'grab'; }
+    pin.on('dragend', () => confirmMove(o.id, pin));
+    return pin;
+  });
+  if (ready) areas();
+  if (!placing) $('#hint').hidden = true;
+  setMode(mode);
+}
+/* Drag the selected pin, then keep or discard the new position. */
+function confirmMove(id, pin) {
+  const to = pin.getLngLat(), lat = +to.lat.toFixed(6), lon = +wrap(to.lng).toFixed(6), s = all().find((o) => o.id === id);
+  $('#hint').hidden = false;
+  $('#hint').innerHTML = `<span>Moved ${km(s, { lat, lon }) < 1 ? `${Math.round(km(s, { lat, lon }) * 1000)} m` : `${km(s, { lat, lon }).toFixed(1)} km`} to ${lat.toFixed(5)}, ${lon.toFixed(5)}</span><span style="display:flex;gap:6px"><button class="z-btn solid" id="keep">Save</button><button class="z-btn" id="undo">Cancel</button></span>`;
+  $('#undo').onclick = () => { $('#msg').textContent = ''; render(); };
+  $('#keep').onclick = () => {
+    try {
+      const next = { ...s, lat, lon };
+      if (s.type === 'ocean') {
+        delete next.type;
+        const stranded = store.listSites('droneship').find((d) => d.oceanAreaId === id && km(next, d) * 1000 > next.radius);
+        if (stranded) throw new Error(`${stranded.name} would fall outside this area. Move the ship first.`);
+        store.saveOceanArea(next);
+      } else {
+        if (next.type === 'droneship') next.oceanAreaId = areaFor(lat, lon);
+        store.saveSite(next);
+      }
+      render(); $('#msg').textContent = 'New position saved.';
+    } catch (e) { render(); fail(e); }
+  };
+}
+function fly(lat, lon, type) { map.flyTo({ center: [lon, lat], zoom: type === 'ocean' ? 5 : Math.max(map.getZoom(), 14), duration: 1400 }); }
+document.querySelector('.views').onclick = (e) => { if (e.target.dataset.v) setMode(e.target.dataset.v); };
+document.querySelector('.tools').onclick = (e) => {
+  const z = e.target.dataset.z; if (!z) return;
+  if (mode === 'earth') z === 'in' ? map.zoomIn() : map.zoomOut();
+  else if (mode === 'model') stage.zoomBy(z === 'in' ? -0.25 : 0.25);
+  else $('#real').contentWindow.postMessage({ zoom: z === 'in' ? 0.75 : 1.33 }, location.origin);
+};
+
+/* Editing */
+function areaFor(lat, lon) {
+  const hit = store.listOceanAreas().find((a) => km(a, { lat, lon }) * 1000 <= a.radius);
+  if (hit) return hit.id;
+  let n = 1; while (store.listOceanAreas().some((a) => a.id === `ocean-custom-${n}`)) n++;
+  return store.saveOceanArea({ id: `ocean-custom-${n}`, name: `Recovery area ${n}`, lat, lon, radius: 300000 }).id;
+}
+function setPlacing(p) {
+  placing = p;
+  $('#hint').hidden = !p;
+  if (p) {
+    $('#hint').innerHTML = `<span>Tap the globe to place the ${esc(p.label.toLowerCase())}. Zoom right in for metre-level placement.</span><button class="z-btn">Cancel</button>`;
+    setMode('earth');
+    $('#hint button').onclick = () => setPlacing(null);
+    $('#map').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+function place(lat, lon) {
+  const { key } = placing;
+  try {
+    if (key === 'ocean') {
+      let n = 1; while (store.listOceanAreas().some((a) => a.id === `ocean-custom-${n}`)) n++;
+      sel = store.saveOceanArea({ id: `ocean-custom-${n}`, name: `Recovery area ${n}`, lat, lon, radius: 300000 }).id;
+    } else {
+      const o = { lat, lon };
+      if (veh) o.compatibleVehicles = [veh];
+      if (key === 'droneship') o.oceanAreaId = areaFor(lat, lon);
+      sel = store.createSiteFromPreset(key, o).id;
+    }
+    setPlacing(null); $('#msg').textContent = ''; render();
+  } catch (e) { fail(e); }
+}
+function select(id) {
+  sel = id; armed = ''; $('#msg').textContent = ''; render();
+  const s = current(); if (s) fly(s.lat, s.lon, s.type);
+}
+
+function plan(s) {
+  const rows = all().filter((o) => o.id !== s.id && o.type !== 'ocean').map((o) => ({ o, d: km(s, o) })).filter((r) => r.d < 60).sort((a, b) => a.d - b.d);
+  const seen = views.viewpoints.filter((v) => v.siteId === s.id);
+  return `<h3>Surroundings</h3><div class="z-list">${rows.map(({ o, d }) => `<button type="button" data-go="${esc(o.id)}"><span><b style="color:${KINDS[o.type][1]}">●</b> ${esc(o.name)}</span><span class="num soft">${d.toFixed(2)} km</span></button>`).join('') || '<p class="soft">No other sites within 60 km.</p>'}</div>
+  ${seen.length ? `<h3>Spectator viewpoints</h3><table class="z-table">${seen.map((v) => `<tr><td>${esc(v.name)}</td><td>${v.rangeM} m at ${v.bearingDeg}°</td></tr>`).join('')}</table>` : ''}`;
+}
+
+/* Heights the simulator actually uses, including the registry's defaults. */
+function heights(s) {
+  const e = store.getRegistry().get(s.id);
+  if (s.padStyle === 'mechazilla') return field('supportAltM', 'Launch mount height (m)', e.supportAltM) + field('catchAltM', 'Catch arm height (m)', e.catchAltM);
+  return field('contactAltM', s.type === 'droneship' ? 'Deck height above water (m)' : 'Contact height above ground (m)', e.contactAltM);
+}
+
+const field = (name, label, value, type = 'number') => `<div class="z-field"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" step="any" value="${esc(value)}"></div>`;
+function detail() {
+  const s = current();
+  if (!s) { $('#detail').innerHTML = '<p class="soft">Select a site in the list or on the globe to inspect and edit it.</p>'; return; }
+  const ocean = s.type === 'ocean', ids = new Set([...vehicles.keys(), ...(s.compatibleVehicles ?? [])]);
+  const others = all().filter((o) => o.type === 'launchPad' && o.id !== s.id && s.type !== 'launchPad');
+  $('#detail').innerHTML = `<h2>${esc(s.name)}</h2>
+  <form id="edit">${field('name', 'Name', s.name, 'text')}${field('lat', 'Latitude (°)', s.lat)}${field('lon', 'Longitude (°)', s.lon)}
+  ${ocean ? field('radius', 'Radius (km)', s.radius / 1000) : field('alt', s.type === 'droneship' ? 'Sea surface altitude (m)' : 'Ground altitude (m)', s.alt) + heights(s) + field('heading', s.type === 'launchPad' ? 'Launch azimuth (°)' : 'Long axis bearing (°)', s.heading)}
+  ${ocean ? '' : `<h3>Vehicles that can use it</h3><div class="checks">${[...ids].map((v) => `<label><input type="checkbox" name="veh" value="${esc(v)}"${s.compatibleVehicles.includes(v) ? ' checked' : ''}>${esc(vehicles.get(v) || v)}</label>`).join('')}</div>`}
+  <div class="z-row"><button class="z-btn solid">Save changes</button><button class="z-btn" type="button" id="del">${armed === s.id ? 'Tap again to delete' : 'Delete'}</button></div></form>
+  ${ocean ? '' : `<p class="soft">Equipment: ${esc((s.parts ?? []).join(', '))}</p>`}
+  ${others.length ? `<h3>Distance from launch pads</h3><table class="z-table">${others.map((o) => `<tr><td>${esc(o.name)}</td><td>${km(s, o).toFixed(1)} km</td></tr>`).join('')}</table>` : ''}
+  ${ocean ? '' : plan(s)}`;
+  for (const b of $('#detail').querySelectorAll('[data-go]')) b.onclick = () => select(b.dataset.go);
+  $('#edit').onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target), num = (n) => { const v = f.get(n).trim(); if (v === '' || !Number.isFinite(+v)) throw new Error(`Enter a number for ${n}.`); return +v; };
+    try {
+      const next = { ...s, name: f.get('name').trim() || s.name, lat: num('lat'), lon: num('lon') };
+      if (Math.abs(next.lat) > 90 || Math.abs(next.lon) > 180) throw new Error('Latitude must be within ±90 and longitude within ±180.');
+      if (ocean) {
+        delete next.type; next.radius = num('radius') * 1000;
+        if (!(next.radius > 0)) throw new Error('Radius must be more than zero.');
+        const stranded = store.listSites('droneship').find((d) => d.oceanAreaId === s.id && km(next, d) * 1000 > next.radius);
+        if (stranded) throw new Error(`${stranded.name} would fall outside this area. Move the ship first or use a larger radius.`);
+        store.saveOceanArea(next);
+      } else {
+        Object.assign(next, { alt: num('alt'), heading: num('heading'), compatibleVehicles: f.getAll('veh') });
+        if (next.padStyle === 'mechazilla') Object.assign(next, { supportAltM: num('supportAltM'), catchAltM: num('catchAltM'), contactAltM: num('catchAltM') });
+        else { next.contactAltM = num('contactAltM'); if (next.type === 'droneship') next.supportAltM = next.contactAltM; }
+        if (next.type === 'droneship') next.oceanAreaId = areaFor(next.lat, next.lon);
+        store.saveSite(next);
+      }
+      render(); fly(next.lat, next.lon); $('#msg').textContent = 'Changes saved.';
+    } catch (err) { fail(err); }
+  };
+  $('#del').onclick = () => {
+    if (armed !== s.id) { armed = s.id; detail(); return; }
+    try { ocean ? store.deleteOceanArea(s.id) : store.deleteSite(s.id); sel = null; render(); } catch (err) { fail(err); }
+  };
+}
+
+function render() {
+  const rows = all();
+  if (veh) {
+    const mine = rows.filter((s) => s.compatibleVehicles?.includes(veh)), pads = mine.filter((s) => s.type === 'launchPad').length;
+    $('#cover').textContent = `${pads || 'No'} launch pad${pads === 1 ? '' : 's'}, ${mine.length - pads || 'no'} recovery site${mine.length - pads === 1 ? '' : 's'}`;
+  } else $('#cover').textContent = 'Pick one to check what it can use';
+  $('#tabs').innerHTML = [['all', 'All'], ...Object.entries(KINDS).map(([k, v]) => [k, v[0]])].map(([k, n]) => `<button data-k="${k}" aria-selected="${k === tab}">${n}</button>`).join('');
+  $('#list').innerHTML = rows.filter((s) => (tab === 'all' || s.type === tab) && fits(s)).map((s) => `<button data-id="${esc(s.id)}" aria-pressed="${s.id === sel}"><span><b style="color:${KINDS[s.type][1]}">●</b> ${esc(s.name)}</span><span class="num soft">${s.lat.toFixed(2)}, ${s.lon.toFixed(2)}</span></button>`).join('') || '<p class="soft">Nothing here yet. Use Add ground asset above.</p>';
+  detail(); sync();
+}
+
+$('#veh').innerHTML = '<option value="">All vehicles</option>' + [...vehicles].map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join('');
+$('#veh').onchange = (e) => { veh = e.target.value; render(); };
+const HELP = { strongbackPad: 'Launch: single-stick rockets', heavyStrongbackPad: 'Launch: three-core rockets', mechazillaPad: 'Launch and arm catch', landingZone: 'Recovery on land', droneship: 'Recovery at sea', ocean: 'Region where droneships can sit' };
+$('#add').innerHTML = ADD.map(([k, n]) => `<button data-add="${k}"><span>${n}<br><small class="soft">${HELP[k] || ''}</small></span></button>`).join('');
+$('#new').onclick = () => $('#menu').showModal();
+$('#close').onclick = () => $('#menu').close();
+$('#add').onclick = (e) => { const k = e.target.closest('[data-add]')?.dataset.add; if (k) { $('#menu').close(); setPlacing({ key: k, label: ADD.find((a) => a[0] === k)[1] }); } };
+$('#tabs').onclick = (e) => { if (e.target.dataset.k) { tab = e.target.dataset.k; render(); } };
+$('#list').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) select(b.dataset.id); };
+addEventListener('keydown', (e) => { if (e.key === 'Escape') setPlacing(null); });
+$('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([store.exportJson()], { type: 'application/json' })); a.download = 'zads-sites.json'; a.click(); };
+$('#imp').onchange = async (e) => { try { store.importJson(await e.target.files[0].text()); sel = null; render(); } catch (err) { fail(err); } e.target.value = ''; };
+$('#reset').onclick = (e) => {
+  if (e.target.dataset.armed) { store.resetDefaults(); sel = null; delete e.target.dataset.armed; e.target.textContent = 'Reset to shipped sites'; render(); }
+  else { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to erase your changes'; }
+};
+render();
+</script>
+</body>
+</html>
