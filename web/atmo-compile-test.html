@@ -5,13 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atmosphere shader compile test</title>
 <style>
-  body { margin: 0; padding: 12px; background: #0b0f14; color: #e6edf3; font: 14px system-ui, sans-serif; }
+  body { margin: 0; padding: 12px; background: #0b0f14; color: #e6edf3; font: 14px var(--f-ui),system-ui, sans-serif; }
   table { border-collapse: collapse; width: 100%; max-width: 640px; }
   th, td { border: 1px solid #2d3743; padding: 4px; text-align: center; font-size: 12px; }
   .ok { color: #3fb950; } .bad { color: #f85149; }
   canvas.p { width: 100%; max-width: 640px; image-rendering: pixelated; display: block; margin: 4px 0 12px; }
   pre { white-space: pre-wrap; font-size: 11px; color: #f85149; }
 </style>
+<link rel="stylesheet" href="z2-fonts.css">
 </head>
 <body>
 <h3 id="status">Compiling…</h3>

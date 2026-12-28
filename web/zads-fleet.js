@@ -9,7 +9,8 @@ import {
   HARDWARE_DEFAULTS, loadHardwareOverrides, saveHardwareOverrides, resetHardwareOverrides, getHardwareSnapshot,
 } from '../src/config/hardware-specs.js';
 import { AIR } from '../src/config/constants.js';
-import { geometryOf, drawProfile, drawEngines, mount3D, shortName } from './zads-fleet-draw.js';
+import { geometryOf, drawProfile, drawEngines, shortName } from './zads-fleet-draw.js';
+import { mount3D, offsets, tween } from './zads-fleet-view.js';
 
 const FLEET_KEY = 'f9soa.fleet.v1';
 const SCENARIOS = ['pad-ready', 'mid-ascent', 'staging-gate', 'apogee', 'entry-interface', 'orbit', 'landing-approach'];
@@ -82,7 +83,7 @@ function setPayload(flat, payloadId) {
   let target = null;
   walk(flat, (item) => { if (item.part?.body?.kind === 'payload') target = item; });
   if (target) { target.name = p.name; Object.assign(target.part.body, spec); }
-  else flat.push({ id: 'payload', name: p.name, stage: 'payload', part: { body: spec } });
+  else if (/fairing/i.test(JSON.stringify(flat))) flat.push({ id: 'payload', name: p.name, stage: 'payload', part: { body: spec } });
 }
 
 /** Evaluate a flat stack against the current structure catalogue without saving it. */
@@ -103,6 +104,7 @@ function refresh() {
   setPayload(preview, state.payload);
   const { data, result } = evaluate(def, preview);
   const parts = result.ok ? geometryOf(result.built, (id) => findItem(preview, id)) : [];
+  for (const p of parts) if (p.kind === 'payload') p.model = state.payload ?? 'reference';
   current = { def, flat, preview, data, result, parts };
 }
 
@@ -173,15 +175,30 @@ function toast(message, bad = false) {
 
 /* ───────── header: picker, figures, visual ───────── */
 
+const families = () => [
+  { name: 'Falcon family', short: 'Falcon', members: [...store.listVehicles().values()] },
+  { name: 'Starship family', short: 'Starship', members: [STARSHIP] },
+];
+const tidy = (name) => name.replace(/\s*\([^)]*\)\s*$/, '');
+const choose = (id) => () => { state.vehicle = id; state.part = null; render(); };
+
 function renderPicker() {
-  const items = [...store.listVehicles().values()].map((v) => [v.id, v.name]);
-  items.push([STARSHIP.id, STARSHIP.name]);
-  $('#picker').innerHTML = items.map(([id, name]) => `<button type="button" role="tab" aria-selected="${id === state.vehicle}" ${on(() => {
-    state.vehicle = id; state.part = null; render();
-  })}>${esc(name)}</button>`).join('');
+  const all = families();
+  const mine = all.find((f) => f.members.some((m) => m.id === state.vehicle)) ?? all[0];
+  $('#picker').innerHTML = `<div class="fams" role="group" aria-label="Family">${all.map((f) => `<button type="button" aria-pressed="${f === mine}" ${on(choose(f.members[0].id))}>${f.name}</button>`).join('')}</div>
+    <div class="members">${mine.members.map((m) => `<button type="button" role="tab" aria-selected="${m.id === state.vehicle}" title="${esc(m.name)}" ${on(choose(m.id))}>${esc(tidy(m.name))}</button>`).join('')}</div>`;
 }
 
-const exitDiameter = (id) => getEngine(id)?.performance?.exitDiameter?.value;
+function familyTree() {
+  return families().map((f) => `<section class="tree"><h3>${f.name} <small>${f.members.length} ${f.members.length === 1 ? 'vehicle' : 'vehicles'}</small></h3>${f.members.map((v) => {
+    let facts = `${STARSHIP.heightM} m · Super Heavy + Ship · design target`;
+    if (v.id !== STARSHIP.id) {
+      const r = evaluateVehicleStack(store.resolveVehicleData(v.id), v.id);
+      facts = r.ok ? `${num(r.summary.heightM, 1)} m · ${num(r.summary.massKg / 1000)} t` : 'Does not build';
+    }
+    return `<button type="button" aria-pressed="${v.id === state.vehicle}" ${on(choose(v.id))}><strong>${esc(tidy(v.name))}</strong><span>${facts}</span></button>`;
+  }).join('')}</section>`).join('');
+}
 
 function engineBays() {
   if (!current) return STARSHIP.layouts.map(([id, name]) => ({ id, name, layout: getEngineLayout(id), hullRadius: STARSHIP.radiusM, exitM: exitDiameter }));
@@ -212,13 +229,46 @@ function renderFigures() {
     ['Height', `${num(s.heightM, 1)} m`], ['Liftoff mass', tonnes(lift?.startMassKg ?? s.massKg)],
     ['Thrust, sea level', lift ? `${num(lift.thrustSlN / 1000)} kN` : '–'], ['Thrust / weight', num(s.twrSl, 2)],
     ['Ideal Δv, vacuum', `${num(s.totalDvVacMps)} m/s`], ['Parts', num(s.partCount)],
-  ]) + `<p class="soft">Computed by the vehicle model${state.payload ? ` with ${esc(store.getPayload(state.payload).name)}` : ''}. Δv excludes gravity and drag losses.</p>`
+  ]) + `<p class="soft">Computed by the vehicle model${state.payload ? (current.parts.some((p) => p.kind === 'payload') ? ` with ${esc(store.getPayload(state.payload).name)}` : ' without the selected payload (no payload bay)') : ''}. Δv excludes gravity and drag losses.</p>`
     + (s.twrSl < 1 ? '<p class="warn">Thrust / weight is below 1: this vehicle cannot lift off.</p>' : '');
 }
 
+function focusId() {
+  if (state.tab !== 'payload') return state.part;
+  return state.whole ? null : current?.parts.find((p) => p.kind === 'payload')?.id ?? null;
+}
+const showPayload = (id) => { state.payload = id; state.whole = false; render(); $('#visual').scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'nearest' }); };
+
+/* Slide the whole drawing card whenever what it shows changes. */
+let shownCard = null;
+function slideCard() {
+  const el = $('#visual');
+  const order = [...store.listVehicles().keys(), STARSHIP.id];
+  const now = { v: order.indexOf(state.vehicle), w: ['profile', 'engines', '3d'].indexOf(state.view), p: state.payload };
+  const was = shownCard;
+  shownCard = now;
+  if (!was || calm.matches || (was.v === now.v && was.w === now.w && was.p === now.p)) return () => {};
+  const dir = Math.sign(now.v - was.v) || Math.sign(now.w - was.w) || 1;
+  const rect = el.getBoundingClientRect(), ghost = el.cloneNode(true);
+  const canvas = el.querySelector('canvas.gl');
+  if (canvas && gl) { gl.draw(); const img = new Image(); img.src = canvas.toDataURL(); img.style.cssText = 'width:100%;height:100%'; ghost.querySelector('canvas.gl').replaceWith(img); }
+  ghost.removeAttribute('id');
+  ghost.querySelector('.tools')?.remove();
+  ghost.style.cssText = `position:absolute;z-index:5;pointer-events:none;overflow:hidden;margin:0;left:${el.offsetLeft}px;top:${el.offsetTop}px;width:${rect.width}px;height:${rect.height}px;background:${getComputedStyle(el).background};border-radius:var(--r)`;
+  ghost.querySelector('svg.bp')?.setAttribute('style', 'width:100%;height:calc(100% - 52px)');
+  el.parentElement.append(ghost);
+  lastBox = null;
+  const timing = { duration: 420, easing: EASE };
+  ghost.animate([{ transform: 'none', opacity: 1 }, { transform: `translateX(${-dir * 100}%)`, opacity: 0 }], timing).onfinish = () => ghost.remove();
+  return () => el.animate([{ transform: `translateX(${dir * 100}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], timing);
+}
+
 function renderVisual() {
+  const enter = slideCard();
+  queueMicrotask(enter);
   const el = $('#visual');
   const token = ++glToken;
+  stopFlat(); // a running 2D tween must not paint over the next view
   gl?.dispose(); gl = null;
   document.querySelectorAll('[data-view]').forEach((b) => {
     b.setAttribute('aria-selected', b.dataset.view === state.view);
@@ -229,8 +279,12 @@ function renderVisual() {
   if (current && !current.result.ok) { el.innerHTML = '<p class="soft pad">No drawing: this configuration does not build.</p>'; return; }
   if (state.view === '3d' && current) {
     el.innerHTML = '<p class="soft pad">Loading 3D…</p>';
-    mount3D(el, current.result.built.assembly).then((view) => {
-      if (token !== glToken) view.dispose(); else gl = view;
+    toolbar(el);
+    mount3D(el, current.result.built.assembly, {
+      parts: current.parts, selected: focusId(), explode: state.explode,
+      onPick: (id) => { state.part = id; state.tab = 'part'; render(); },
+    }).then((view) => {
+      if (token !== glToken) view.dispose(); else { gl = view; if (!calm.matches) el.querySelector('canvas.gl').animate([{ opacity: 0, transform: 'translateX(40px)' }, { opacity: 1, transform: 'none' }], { duration: 400, easing: EASE }); }
     }).catch((error) => { el.innerHTML = `<p class="warn pad">3D unavailable: ${esc(error.message)}. The profile view works offline.</p>`; });
     return;
   }
@@ -239,8 +293,59 @@ function renderVisual() {
     const stub = (id, name, z, length, type, extra = {}) => ({ id, name, kind: 'structure', type, x: 0, y: 0, z, length, radius: r, params: extra });
     return drawProfile(el, [stub('super-heavy-33', bName, 0, b, 'cylinder'), stub('starship-ship-6', sName, b, s, 'ogiveCylinder', { cylinderLength: s * 0.65, ogiveLength: s * 0.35 })], { selected: state.part, dryNote: 'Outline from design targets' });
   }
-  const cg = current.result.summary.centerOfMass[2];
-  return drawProfile(el, current.parts, { selected: state.part, cgM: cg });
+  drawFlat(el);
+}
+
+let stopFlat = () => {}, openness = 0, lastBox = null;
+function drawFlat(el) {
+  stopFlat();
+  const from = openness, to = state.explode ? 1 : 0, start = lastBox, gap = offsets(current.parts);
+  stopFlat = tween(600, (u) => {
+    openness = from + (to - from) * u;
+    const parts = current.parts.map((p) => ({ ...p, x: p.x + gap[p.id][0] * openness, z: p.z + gap[p.id][1] * openness, push: gap[p.id][2] * openness }));
+    drawProfile(el, parts, { selected: focusId(), cgM: openness ? undefined : current.result.summary.centerOfMass[2], dryNote: openness ? 'Opened up, not to scale' : '' });
+    el.classList.toggle('open', openness > 0);
+    focusFlat(el, start, u);
+    toolbar(el);
+  });
+}
+
+/** Glide the drawing's viewBox onto the selected part, or back to the whole vehicle. */
+function focusFlat(el, start, u) {
+  const svg = el.querySelector('svg.bp');
+  const full = svg.getAttribute('viewBox').split(' ').map(Number);
+  const id = focusId();
+  const hit = id && svg.querySelector(`g.pt[data-part="${CSS.escape(id)}"]`);
+  let box = full;
+  if (hit) {
+    const r = hit.getBBox(), ratio = full[2] / full[3];
+    const h = Math.min(full[3], Math.max(r.height * 1.5, r.width * 1.5 / ratio, full[3] * 0.14));
+    box = [r.x + r.width / 2 - h * ratio / 2, r.y + r.height / 2 - h / 2, h * ratio, h];
+  }
+  const a = start ?? full;
+  lastBox = box.map((v, i) => a[i] + (v - a[i]) * u);
+  svg.setAttribute('viewBox', lastBox.join(' '));
+  svg.classList.toggle('zoomed', Boolean(hit));
+}
+
+function toolbar(el) {
+  el.querySelector('.tools')?.remove();
+  const bar = document.createElement('div');
+  bar.className = 'tools';
+  const add = (text, fn) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'z-btn'; b.textContent = text;
+    b.onclick = (e) => { e.stopPropagation(); fn(); };
+    bar.append(b);
+  };
+  add(state.explode ? 'Assemble' : 'Open up', () => {
+    state.explode = !state.explode;
+    if (state.view === '3d') { gl?.setExplode(state.explode); toolbar(el); } else drawFlat(el);
+  });
+  const part = current.parts.find((p) => p.id === focusId());
+  if (part) add('Whole vehicle', () => { state.part = null; state.whole = true; render(); });
+  if (part) bar.insertAdjacentHTML('afterbegin', `<strong>${esc(shortName(part.name))}</strong>`);
+  el.append(bar);
 }
 
 /* ───────── Part level ───────── */
@@ -319,14 +424,9 @@ function partPanel() {
 const structureIds = (def) => { const ids = new Set(); walk(deepExpand(def.stack), (i) => { if (i.part?.structure) ids.add(i.part.structure); }); return ids; };
 
 function familyPanel() {
-  if (!current) return '<p class="soft">No family data for Starship yet.</p>';
+  if (!current) return `<h2>Families</h2>${familyTree()}`;
   const mine = structureIds(current.def);
   const kin = [...store.listVehicles().values()].filter((v) => [...structureIds(v)].some((id) => mine.has(id)));
-  const rows = kin.map((v) => {
-    const r = evaluateVehicleStack(store.resolveVehicleData(v.id), v.id);
-    const s = r.summary;
-    return `<tr><td><button type="button" ${on(() => { state.vehicle = v.id; state.part = null; render(); })}><u>${esc(v.name)}</u></button></td>${r.ok ? `<td>${num(s.heightM, 1)}</td><td>${num(s.massKg / 1000)}</td><td>${num(s.twrSl, 2)}</td><td>${num(s.totalDvVacMps)}</td>` : '<td colspan="4" class="warn">does not build</td>'}</tr>`;
-  }).join('');
   const shared = [...mine].map((id) => {
     const def = store.listStructures().get(id);
     const changed = store.listParts().has(id);
@@ -345,8 +445,7 @@ function familyPanel() {
     Object.keys(HARDWARE_DEFAULTS[g]).map((k) => field(human(k), snap[g][k], (v) => {
       saveHardwareOverrides({ [g]: { [k]: v } }, storage); toast('Saved. Applies to every vehicle.'); render();
     })).join(''))).join('');
-  return `<h2>Variants</h2><p class="soft">Vehicles sharing structure parts with ${esc(current.def.name)}.</p>
-    <div class="z-scroll"><table class="z-table"><tr><th>Vehicle</th><th>Height m</th><th>Mass t</th><th>T/W</th><th>Δv m/s</th></tr>${rows}</table></div>
+  return `<h2>Families</h2>${familyTree()}
     <div class="z-row">${button('New variant from this', newVariant, 'solid')}</div>
     <h3>Shared part defaults</h3><p class="soft">A change here reaches every variant that has no override of its own.</p>${shared}
     <h3>Shared hardware</h3><p class="soft">Drives the renderer and actuators across the fleet.</p>${groups}
@@ -488,8 +587,8 @@ function payloadPanel() {
   const all = [...store.listPayloads().values()];
   const sel = state.payload ? store.getPayload(state.payload) : null;
   const fairing = current?.parts.find((p) => p.kind === 'fairing' && p.params.cylinderLength);
-  const list = `<div class="z-list"><button type="button" aria-pressed="${!sel}" ${on(() => { state.payload = null; render(); })}><span>Vehicle reference payload</span><span class="soft">as defined</span></button>
-    ${all.map((p) => `<button type="button" aria-pressed="${p.id === state.payload}" ${on(() => { state.payload = p.id; render(); })}><span>${esc(p.name)}</span><span class="num">${tonnes(p.massKg)}</span></button>`).join('')}</div>`;
+  const list = `<div class="z-list"><button type="button" aria-pressed="${!sel}" ${on(() => showPayload(null))}><span>Vehicle reference payload</span><span class="soft">as defined</span></button>
+    ${all.map((p) => `<button type="button" aria-pressed="${p.id === state.payload}" ${on(() => showPayload(p.id))}><span>${esc(p.name)}</span><span class="num">${tonnes(p.massKg)}</span></button>`).join('')}</div>`;
   const create = () => {
     let n = 1;
     while (store.listPayloads().has(`payload-${n}`)) n += 1;
@@ -527,17 +626,57 @@ function payloadPanel() {
 
 const PANELS = { part: partPanel, family: familyPanel, stack: stackPanel, mission: missionPanel, payload: payloadPanel };
 
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const inkAt = new Map();
+const EASE = 'cubic-bezier(.2,.8,.2,1)';
+/** Underline that glides from its previous position, surviving innerHTML rebuilds. */
+function slideInk(box) {
+  const on = box.querySelector('[aria-selected=true]');
+  box.querySelector('.z-ink')?.remove();
+  if (!on) return;
+  const ink = document.createElement('i');
+  ink.className = 'z-ink';
+  const to = { width: `${on.offsetWidth}px`, transform: `translateX(${on.offsetLeft}px)` };
+  Object.assign(ink.style, to);
+  box.append(ink);
+  const from = inkAt.get(box.id);
+  if (from && !calm.matches) ink.animate([from, to], { duration: 320, easing: EASE });
+  inkAt.set(box.id, to);
+}
+let shown = null;
+function animateChange() {
+  const tab = TABS.findIndex(([id]) => id === state.tab);
+  const was = shown;
+  shown = { tab, vehicle: state.vehicle };
+  if (!was || calm.matches || (was.tab === tab && was.vehicle === state.vehicle)) return;
+  const x = was.tab === tab ? 0 : Math.sign(tab - was.tab) * 28;
+  $('#panel').animate([{ opacity: 0, transform: `translate(${x}px,${x ? 0 : 8}px)` }, { opacity: 1, transform: 'none' }], { duration: 300, easing: EASE });
+}
+
 function render() {
   handlers = [];
+  document.body.dataset.tab = state.tab;
   refresh();
   renderPicker();
   renderFigures();
   renderVisual();
   $('#tabs').innerHTML = TABS.map(([id, name]) => `<button type="button" role="tab" aria-selected="${id === state.tab}" ${on(() => { state.tab = id; render(); })}>${name}</button>`).join('');
   try { $('#panel').innerHTML = PANELS[state.tab](); } catch (error) { console.error(error); $('#panel').innerHTML = `<p class="warn">${esc(error.message)}</p>`; }
+  ['#picker', '#views', '#tabs'].forEach((s) => slideInk($(s)));
+  animateChange();
+}
+
+/** Slides run inside a clipping stage, so nothing can widen the page (phones zoom out when it grows). */
+function stage(el) {
+  if (el.parentElement.classList.contains('stage')) return;
+  const box = document.createElement('div');
+  box.className = 'stage';
+  el.before(box);
+  box.append(el);
 }
 
 export async function boot() {
+  ['#visual', '#panel'].forEach((s) => stage($(s)));
   const json = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: HTTP ${r.status}`); return r.json(); };
   loadHardwareOverrides(storage);
   const [vehicles, structures, siteFile] = await Promise.all([json('../data/vehicles/f9-vehicles.json'), json('../data/parts/f9b5-structures.json'), json('../data/sites.json')]);
@@ -552,7 +691,7 @@ export async function boot() {
     const part = e.target.closest('#visual [data-part]');
     if (part) { state.part = part.dataset.part; if (current) state.tab = 'part'; return render(); }
     const view = e.target.closest('[data-view]');
-    if (view) { state.view = view.dataset.view; return renderVisual(); }
+    if (view) { state.view = view.dataset.view; renderVisual(); slideInk($('#views')); return; }
     const el = e.target.closest('[data-h]');
     if (el && !/^(INPUT|SELECT)$/.test(el.tagName)) handlers[el.dataset.h]?.(el);
   });
@@ -574,4 +713,5 @@ export async function boot() {
   let width = innerWidth;
   addEventListener('resize', () => { if (innerWidth === width) return; width = innerWidth; if (state.view === '3d') gl?.draw(); else renderVisual(); });
   render();
+  document.fonts?.ready.then(() => ['#picker', '#views', '#tabs'].forEach((s) => slideInk($(s))));
 }

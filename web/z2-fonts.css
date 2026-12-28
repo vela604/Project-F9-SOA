@@ -1,0 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..700&family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap');
+:root{--f-display:'Archivo','IBM Plex Sans',system-ui,sans-serif;--f-ui:'IBM Plex Sans',system-ui,sans-serif;--f-num:'IBM Plex Mono',ui-monospace,monospace}
+html,body,button,input,select,textarea,svg text{font-family:var(--f-ui)}
+h1,h2,h3{font-family:var(--f-display);font-stretch:112%}
+code,pre,kbd,samp{font-family:var(--f-num)}

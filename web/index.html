@@ -8,7 +8,7 @@
 <style>
 *{box-sizing:border-box;margin:0}
 :root{--mist:#dce1e8;--ink:#14171c;--soft:#626b78;--line:#14171c1f}
-html{scroll-snap-type:y proximity;background:var(--mist);color:var(--ink);font:14px/1.6 system-ui,sans-serif;color-scheme:light}
+html{scroll-snap-type:y proximity;background:var(--mist);color:var(--ink);font:14px/1.6 var(--f-ui),system-ui,sans-serif;color-scheme:light}
 body{overflow-x:hidden}
 a,button{color:inherit;text-decoration:none;font:inherit;background:none;border:0;cursor:pointer}
 :focus-visible{outline:1px solid var(--ink);outline-offset:4px}
@@ -45,7 +45,7 @@ footer{margin-top:56px;color:var(--soft);font-size:12px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}html{scroll-snap-type:none}}
 #title{opacity:1;z-index:3;cursor:pointer}
 #title small{position:absolute;left:-20%;right:-20%;top:100%;margin-top:14px}
-#anno{position:fixed;inset:0;width:100%;height:100lvh;z-index:2;pointer-events:none;font:11px system-ui,sans-serif;fill:var(--soft)}
+#anno{position:fixed;inset:0;width:100%;height:100lvh;z-index:2;pointer-events:none;font:11px var(--f-ui),system-ui,sans-serif;fill:var(--soft)}
 #anno path{fill:none;stroke:#14171c66;stroke-width:1;stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .9s cubic-bezier(.6,0,.2,1) var(--d)}
 #anno circle{fill:var(--ink)}
 #anno circle,#anno text{opacity:0;transition:opacity .5s calc(var(--d) + .5s)}
@@ -67,6 +67,7 @@ footer{margin-top:56px;color:var(--soft);font-size:12px}
 #anno .t{fill:var(--ink);font-size:12px}
 #anno text{paint-order:stroke;stroke:var(--mist);stroke-width:3px}
 </style>
+<link rel="stylesheet" href="z2-fonts.css">
 </head>
 <body class="intro">
 <canvas id="solid" aria-hidden="true"></canvas>

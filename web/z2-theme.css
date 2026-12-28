@@ -1,8 +1,10 @@
+@import url('z2-fonts.css');
 /* ZADS Z2 shared theme. Tokens come from web/index.html; see web/Z2_SYSTEM.md. */
 :root{
-  --mist:#dce1e8;--surface:#eef1f5;--raise:#fff;--ink:#14171c;--soft:#626b78;
+  --mist:#e3e8f1;--surface:#f0f4fb;--raise:#fff;--ink:#111a2e;--soft:#56627a;
+  --accent:#2456c9;--signal:#9a5b08;--deep:#22345c;
   --line:#14171c1f;--edge:#14171c40;--wash:#14171c0a;--hull:#f7f9fb;--warn:#8c3b2a;
-  --shadow:0 2px 10px #14171c14;--r:14px;color-scheme:light;
+  --shadow:0 1px 2px #1b2f5c14,0 10px 30px -12px #1b2f5c33;--r:14px;color-scheme:light;
 }
 :root[data-theme=dark]{
   --mist:#0f1216;--surface:#161a20;--raise:#1d222a;--ink:#e6e9ee;--soft:#929baa;
@@ -10,7 +12,7 @@
   --shadow:0 2px 14px #0006;color-scheme:dark;
 }
 *{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
-html{background:var(--mist);color:var(--ink);font:14px/1.55 system-ui,sans-serif}
+html{background:var(--mist);color:var(--ink);font:14px/1.55 var(--f-ui),system-ui,sans-serif}
 a,button{color:inherit;font:inherit;text-decoration:none;background:none;border:0;cursor:pointer}
 :focus-visible{outline:1px solid var(--ink);outline-offset:3px}
 h1,h2,h3{font-weight:300;letter-spacing:-.01em;line-height:1.3}
@@ -39,7 +41,7 @@ h3{font-size:15px;font-weight:500;margin:26px 0 8px}
 .z-field{display:grid;grid-template-columns:1fr minmax(120px,46%);align-items:center;gap:12px;padding:7px 0;border-top:1px solid var(--line)}
 .z-field label{font-size:13px;overflow-wrap:anywhere}
 .z-field label small{display:block;color:var(--soft);font-size:11px}
-input,select,textarea{width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--raise);color:var(--ink);font:16px/1.3 system-ui,sans-serif}
+input,select,textarea{width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--raise);color:var(--ink);font:16px/1.3 var(--f-ui),system-ui,sans-serif}
 @media(min-width:760px){input,select,textarea{font-size:13px}}
 input:focus,select:focus,textarea:focus{border-color:var(--ink);outline:0}
 
@@ -59,3 +61,18 @@ input:focus,select:focus,textarea:focus{border-color:var(--ink);outline:0}
 details{border-top:1px solid var(--line)}
 summary{padding:10px 0;cursor:pointer;font-size:13px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+
+/* step 3: type, accent, motion */
+.z-theme{display:none}
+.z-tabs{position:relative}
+.z-tabs button{border-bottom-color:transparent!important;font-weight:500;transition:color .2s}
+.z-tabs button[aria-selected=true]{color:var(--accent)}
+.z-ink{position:absolute;left:0;bottom:0;height:2px;border-radius:2px;background:var(--accent);pointer-events:none}
+.z-nav a[aria-current]{border-bottom-color:var(--accent)}
+.z-btn{font-weight:500;transition:transform .12s,background .2s}
+.z-btn:active:not(:disabled){transform:scale(.97)}
+.z-btn.solid{background:var(--accent);border-color:var(--accent);color:#fff}
+.z-btn.solid:hover{background:var(--deep)}
+:focus-visible{outline:2px solid var(--accent)}
+.z-kv dd,.z-table td:not(:first-child),.num{font-family:var(--f-num);font-size:.94em}
+h3{color:var(--deep);font-weight:600}

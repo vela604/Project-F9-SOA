@@ -1,8 +1,12 @@
 # ZADS Z2 design guide
 
 ## Rules
-- Light, quiet, engineering studio. Mist #dce1e8, ink #14171c, soft #626b78. No accent colour.
-- SpaceXFont only for the ZADS wordmark; system-ui elsewhere.
+- Light, quiet, engineering studio. Mist #dce1e8, ink #14171c, soft #626b78. Cobalt accent #2456c9, deep blue #22345c, amber #9a5b08 for payload and CG.
+  Workbench levels tint `--accent`: part cobalt, family indigo, stack teal, mission amber, payload plum.
+- Type (`z2-fonts.css`, link it on every page): SpaceXFont wordmark only; Archivo 112% headings;
+  IBM Plex Sans body and controls; IBM Plex Mono numbers. system-ui is only a fallback.
+- Light only for now; dark mode is deferred.
+- Glass only on layers that content scrolls under or floats over (sticky tabs, toast).
 - Dots are only a gentle 2 s bridge between states. No bursts, flashes or glows.
 - One ZADS element, scroll moves it. Pads sit on a plinth with a soft shadow, never floating bare.
 - Open space, hairlines, sentence case. Honour reduced motion.

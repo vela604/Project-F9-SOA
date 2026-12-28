@@ -1,6 +1,9 @@
 // Vehicle Control visuals: blueprint profile, engine-bay plan and on-demand 3D.
 // Everything is drawn from the built assembly (positions, lengths, radii), not from artwork.
 
+import { YAW } from './zads-fleet-view.js';
+import { payloadSvg } from './zads-payload-models.js';
+
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 export const shortName = (name) => String(name).replace(/^(F9B5|F9|FH|Falcon 9|Falcon Heavy)\s+/i, '')
   .replace(/^(?:(?:core|sl|sr)-)?fairing-([ab])$/, (m, h) => `fairing half ${h.toUpperCase()}`)
@@ -49,6 +52,10 @@ export function drawProfile(el, parts, { selected, cgM, dryNote = '' } = {}) {
     const r = p.radius ?? 0;
     if (p.type === 'ogiveCylinder') {
       const c = p.params.cylinderLength, o = p.params.ogiveLength, mid = Y(p.z + c), tip = Y(p.z + c + o);
+      if (p.kind === 'fairing' && /[ab]$/.test(p.id)) {
+        const e = X(p.x + (p.id.endsWith('a') ? -r : r));
+        return `<path d="M${X(p.x)} ${Y(p.z)}H${e}V${mid}Q${e} ${tip + (mid - tip) * 0.35} ${X(p.x)} ${tip}Z"/>`;
+      }
       return `<path d="M${X(p.x - r)} ${Y(p.z)}V${mid}Q${X(p.x - r)} ${tip + (mid - tip) * 0.35} ${X(p.x)} ${tip}Q${X(p.x + r)} ${tip + (mid - tip) * 0.35} ${X(p.x + r)} ${mid}V${Y(p.z)}Z"/>`;
     }
     if (p.type === 'frustum') return `<path d="M${X(p.x - r)} ${Y(p.z)}L${X(p.x - p.topRadius)} ${Y(p.z + p.length)}H${X(p.x + p.topRadius)}L${X(p.x + r)} ${Y(p.z)}Z"/>`;
@@ -57,26 +64,33 @@ export function drawProfile(el, parts, { selected, cgM, dryNote = '' } = {}) {
       const t = Y(p.z + p.length), b = Y(p.z), l = X(p.x - r), rr = X(p.x + r);
       return `<path d="${box(p.x, p.z, r, p.length)}"/><path class="dash" d="M${l} ${t + f}Q${X(p.x)} ${t - f} ${rr} ${t + f}M${l} ${b - a}Q${X(p.x)} ${b + a} ${rr} ${b - a}"/>`;
     }
+    const strip = (axis, angle, reach, width, z, len) => {
+      const a = angle + YAW, w = width * Math.max(Math.abs(Math.sin(a)), 0.35);
+      return `<path${Math.sin(a) > 0 ? ' class="back"' : ''} d="${box(axis + reach * Math.cos(a), z, w / 2, len)}"/>`;
+    };
     if (p.type === 'legSet') {
-      const h = hullAt(p) + 0.25;
-      return [-1, 1].map((s) => `<path d="${box(p.x + s * h, p.z, 0.14, p.params.legLength)}"/>`).join('');
+      const reach = hullAt(p) + 0.25 + (p.push ?? 0);
+      return [0, 1, 2, 3].map((i) => strip(p.x, i * Math.PI / 2, reach, 0.6, p.z, p.params.legLength)).join('');
     }
     if (p.kind === 'gridfin') {
-      if (p.y < 0) return '';
-      const ax = axisX(p), s = Math.sign(p.x - ax) || 1;
-      return `<path d="${box(ax + s * (hullAt(p) + 0.45), p.z - 0.6, 0.45, 1.2)}"/>`;
+      const ax = axisX(p);
+      return strip(ax, Math.atan2(p.y, p.x - ax), hullAt(p) + 0.45 + (p.push ?? 0), 1.3, p.z - 0.6, 1.2);
     }
-    if (p.kind === 'payload') return `<path class="dash" d="${box(p.x, p.z, r, p.length)}"/>`;
+    if (p.kind === 'payload') return payloadSvg(p.model, X(p.x), Y(p.z), r * k, p.length * k);
     return `<path d="${box(p.x, p.z, r, Math.max(p.length, 0.25))}"/>`;
   };
 
-  const rank = (p) => ({ engine: 0, legSet: 2 }[p.type] ?? (p.kind === 'payload' ? 4 : p.kind === 'gridfin' ? 3 : 1));
+  const rank = (p) => ({ engine: 2, legSet: 2 }[p.type] ?? (p.kind === 'payload' ? 4 : p.kind === 'gridfin' ? 3 : 1));
   const engines = (p) => {
     const e = p.engine.performance?.exitDiameter?.value ?? 1, r = e / 2, h = Math.min(e * 1.6, 3);
     return `<path d="M${X(p.x - r)} ${Y(p.z)}L${X(p.x - r * 0.4)} ${Y(p.z + h)}H${X(p.x + r * 0.4)}L${X(p.x + r)} ${Y(p.z)}Z"/>`;
   };
-  const body = [...parts].sort((a, b) => rank(a) - rank(b)).map((p) =>
-    `<g class="pt${p.id === selected ? ' on' : ''}" data-part="${esc(p.id)}">${p.type === 'engine' ? engines(p) : shape(p)}</g>`).join('');
+  // side view: engines hidden behind one another are drawn once
+  const drawn = new Set();
+  const visible = parts.filter((p) => { if (p.type !== 'engine') return true; const key = `${Math.round(p.x * 2)}:${Math.round(p.z)}`; return !drawn.has(key) && !!drawn.add(key); });
+  const engineCount = parts.filter((p) => p.type === 'engine').length;
+  const body = visible.sort((a, b) => rank(a) - rank(b)).map((p) =>
+    `<g class="pt k-${p.type === 'engine' ? 'engine' : p.kind}${p.id === selected ? ' on' : ''}" data-part="${esc(p.id)}">${p.type === 'engine' ? engines(p) : shape(p)}</g>`).join('');
 
   // leader labels: one per distinct name, pushed apart so they never collide
   const seen = new Set();
@@ -99,9 +113,10 @@ export function drawProfile(el, parts, { selected, cgM, dryNote = '' } = {}) {
   const cg = Number.isFinite(cgM) ? `<g class="cg"><circle cx="${X(0)}" cy="${Y(cgM)}" r="5"/><path d="M${X(0) - 9} ${Y(cgM)}h18M${X(0)} ${Y(cgM) - 9}v18"/><text class="dim" x="${dx - 22}" y="${Y(cgM) + 3}" text-anchor="end">CG ${cgM.toFixed(1)} m</text></g>` : '';
 
   el.innerHTML = `<svg class="bp" viewBox="0 0 ${W} ${H}" role="img" aria-label="Side profile, ${top.toFixed(1)} metres">
-    <path class="lead" d="M${dx} ${Y(0)}V${Y(top)}M${dx - 6} ${Y(top)}h12"/>${ticks.join('')}
-    <text x="${dx}" y="${Y(top) - 8}" text-anchor="middle">${top.toFixed(1)} m</text>
+    <g class="ruler"><path class="lead" d="M${dx} ${Y(0)}V${Y(top)}M${dx - 6} ${Y(top)}h12"/>${ticks.join('')}
+    <text x="${dx}" y="${Y(top) - 8}" text-anchor="middle">${top.toFixed(1)} m</text></g>
     <path class="lead" d="M16 ${Y(0)}H${W - 16}"/>${person}${body}${cg}${notes}
+    ${!dryNote && engineCount ? `<text class="dim" x="${W - 10}" y="${H - 8}" text-anchor="end">${parts.length} parts, ${engineCount} engines</text>` : ''}
     ${dryNote ? `<text class="dim" x="${W - 10}" y="${H - 8}" text-anchor="end">${esc(dryNote)}</text>` : ''}</svg>`;
 }
 

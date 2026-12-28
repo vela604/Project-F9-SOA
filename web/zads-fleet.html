@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ZADS · Vehicle Control</title>
-<script>try{document.documentElement.dataset.theme=localStorage.getItem('zads.theme.v1')==='dark'?'dark':'light'}catch{}</script>
+<script>try{document.documentElement.dataset.theme='light'}catch{}</script>
 <link rel="stylesheet" href="z2-theme.css">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
 <style>
@@ -23,7 +23,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:1280px;
 }
 .pad{padding:24px}
 .gl{width:100%;height:100%;display:block;touch-action:pan-y;cursor:grab}
-.bp{display:block;width:100%;height:100%;font:11px system-ui,sans-serif;fill:var(--soft)}
+.bp{display:block;width:100%;height:100%;font:11px var(--f-ui),system-ui,sans-serif;fill:var(--soft)}
 .bp .pt{cursor:pointer;fill:var(--hull);stroke:var(--ink);stroke-width:.8;stroke-linejoin:round}
 .bp .pt.on{stroke-width:2}
 .bp .pt.on path:not(.lead){fill:var(--edge)}
@@ -46,7 +46,67 @@ main{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:1280px;
 #views{margin-bottom:10px}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));translate:-50% 0;width:max-content;max-width:92vw;padding:10px 18px;border-radius:20px;background:var(--raise);box-shadow:var(--shadow);font-size:13px;opacity:0;pointer-events:none;transition:opacity .3s;z-index:5}
 #toast.on{opacity:1}
+
+body{--accent:#2456c9}
+body[data-tab=family]{--accent:#5146b8}
+body[data-tab=stack]{--accent:#0d6f78}
+body[data-tab=mission]{--accent:#9a5b08}
+body[data-tab=payload]{--accent:#8a3d78}
+#picker button{font-family:var(--f-display);font-stretch:110%;font-size:15px}
+#visual{background:linear-gradient(175deg,#fff,#e9effb 70%,#dde6f6);box-shadow:var(--shadow)}
+#tabs{background:#e3e8f1c2;-webkit-backdrop-filter:blur(14px) saturate(1.4);backdrop-filter:blur(14px) saturate(1.4)}
+#toast{background:#ffffffc7;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border:1px solid #fff}
+#panel{overflow-x:clip}
+#figures .z-kv{background:var(--raise);border-radius:var(--r);padding:14px 16px;box-shadow:var(--shadow)}
+#figures dd{font-size:16px;font-weight:500;color:var(--deep)}
+#panel .z-kv,#panel details{background:#ffffff8c;border-radius:10px;padding-inline:12px}
+#panel details{margin-bottom:6px;border:1px solid var(--line);border-left:3px solid var(--accent)}
+#panel h2{font-weight:500;color:var(--deep)}
+.z-list button[aria-pressed=true]{box-shadow:inset 3px 0 var(--accent);background:var(--raise)}
+.z-bar i{background:var(--accent)}
+.bp{font-family:var(--f-ui)}
+.bp .pt{stroke:#1c2b4a}
+.bp .k-tank{fill:#f8faff}
+.bp .k-fairing,.bp .k-nosecone{fill:#e4ecfb}
+.bp .k-skirt,.bp .k-adapter{fill:#bfcce4}
+.bp .k-interstage,.bp .k-engine{fill:#33415f}
+.bp .k-legs,.bp .k-gridfin{fill:#5a6b8d}
+.bp .k-payload path.dash{fill:#f2b23a40;stroke:var(--signal)}
+.bp .pt.on path:not(.lead):not(.dash){fill:var(--accent)}
+.bp .cg{stroke:var(--signal);stroke-width:1.5}
+.bay .hullc{fill:#e4ecfb}
+.bay .gim{fill:var(--deep)}
+.bay[aria-pressed=true]{border-color:var(--accent);background:var(--raise)}
+.tools{position:absolute;left:8px;right:8px;bottom:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tools .z-btn,.tools select{width:auto;min-height:36px;border-radius:20px;background:#ffffffc7;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.tools strong{width:100%;font:600 15px var(--f-display);color:var(--deep);text-shadow:0 0 6px #fff}
+#visual .bp{height:calc(100% - 52px)}
+.bp path,.bp rect,.bp circle{vector-effect:non-scaling-stroke}
+.bp.zoomed text,.bp.zoomed .lead,.bp.zoomed .man,.bp.zoomed .cg,#visual.open .ruler{display:none}
+.bp.zoomed .pt:not(.on){opacity:.22}
+.bp rect{stroke:#1c2b4a;stroke-width:.7}
+.bp .p-gold{fill:#d9ae4c}.bp .p-panel{fill:#1f4591}.bp .p-dark{fill:#33415f}.bp .p-white{fill:#f4f7fc}
+.bp .pt.on rect{stroke:var(--accent);stroke-width:2}
+.bp .pt path.back{fill:none;stroke-dasharray:3 2}
+.bp ellipse{stroke:#1c2b4a;stroke-width:.7}
+html{overflow-x:hidden}
+#picker.z-tabs{display:block;overflow:visible}
+#picker .fams{display:inline-flex;gap:2px;padding:3px;margin:6px 0;border-radius:24px;background:#dbe3f2}
+#picker .fams button{border:0;border-radius:20px;padding:6px 16px;min-height:34px;font:500 13px var(--f-ui)}
+#picker .fams button[aria-pressed=true]{background:var(--raise);color:var(--deep);box-shadow:var(--shadow)}
+#picker .members{display:flex;gap:18px;overflow-x:auto}
+.tree{margin-bottom:16px}
+.tree small{font:400 12px var(--f-ui);color:var(--soft);margin-left:6px}
+.tree button{display:block;position:relative;width:calc(100% - 22px);margin:0 0 8px 22px;padding:10px 14px;text-align:left;border:1px solid var(--line);border-radius:12px;background:var(--raise);color:var(--ink);cursor:pointer}
+.tree button::before{content:"";position:absolute;left:-13px;top:-9px;bottom:50%;width:12px;border:solid #a9b7d6;border-width:0 0 1.5px 1.5px;border-radius:0 0 0 8px}
+.tree button:not(:last-child)::after{content:"";position:absolute;left:-13px;top:50%;bottom:-9px;border-left:1.5px solid #a9b7d6}
+.tree button[aria-pressed=true]{border-color:var(--accent);box-shadow:var(--shadow)}
+.tree strong{display:block;font:600 15px var(--f-display)}
+.tree span{font:400 12px var(--f-num);color:var(--soft)}
+.stage{position:relative;overflow:hidden;margin:0 -12px -32px;padding:0 12px 32px}
+.stage>#visual{margin-bottom:0}
 </style>
+<link rel="stylesheet" href="z2-fonts.css">
 </head>
 <body>
 <header class="z-top"></header>

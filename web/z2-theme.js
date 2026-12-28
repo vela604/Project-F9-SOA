@@ -11,7 +11,7 @@ export const PAGES = Object.freeze([
 ]);
 
 export function getTheme() {
-  try { return localStorage.getItem(THEME_KEY) === 'dark' ? 'dark' : 'light'; } catch { return 'light'; }
+  return 'light'; // dark mode deferred until it has its own design
 }
 
 export function setTheme(theme) {
