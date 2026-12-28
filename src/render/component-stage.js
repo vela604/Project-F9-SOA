@@ -18,6 +18,8 @@
  * A-frame, fairing clamshell split, Starship flap oscillating deflection) and camera reset.
  */
 
+import { buildLegShell } from './leg-model.js';
+import { realisticModel } from './realistic-models.js';
 import { SIM_HZ } from '../config/constants.js';
 import {
   getHardwareSnapshot,
@@ -98,6 +100,7 @@ export function createComponentStage({
   canvas = null,
   autoStart = true,
   reducedMotion = false,
+  theme = {},
 } = {}) {
   if (!THREE) throw new TypeError('createComponentStage: THREE must be injected');
   if (!THREE.Group || !THREE.Mesh || !THREE.Scene) {
@@ -139,8 +142,8 @@ export function createComponentStage({
   }
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(BACKDROP);
-  if (THREE.Fog) scene.fog = new THREE.Fog(BACKDROP, 34, 120);
+  scene.background = new THREE.Color(theme.backdrop ?? BACKDROP);
+  if (THREE.Fog) scene.fog = new THREE.Fog(theme.backdrop ?? BACKDROP, 34, 120);
 
   const camera = new THREE.PerspectiveCamera(38, width / Math.max(1, height), 0.05, 800);
 
@@ -178,7 +181,7 @@ export function createComponentStage({
   sharedGeometries.add(floorDiscGeometry);
   const floorDisc = new THREE.Mesh(
     floorDiscGeometry,
-    makeSharedMat({ color: 0x070c15, roughness: 0.94, metalness: 0.08 }),
+    makeSharedMat({ color: theme.floor ?? 0x070c15, roughness: 0.94, metalness: 0.08 }),
   );
   floorDisc.position.y = -0.02;
   floorDisc.name = 'component-studio-floor';
@@ -952,6 +955,7 @@ export function createComponentStage({
     const steel = mat({ color: 0x8e96a0, roughness: 0.36, metalness: 0.68 });
     const steelDark = mat({ color: 0x394351, roughness: 0.48, metalness: 0.72 });
     const darkMetal = mat({ color: 0x2a3038, roughness: 0.5, metalness: 0.65 });
+    const metal = mat({ color: 0xbec6d0, roughness: 0.36, metalness: 0.68 });
     const white = mat({ color: 0xd8e0ea, roughness: 0.36, metalness: 0.42 });
     const weldMat = mat({ color: 0xb4bec9, roughness: 0.4, metalness: 0.5 });
     const chrome = mat({ color: 0xcfd9e5, roughness: 0.2, metalness: 0.92 });
@@ -986,10 +990,6 @@ export function createComponentStage({
     }
 
     const cowlingLen = Math.max(4.5, LANDING_LEG_SPEC.minCowlingLengthM);
-    const armLen = cowlingLen * 0.28;
-    const bodyZ0 = armLen * 0.85;
-    const bodyZ1 = cowlingLen * 0.92;
-    const bodySpan = bodyZ1 - bodyZ0;
     const anchorX = hullR + 0.05;
     const anchorLocalY = cowlingLen * LANDING_LEG_SPEC.pistonHullFraction;
     const attachLocalY = cowlingLen * LANDING_LEG_SPEC.pistonLegTipFraction;
@@ -1013,76 +1013,44 @@ export function createComponentStage({
       hinge.position.set(hullR, 0, 0);
       azimuth.add(hinge);
 
-      const shell = new THREE.Group();
-      shell.name = 'leg-fairing';
-      hinge.add(shell);
-
-      // 1. Bifurcated inverted-V base arms + molded bottom hinge knuckles + central arch bridge.
-      for (const side of [-1, 1]) {
-        const arm = box(shell, 0.24, armLen, 0.34, carbon, 0.08, armLen * 0.5, side * 0.56, 'leg-base-arm');
-        arm.rotation.x = side * 0.19;
-        cyl(shell, 0.14, 0.16, 0.32, 10, carbonMatte, 0.04, -0.10, side * 0.72, 'leg-hinge-boot');
-      }
-      box(shell, 0.22, 0.58, 0.84, carbon, 0.11, armLen * 0.94, 0, 'leg-arch-bridge');
-      box(shell, 0.14, armLen * 0.78, 0.68, carbonMatte, -0.02, armLen * 0.38, 0, 'leg-arch-recess');
-
-      // 2. Five smoothly tapering wide faceted carbon body sections.
-      const sections = 5;
-      const secLen = bodySpan / sections;
-      for (let sIdx = 0; sIdx < sections; sIdx += 1) {
-        const tMid = (sIdx + 0.5) / sections;
-        const yMid = bodyZ0 + (sIdx + 0.5) * secLen;
-        const w = 1.38 + (0.56 - 1.38) * Math.pow(tMid, 0.85);
-        const d = 0.28 + (0.18 - 0.28) * tMid;
-        box(shell, d, secLen * 1.04, w * 0.72, carbon, d * 0.52, yMid, 0, 'leg-body-spine');
-        for (const side of [-1, 1]) {
-          const cheek = box(
-            shell, d * 0.88, secLen * 1.04, w * 0.26, carbon,
-            d * 0.22, yMid, side * (w * 0.42), 'leg-body-cheek',
-          );
-          cheek.rotation.y = -side * 0.42;
-        }
-      }
-
-      // 3. Broad rounded oval nose cap + spherical dome + circular dark metal latch medallion.
-      const capLen = cowlingLen - bodyZ1;
-      const capMesh = cyl(shell, 0.24, 0.32, capLen, 12, carbon, 0.08, bodyZ1 + capLen * 0.5, 0, 'leg-nose-cap');
-      if (capMesh.scale?.set) capMesh.scale.set(0.55, 1, 1);
-      const tipDome = addMesh(
-        shell, new THREE.SphereGeometry(0.24, 12, 8), carbon, 0.08, cowlingLen, 0, 'leg-nose-dome',
-      );
-      if (tipDome.scale?.set) tipDome.scale.set(0.52, 1.15, 1.05);
-      cyl(
-        shell, 0.14, 0.14, 0.04, 12, darkMetal, 0.18, cowlingLen - 0.18, 0,
-        'leg-tip-medallion', { rot: { z: Math.PI / 2 } },
-      );
-
-      // 4. Four small aerodynamic hold-down latch blisters along the left/right edges.
-      for (const zFrac of [0.42, 0.68]) {
-        const yPos = cowlingLen * zFrac;
-        const halfW = (1.38 + (0.56 - 1.38)
-          * Math.pow((yPos - bodyZ0) / Math.max(0.1, bodySpan), 0.85)) * 0.5;
-        for (const side of [-1, 1]) {
-          box(shell, 0.10, 0.34, 0.12, carbonMatte, 0.06, yPos, side * halfW, 'leg-latch-blister');
-        }
-      }
-
-      // 5. Articulated metallic crush-core footpad at the tip of the leg cowling.
-      const footpad = cyl(hinge, 0.22, 0.28, 0.08, 16, darkMetal, 0.08, cowlingLen * 0.99, 0, 'leg-footpad');
+      // Shared Block 5 leg shell from leg-model.js is authored Z-up (+z hinge to foot, -x
+      // outboard). These two frames map it into the component stage's Y-up hinge frame:
+      // local (x, y, z) -> hinge (-x, z, y), so -x outboard becomes +X outboard here.
+      const shellYaw = new THREE.Group();
+      shellYaw.name = `leg-frame-yaw-${k + 1}`;
+      shellYaw.rotation.y = Math.PI;
+      hinge.add(shellYaw);
+      const shellFrame = new THREE.Group();
+      shellFrame.name = `leg-frame-${k + 1}`;
+      shellFrame.rotation.x = -Math.PI / 2;
+      shellYaw.add(shellFrame);
+      const shellGeometries = [];
+      const shellBuild = buildLegShell({
+        THREE,
+        pivot: shellFrame,
+        length: cowlingLen,
+        hullRadius: hullR,
+        materials: { carbon, darkMetal, metal },
+        geometries: shellGeometries,
+      });
+      for (const geometry of shellGeometries) trackGeo(geometry);
+      const footpad = shellBuild.footpad;
 
       // Leg spine piston attachment bracket.
       box(hinge, 0.34, 0.30, 0.46, steelDark, 0.0, attachLocalY, 0, 'leg-piston-leg-bracket');
 
-      // 6. Single real 2-stage telescoping cylinder piston per leg (outer carbon + inner brushed steel).
-      const outerStrut = addMesh(
-        azimuth, new THREE.CylinderGeometry(0.095, 0.105, 1.0, 10), carbon, 0, 0, 0, 'leg-strut-outer',
-      );
-      const piston = addMesh(
-        azimuth, new THREE.CylinderGeometry(0.068, 0.074, 1.0, 10), chrome, 0, 0, 0, 'leg-piston-inner',
-      );
-      outerStrut.visible = false;
-      piston.visible = false;
-      legs.push({ hinge, footpad, outerStrut, piston });
+      // Three-stage telescoping strut: outer carbon housing, dark mid sleeve and inner piston.
+      const makeRod = (radius, material, name) => {
+        const rod = addMesh(
+          azimuth, new THREE.CylinderGeometry(radius, radius, 1.0, 10), material, 0, 0, 0, name,
+        );
+        rod.visible = false;
+        return rod;
+      };
+      const outerStrut = makeRod(0.23, carbon, 'leg-strut');
+      const mid = makeRod(0.17, darkMetal, 'leg-piston-mid');
+      const piston = makeRod(0.11, chrome, 'leg-piston');
+      legs.push({ hinge, footpad, outerStrut, mid, piston });
     }
 
     const apply = (progress) => {
@@ -1095,19 +1063,26 @@ export function createComponentStage({
       const dist = Math.hypot(dx, dy);
       const ux = dx / Math.max(1e-6, dist);
       const uy = dy / Math.max(1e-6, dist);
-      const outerLen = Math.max(0.1, dist * 0.54);
-      const innerLen = Math.max(0.1, dist * 0.54);
+      const outerLen = Math.max(0.1, dist * 0.4);
+      const innerLen = Math.max(0.1, dist * 0.4);
       const visible = p > 0.02;
       const rodAngle = -Math.atan2(dx, dy);
+      const footScale = 0.2 + 0.8 * p;
       for (const leg of legs) {
         leg.hinge.rotation.z = angle;
-        leg.footpad.position.set(0.08, cowlingLen * (0.99 + 0.04 * p), 0);
+        leg.footpad.position.z = cowlingLen * (0.99 + 0.04 * p);
+        leg.footpad.rotation.y = -angle;
+        leg.footpad.scale?.set?.(footScale, footScale, footScale);
         leg.outerStrut.visible = visible;
+        leg.mid.visible = visible;
         leg.piston.visible = visible;
         if (!visible) continue;
         leg.outerStrut.position.set(anchorX + ux * outerLen * 0.5, anchorLocalY + uy * outerLen * 0.5, 0);
         leg.outerStrut.rotation.z = rodAngle;
         if (leg.outerStrut.scale?.set) leg.outerStrut.scale.set(1, outerLen, 1);
+        leg.mid.position.set((anchorX + attachX) / 2, (anchorLocalY + attachY) / 2, 0);
+        leg.mid.rotation.z = rodAngle;
+        if (leg.mid.scale?.set) leg.mid.scale.set(1, outerLen, 1);
         leg.piston.position.set(attachX - ux * innerLen * 0.5, attachY - uy * innerLen * 0.5, 0);
         leg.piston.rotation.z = rodAngle;
         if (leg.piston.scale?.set) leg.piston.scale.set(1, innerLen, 1);
@@ -2102,7 +2077,7 @@ export function createComponentStage({
     const builder = BUILDERS[category] ?? buildFallback;
     let built;
     try {
-      built = builder(record);
+      built = realisticModel(record, { THREE, mat, addMesh }) ?? builder(record);
     } catch {
       built = buildFallback();
     }
@@ -2281,6 +2256,23 @@ export function createComponentStage({
 
   return {
     setComponent,
+    fitView(home = false) {
+      if (!modelRoot || !THREE.Box3) return false;
+      const box = new THREE.Box3().setFromObject(modelRoot);
+      if (box.isEmpty()) return false;
+      // Horizontal reach is measured from the spin axis so a turning model never clips.
+      const reach = Math.hypot(Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z));
+      const half = (box.max.y - box.min.y) / 2;
+      const tan = Math.tan((camera.fov * Math.PI) / 360);
+      const radius = Math.max((half + reach * 0.35) / tan, reach / (tan * camera.aspect)) * 1.04 + reach * 0.3;
+      Object.assign(orbit, { radius, targetX: 0, targetY: box.min.y + half, targetZ: 0 });
+      if (home) Object.assign(orbit, { theta: orbitHome.theta, phi: orbitHome.phi });
+      zoomMin = radius * 0.3;
+      zoomMax = radius * 3;
+      applyOrbit();
+      render();
+      return true;
+    },
     setWireframe,
     setShowGrid,
     setAutoSpin,

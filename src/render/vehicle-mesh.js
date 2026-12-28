@@ -13,6 +13,7 @@
  *   telescoping A-frame leg struts, cooling rings, MVac niobium hoops, and crisp PBR textures.
  */
 
+import { buildLegShell } from './leg-model.js';
 import { rootPositionEci } from '../sim/state.js';
 import { addRenderInterp } from './interp.js';
 import { createHullTextures, createCarbonWeaveTextures } from './textures.js';
@@ -90,7 +91,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
   const textureAssets = sharedTextures ?? [
     createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: false, seed: 'f9-s2-clean' }),
     createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: true, seed: 'f9-s1-upper' }),
-    createHullTextures(THREE, { size: textureSize, sootStrength: 0.42, markings: false, seed: 'f9-s1-lower' }),
+    createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: false, seed: 'f9-s1-lower' }),
     createCarbonWeaveTextures(THREE, { size: Math.max(64, Math.round(textureSize * 0.5)) }),
   ];
   const textures = {
@@ -316,103 +317,9 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
         pivot.rotation.y = -stowedTilt;
         azimuth.add(pivot);
 
-        // ---- 1:1 Sculpted Block 5 Carbon Landing Leg Fairing (Group at z = 0, rotY = 0) ----
-        const shell = new THREE.Group();
-        shell.name = 'leg-fairing';
-        shell.position.z = 0;
-        shell.rotation.y = 0;
-        pivot.add(shell);
-
-        // 1. Bifurcated inverted-V / A-frame base arms (z = 0 .. 2.35 m) creating the signature
-        //    recessed central arch cutout right above the Octaweb hold-down area!
-        const armLen = cowlingLen * 0.28;
-        for (const side of [-1, 1]) {
-          const arm = boxMesh(shell, 0.24, 0.34, armLen, materials.leg, -0.08, side * 0.56, armLen * 0.5, 'leg-base-arm');
-          arm.rotation.x = side * 0.19; // splays wide at Octaweb base, converges toward arch apex
-          // Molded hinge knuckle at the very bottom corner (z = 0).
-          const knuckle = cylinderZ(0.14, 0.16, 0.32, { material: materials.carbonMatte, seg: 10 });
-          knuckle.position.set(-0.04, side * 0.72, -0.10);
-          knuckle.name = 'leg-hinge-boot';
-          shell.add(knuckle);
-        }
-        // Central recessed arch bridge connecting the two base arms at z ~ 2.15 m.
-        boxMesh(shell, 0.22, 0.84, 0.58, materials.leg, -0.11, 0, armLen * 0.94, 'leg-arch-bridge');
-        // Dark recessed inner bay behind the arch so the inverted-V cutout reads sharply.
-        boxMesh(shell, 0.14, 0.68, armLen * 0.78, materials.carbonMatte, 0.02, 0, armLen * 0.38, 'leg-arch-recess');
-
-        // 2. Main sculpted flat-faced trapezoidal fairing body (z = 2.05 .. 7.95 m):
-        //    Built from 5 smoothly tapering faceted cross-sections so it has real chined edges
-        //    hugging the Stage 1 barrel rather than a pointy triangle!
-        const bodyZ0 = armLen * 0.85;
-        const bodyZ1 = cowlingLen * 0.92;
-        const bodySpan = bodyZ1 - bodyZ0;
-        const sections = 5;
-        const secLen = bodySpan / sections;
-        for (let s = 0; s < sections; s += 1) {
-          const tMid = (s + 0.5) / sections;
-          const zMid = bodyZ0 + (s + 0.5) * secLen;
-          // Width tapers smoothly from 1.38 m at arch bridge to 0.56 m at upper neck (NEVER zero!)
-          const w = 1.38 + (0.56 - 1.38) * Math.pow(tMid, 0.85);
-          // Radial depth tapers gently from 0.28 m down to 0.18 m
-          const d = 0.28 + (0.18 - 0.28) * tMid;
-          // Center flat spine face
-          boxMesh(shell, d, w * 0.72, secLen * 1.04, materials.leg, -d * 0.52, 0, zMid, 'leg-body-spine');
-          // Beveled left & right aerodynamic side cheeks wrapping cleanly onto the Stage 1 hull
-          for (const side of [-1, 1]) {
-            const cheek = boxMesh(
-              shell, d * 0.88, w * 0.26, secLen * 1.04, materials.leg,
-              -d * 0.22, side * (w * 0.42), zMid, 'leg-body-cheek',
-            );
-            cheek.rotation.z = side * 0.42;
-          }
-        }
-
-        // 3. Broad rounded oval nose cap at the top (z = bodyZ1 .. cowlingLen) + circular medallion!
-        const capLen = cowlingLen - bodyZ1;
-        const capMesh = cylinderZ(0.24, 0.32, capLen, { material: materials.leg, seg: 12 });
-        capMesh.position.set(-0.08, 0, bodyZ1);
-        if (capMesh.scale?.set) capMesh.scale.set(0.55, 1.0, 1.0);
-        capMesh.name = 'leg-nose-cap';
-        capMesh.userData.shadowCaster = true;
-        shell.add(capMesh);
-
-        if (THREE.SphereGeometry) {
-          const tipGeo = new THREE.SphereGeometry(0.24, 12, 8);
-          geometries.push(tipGeo);
-          const tipDome = new THREE.Mesh(tipGeo, materials.leg);
-          tipDome.position.set(-0.08, 0, cowlingLen);
-          if (tipDome.scale?.set) tipDome.scale.set(0.52, 1.05, 1.15);
-          tipDome.name = 'leg-nose-dome';
-          meshCount += 1;
-          shell.add(tipDome);
-        }
-        // Circular tip latch cover plate (clearly visible in reference photos).
-        const medallion = cylinderZ(0.14, 0.14, 0.04, { material: materials.darkMetal, seg: 12 });
-        medallion.rotation.y = HALF_TURN / 2;
-        medallion.position.set(-0.18, 0, cowlingLen - 0.18);
-        medallion.name = 'leg-tip-medallion';
-        shell.add(medallion);
-
-        // 4. Four small aerodynamic hold-down latch blisters along the left/right edges (medium+).
-        if (atLeast('medium')) {
-          for (const zFrac of [0.42, 0.68]) {
-            const zPos = cowlingLen * zFrac;
-            const halfW = (1.38 + (0.56 - 1.38) * Math.pow((zPos - bodyZ0) / Math.max(0.1, bodySpan), 0.85)) * 0.50;
-            for (const side of [-1, 1]) {
-              boxMesh(shell, 0.10, 0.12, 0.34, materials.carbonMatte, -0.06, side * halfW, zPos, 'leg-latch-blister');
-            }
-          }
-        }
-
-        // Articulated crush-core footpad at the tip of the leg cowling.
-        const footGeometry = new THREE.CylinderGeometry(0.22, 0.28, 0.08, Math.max(8, Math.round(radialSegments * 0.5)));
-        if (footGeometry.rotateX) footGeometry.rotateX(HALF_TURN / 2);
-        geometries.push(footGeometry);
-        const footpad = new THREE.Mesh(footGeometry, materials.darkMetal);
-        footpad.position.set(-0.08, 0, cowlingLen * 0.99);
-        footpad.name = 'leg-footpad';
-        meshCount += 1;
-        pivot.add(footpad);
+        const shellBuild = buildLegShell({ THREE, pivot, length: cowlingLen, hullRadius: attachRadius, materials, geometries });
+        const footpad = shellBuild.footpad;
+        meshCount += shellBuild.meshes;
 
         // True 2-point telescoping pneumatic/hydraulic piston anchored on the Stage 1 fuselage
         // (`azimuth` frame, NOT `pivot`) at z = upperAnchorZ and connected dynamically to the
@@ -429,8 +336,9 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
           azimuth.add(m);
           return m;
         };
-        const outerStrut = makeUnitRod(0.095, 0.105, materials.carbon, 'leg-strut');
-        const piston = makeUnitRod(0.068, 0.074, materials.legStrut, 'leg-piston');
+        const outerStrut = makeUnitRod(0.23, 0.23, materials.carbon, 'leg-strut');
+        const mid = makeUnitRod(0.17, 0.17, materials.darkMetal, 'leg-piston-mid');
+        const piston = makeUnitRod(0.11, 0.11, materials.legStrut, 'leg-piston');
 
         node.add(azimuth);
         legs.push({
@@ -445,6 +353,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
           upperAnchorZ: cowlingLen * LANDING_LEG_SPEC.pistonHullFraction,
           legAttachDist: cowlingLen * LANDING_LEG_SPEC.pistonLegTipFraction,
           outerStrut,
+          mid,
           piston,
           footpad,
         });
@@ -1147,12 +1056,18 @@ export function updateArticulation(rig, { legDeployFraction = 0, finDeployFracti
     const deploySwing = Math.PI - leg.deployedTilt;
     const theta = -(leg.stowedTilt + (deploySwing - leg.stowedTilt) * fraction);
     leg.pivot.rotation.y = theta;
-    if (leg.footpad) leg.footpad.position.z = leg.legLength * (0.99 + 0.04 * fraction);
+    if (leg.footpad) {
+      leg.footpad.position.z = leg.legLength * (0.99 + 0.04 * fraction);
+      leg.footpad.rotation.y = -theta;
+      const footScale = 0.2 + 0.8 * fraction;
+      leg.footpad.scale?.set?.(footScale, footScale, footScale);
+    }
 
     if (leg.outerStrut && leg.piston) {
       const visible = fraction > 0.02;
       leg.outerStrut.visible = visible;
       leg.piston.visible = visible;
+      if (leg.mid) leg.mid.visible = visible;
       if (visible) {
         const zTop = leg.upperAnchorZ ?? (leg.legLength * LANDING_LEG_SPEC.pistonHullFraction);
         const lAttach = leg.legAttachDist ?? (leg.legLength * LANDING_LEG_SPEC.pistonLegTipFraction);
@@ -1164,14 +1079,19 @@ export function updateArticulation(rig, { legDeployFraction = 0, finDeployFracti
         const dist = Math.hypot(dx, dz);
         const angleY = Math.atan2(dx, dz);
 
-        const outerLen = Math.max(0.1, dist * 0.54);
+        const outerLen = Math.max(0.1, dist * 0.4);
         const ux = dx / Math.max(1e-6, dist);
         const uz = dz / Math.max(1e-6, dist);
         leg.outerStrut.position.set(xTop + ux * (outerLen * 0.5), 0, zTop + uz * (outerLen * 0.5));
         leg.outerStrut.rotation.y = angleY;
         if (leg.outerStrut.scale?.set) leg.outerStrut.scale.set(1, 1, outerLen);
 
-        const innerLen = Math.max(0.1, dist * 0.54);
+        const innerLen = Math.max(0.1, dist * 0.4);
+        if (leg.mid) {
+          leg.mid.position.set((xTop + xLeg) / 2, 0, (zTop + zLeg) / 2);
+          leg.mid.rotation.y = angleY;
+          leg.mid.scale?.set(1, 1, Math.max(0.1, dist * 0.4));
+        }
         leg.piston.position.set(xLeg - ux * (innerLen * 0.5), 0, zLeg - uz * (innerLen * 0.5));
         leg.piston.rotation.y = angleY;
         if (leg.piston.scale?.set) leg.piston.scale.set(1, 1, innerLen);
@@ -1250,7 +1170,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
       assets = [
         createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: false, seed: 'f9-s2-clean' }),
         createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: true, seed: 'f9-s1-upper' }),
-        createHullTextures(THREE, { size: textureSize, sootStrength: 0.42, markings: false, seed: 'f9-s1-lower' }),
+        createHullTextures(THREE, { size: textureSize, sootStrength: 0.0, markings: false, seed: 'f9-s1-lower' }),
         createCarbonWeaveTextures(THREE, { size: Math.max(64, Math.round(textureSize * 0.5)) }),
       ];
       textureCache.set(key, assets);

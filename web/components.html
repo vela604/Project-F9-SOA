@@ -1,113 +1,243 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>ZADS · Components Library — Technology Bay</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Michroma&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../src/ui/zads-theme.css" />
-  <link rel="stylesheet" href="../src/ui/components/components.css" />
-  <script>
-  (function bootErrorOverlay() {
-    function paint(message) {
-      var mount = function () {
-        var box = document.getElementById('f9-boot-error');
-        if (!box) {
-          box = document.createElement('pre');
-          box.id = 'f9-boot-error';
-          box.setAttribute('style', 'position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;margin:0;padding:12px;border:1px solid #ff6b6b;border-radius:8px;background:rgba(40,8,10,0.96);color:#ffb3b3;font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;max-height:45vh;overflow:auto;pointer-events:auto');
-          (document.body || document.documentElement).appendChild(box);
-        }
-        box.textContent = 'BOOT / RUNTIME ERROR\n' + String(message);
-        if (document.body) document.body.setAttribute('data-f9-error', '1');
-      };
-      if (document.body) mount(); else document.addEventListener('DOMContentLoaded', mount);
-      if (window.console && console.error) console.error('[f9]', message);
-    }
-    window.f9ShowError = function (err) {
-      paint((err && (err.stack || err.message)) || String(err));
-    };
-    window.addEventListener('error', function (event) {
-      paint((event.error && (event.error.stack || event.error.message)) || event.message || 'unknown error');
-    });
-    window.addEventListener('unhandledrejection', function (event) {
-      var reason = event.reason;
-      paint((reason && (reason.stack || reason.message)) || String(reason));
-    });
-  })();
-  </script>
-<link rel="stylesheet" href="z2-fonts.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ZADS · Components</title>
+<link rel="stylesheet" href="z2-theme.css">
+<style>
+main{max-width:1120px;margin:auto;padding:22px clamp(14px,3vw,32px) calc(60px + env(safe-area-inset-bottom,0px))}
+h1{font-size:30px}.bar{display:flex;gap:10px;margin:14px 0}.bar input{max-width:320px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr));gap:0 28px}
+article{border-top:1px solid var(--line);padding:16px 0}article h3{margin:0 0 2px}
+svg{display:block;width:100%;height:170px;margin:10px 0;background:var(--surface);border-radius:var(--r)}
+svg .part{fill:var(--hull);stroke:var(--deep);stroke-width:1.2}svg .ghost{fill:none;stroke:var(--soft);stroke-dasharray:4 3}
+svg text{fill:var(--soft);font-size:10px;font-family:var(--f-num)}
+.pick{display:inline-flex;gap:7px;align-items:center;font-size:12px}.pick input{width:auto;min-height:0}
+#cmp:not(:empty){margin:8px 0 24px}
+.tag{font-size:11px;color:var(--soft)}.tag.sim{color:var(--accent);font-weight:600}
+.changed label{color:var(--signal)}.in{display:flex;gap:8px;align-items:center}
+.in button{font-size:12px;color:var(--accent)}.in button[hidden]{display:none}
+.bay-grid{display:grid;gap:22px}.bay-grid[hidden]{display:none}@media(min-width:860px){.bay-grid{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}.bay-view{position:sticky;top:12px;align-self:start}}
+.frame{position:relative;border-radius:var(--r);overflow:hidden;background:var(--surface);box-shadow:var(--shadow)}
+.frame canvas{display:block;width:100%;height:min(66vh,620px);min-height:340px;touch-action:none}
+.frame.full{position:fixed;inset:0;z-index:20;border-radius:0}.frame.full canvas{height:100dvh}
+.hud{position:absolute;left:16px;right:16px;top:12px;pointer-events:none}.hud h2{font-size:19px}
+.tools{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);display:flex;max-width:calc(100% - 16px);overflow-x:auto;padding:3px;border-radius:22px;background:#ffffffd9;border:1px solid var(--line)}
+.tools button{padding:6px 11px;font-size:12px;white-space:nowrap;border-radius:18px}.tools [aria-pressed=true]{background:var(--accent);color:#fff}
+.fail{position:absolute;top:45%;left:16px;right:16px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:12px;scrollbar-width:none}.chips button{flex:none}
+.cats{gap:20px;border-bottom:1px solid var(--line);margin-bottom:12px;padding-bottom:0}.cats button{padding:6px 0;color:var(--soft);border-bottom:2px solid transparent}
+.cats [aria-pressed=true]{color:var(--ink);border-color:var(--accent)}.cats small{font-family:var(--f-num)}
+.items [aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--raise)}
+.caps{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.caps span{font-size:11px;padding:2px 9px;border:1px solid var(--line);border-radius:12px}
+.pos{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:7px 0;font-size:12px}
+.pos i{grid-column:1/-1;position:relative;height:2px;margin:6px 5px;background:var(--line)}
+.pos u,.pos em{position:absolute;top:-3px;width:1px;height:8px;background:var(--soft)}
+.pos em{top:-4px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--accent)}
+.detail details{margin-top:14px}
+</style>
 </head>
 <body>
-  <div class="zads-scanlines" aria-hidden="true"></div>
+<header class="z-top"></header>
+<main>
+  <h1>Components</h1>
+  <p class="soft">Catalog values from the repo, plus the shared hardware every vehicle uses.</p>
+  <div class="z-tabs" role="tablist"></div>
+  <div class="bar"><input id="q" type="search" placeholder="Filter by name" aria-label="Filter by name"></div>
+  <p id="note" class="soft" aria-live="polite"></p>
+  <div id="cmp"></div>
+  <div id="view" class="grid">Loading catalog…</div>
+</main>
+<script type="module">
+import { mountShell } from './z2-theme.js';
+import * as HW from '../src/config/hardware-specs.js';
+mountShell(document.querySelector('.z-top'), 'components.html');
 
-  <div id="compApp">
-    <header class="zads-topbar">
-      <a class="zads-brand" href="index.html" aria-label="ZADS Aerospace Command Hub">
-        <span class="zads-brand-dot" aria-hidden="true"></span>ZADS
-      </a>
-      <nav class="zads-nav" aria-label="Primary">
-        <a href="sim-full.html">Flight Simulation</a>
-        <a href="zads-fleet.html">Vehicle Control</a>
-        <a href="bases.html">Ground Control</a>
-        <a href="components.html" aria-current="page">Components Library</a>
-      </nav>
-    </header>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const n = (v, d = 2) => Number.isFinite(v) ? v.toLocaleString('en', { maximumFractionDigits: d }) : '—';
+const human = (k) => k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/ (M|Z)$/, '').toLowerCase().replace(/^./, (c) => c.toUpperCase());
+const store = (() => { try { return window.localStorage; } catch { return null; } })();
+const TABS = { models: '3D library', structures: 'Structures', hardware: 'Shared hardware' };
+const data = { engines: [], structures: [], materials: [] };
+const picked = new Set();
+const errors = {};
+let tab = TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'models';
+const svg = (body, label) => `<svg viewBox="0 0 300 170" role="img" aria-label="${esc(label)}">${body}</svg>`;
 
-    <main id="main" class="tb-page zads-shell">
-      <section class="tb-intro" aria-label="Technology Bay overview">
-        <div class="zads-kicker">ZADS // TECHNOLOGY BAY</div>
-        <h1 class="zads-section-title">Components Library</h1>
-        <p>
-          Reusable hardware <strong>types</strong> — engine layouts, recovery mechanisms, aero
-          surfaces, RCS arrangements, thrusters, propellants, materials and payload spaces —
-          defined once from the canonical catalogs and referenced by every vehicle. Inspect any
-          type as an interactive 3D model while reading its canonical frame, parameter schema and
-          capabilities.
-        </p>
-        <p class="tb-phase-note zads-glass">
-          <strong>Read-only type catalog:</strong> per-vehicle hardware values — grid-fin geometry,
-          actuator deploy rates, leg kinematics, interstage and fairing dimensions — are edited on
-          <a href="zads-fleet.html">Vehicle Control</a> and apply live to the 6-DOF physics and 3D
-          renderer on their next boot.
-        </p>
-      </section>
+/* Catalogs: each loads on its own so one failure does not blank the page. */
+async function engines() {
+  const E = await import('../src/parts/engines.js');
+  let env = {};
+  try { env = (await (await fetch('../data/vehicles/f9-vehicles.json')).json()).engineEnvelopes; } catch { /* drawing falls back */ }
+  const list = E.listEngines();
+  const maxD = Math.max(...list.map((e) => e.performance.exitDiameter?.value || 0), 1);
+  data.engines = list.map((e) => {
+    const thrust = (pa) => { try { return E.engineThrust(e, { massFlowFraction: 1, ambientPressurePa: pa }); } catch { return null; } };
+    const vac = thrust(E.AMBIENT_PRESSURE_PA.vacuum), sl = thrust(E.AMBIENT_PRESSURE_PA['sea-level']);
+    let mass; try { mass = E.engineDryMass(e).massKg; } catch { /* unpublished */ }
+    const d = e.performance.exitDiameter?.value, len = env[e.id]?.lengthM, s = 130 / Math.max(maxD, 4);
+    const w = (d || 0) * s / 2;
+    const art = !d ? '<text x="150" y="88" text-anchor="middle">Exit diameter not published</text>'
+      : `<circle class="part" cx="${len ? 210 : 150}" cy="82" r="${w}"/><text x="${len ? 210 : 150}" y="162" text-anchor="middle">exit ⌀ ${n(d)} m</text>` +
+        (len ? `<path class="part" d="M70 ${82 - len * s / 2}h20l5 ${len * s * .35}Q${90 + w / 2} ${82 + len * s / 6} ${80 + w} ${82 + len * s / 2}H${80 - w}Q${70 - w / 2} ${82 + len * s / 6} 65 ${82 - len * s * .15}Z"/><text x="80" y="162" text-anchor="middle">length ${n(len)} m, assumed</text>` : '');
+    return { id: e.id, name: e.name, sub: `${e.propellant}, ${e.status}`, art: svg(art, e.name), rows: {
+      'Vacuum thrust, kN': n(vac?.thrustN / 1000, 0), 'Sea-level thrust, kN': n(sl?.thrustN / 1000, 0),
+      'Vacuum Isp, s': n(vac?.ispS, 0), 'Mass flow, kg/s': n(vac?.massFlowKgS, 1),
+      'Exit diameter, m': n(d), 'Minimum throttle, %': n(e.throttle?.min?.value * 100, 0), 'Dry mass, kg': n(mass, 0) } };
+  });
+}
+async function structures() {
+  const get = async (u) => (await fetch(u)).json();
+  const [a, b] = await Promise.all([get('../data/parts/f9b5-structures.json'), get('../data/vehicles/f9-vehicles.json')]);
+  data.structures = [...a.parts, ...b.structureDefinitions].map((p) => {
+    const v = (k) => p.params[k]?.default;
+    const len = v('length') ?? v('legLength') ?? (v('cylinderLength') + v('ogiveLength'));
+    const r = v('radius') ?? v('aftRadius') ?? v('outerDiameter') / 2;
+    const s = 140 / 14, h = len * s, w = r * s, top = 85 - h / 2, bot = 85 + h / 2, x = 150;
+    let shape;
+    if (v('ogiveLength')) { const sh = top + v('ogiveLength') * s; shape = `M${x - w} ${bot}V${sh}Q${x - w} ${top + 14} ${x} ${top}Q${x + w} ${top + 14} ${x + w} ${sh}V${bot}Z`; }
+    else { const f = (v('forwardRadius') ?? r) * s; shape = `M${x - w} ${bot}L${x - f} ${top}H${x + f}L${x + w} ${bot}Z`; }
+    const rows = { Construction: p.structure.construction, Material: p.params.material?.default ?? '—' };
+    for (const [k, q] of Object.entries(p.params)) if (q.unit && q.default !== undefined) rows[`${human(k)}${q.unit === '-' ? '' : ', ' + q.unit}`] = n(q.default, 4);
+    const refs = (a.references || []).filter((q) => q.components?.some((c) => c.partId === p.id));
+    for (const q of refs) rows[`${q.components.map((c) => c.count + '× ' + c.partId.replace('f9b5-', '')).join(' + ')} (${q.referenceKind}), kg`] = n(q.massKg, 0);
+    return { id: p.id, name: p.name, sub: `${p.kind}, design defaults`, rows,
+      art: svg(`<path class="part" d="${shape}"/><text x="8" y="162">${n(len)} m long, common scale</text>`, p.name) };
+  });
+}
+async function materials() {
+  const M = await import('../src/parts/materials.js');
+  const list = M.listMaterials(), max = Math.max(...list.map((m) => m.densityKgM3?.value || 0));
+  data.materials = list.map((m) => {
+    const rows = { Category: m.category, Designation: m.designation };
+    for (const [k, q] of Object.entries(m)) if (typeof q?.value === 'number') rows[human(k)] = n(q.value, 3);
+    const d = m.densityKgM3?.value;
+    return { id: m.id, name: m.name, sub: m.category, rows,
+      art: `<p class="soft">Density ${n(d, 0)} kg/m³</p><div class="z-bar"><i style="width:${(d || 0) / max * 100}%"></i></div>` };
+  });
+}
 
-      <div id="techBayMount">
-        <canvas id="componentStageCanvas" class="tb-canvas" aria-label="Interactive 3D component inspection viewport"></canvas>
-      </div>
+function compare() {
+  const items = (data[tab] || []).filter((i) => picked.has(i.id));
+  const keys = [...new Set(items.flatMap((i) => Object.keys(i.rows)))];
+  $('#cmp').innerHTML = items.length < 2 ? '' : `<h3>Side by side</h3><div class="z-scroll"><table class="z-table"><tr><th></th>${items.map((i) => `<th>${esc(i.name)}</th>`).join('')}</tr>${keys.map((k) => `<tr><td>${esc(k)}</td>${items.map((i) => `<td>${esc(i.rows[k] ?? '—')}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+function cards() {
+  const q = $('#q').value.trim().toLowerCase();
+  const items = data[tab].filter((i) => (i.name + i.id).toLowerCase().includes(q));
+  $('#view').innerHTML = items.map((i) => `<article><h3>${esc(i.name)}</h3><div class="soft">${esc(i.sub)}</div>${i.art}
+    <label class="pick"><input type="checkbox" data-pick="${esc(i.id)}"${picked.has(i.id) ? ' checked' : ''}>Compare</label>
+    <details><summary>Specifications</summary><table class="z-table">${Object.entries(i.rows).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join('')}</table></details></article>`).join('')
+    || `<p>${errors[tab] ? 'Could not load this catalog. Serve the repo root over HTTP. ' + esc(errors[tab]) : 'Nothing matches. Clear the filter to see all.'}</p>`;
+  compare();
+}
 
-      <footer class="tb-footer">
-        <span><b>ZADS</b> · Technology Bay</span>
-        <span>Idea &amp; research: Sehran · 3D engine: Project-F9-SOA · SSOT live</span>
-      </footer>
-    </main>
-  </div>
-
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
-    }
+/* Shared hardware: the only editable data on this page. */
+const GROUPS = { ACTUATOR_SPECS: 'Actuators', GRID_FIN_SPEC: 'Grid fins', LANDING_LEG_SPEC: 'Landing legs', INTERSTAGE_SPEC: 'Interstage', FAIRING_SPEC: 'Fairing', ENGINE_VISUAL_SPEC: 'Engine visuals', TANK_ROLE_THRESHOLDS: 'Tank role thresholds' };
+const DEG = 180 / Math.PI;
+const flat = (o, p = []) => Object.entries(o).flatMap(([k, v]) => typeof v === 'number' ? [[[...p, k], v]] : v && typeof v === 'object' ? flat(v, [...p, k]) : []);
+const at = (o, p) => p.reduce((x, k) => x[k], o);
+const isAngle = (g, p) => g === 'ACTUATOR_SPECS' && HW.HARDWARE_DEFAULTS[g][p[0]].domain === 'angle';
+const usedBySim = (g, p) => g === 'ACTUATOR_SPECS' || p.at(-1) === 'stowedDragFactor';
+function travelTime(a) {
+  const d = a.max - a.min, v = a.maxRate, acc = a.maxAccel;
+  return d >= v * v / acc ? d / v + v / acc : 2 * Math.sqrt(d / acc);
+}
+function preview() {
+  const now = HW.getHardwareSnapshot(), def = HW.HARDWARE_DEFAULTS;
+  const fin = (f, cls) => { const w = f.widthM * 45, h = f.spanM * 45; return `<rect class="${cls}" x="${75 - w / 2}" y="${82 - h / 2}" width="${Math.max(w, 0)}" height="${Math.max(h, 0)}"/>`; };
+  const rows = Object.entries({ legDeploy: 'Leg deploy', gridFinDeploy: 'Fin deploy', gridFinDeflect: 'Fin full sweep' })
+    .map(([k, l], i) => `<text x="150" y="${50 + i * 36}">${l}: ${n(travelTime(now.ACTUATOR_SPECS[k]))} s (shipped ${n(travelTime(def.ACTUATOR_SPECS[k]))})</text>`).join('');
+  $('#impact').innerHTML = svg(fin(now.GRID_FIN_SPEC, 'part') + fin(def.GRID_FIN_SPEC, 'ghost') + rows + '<text x="8" y="162">Grid fin: solid now, dashed shipped</text>', 'Impact preview');
+}
+function hardware() {
+  const now = HW.getHardwareSnapshot();
+  $('#cmp').innerHTML = `<h3>Impact preview</h3><div id="impact" style="max-width:520px"></div><div class="z-row"><button class="z-btn" id="reset">Reset all to shipped</button></div>`;
+  preview();
+  const q = $('#q').value.trim().toLowerCase();
+  $('#view').innerHTML = Object.entries(GROUPS).map(([g, title]) => {
+    const fields = flat(HW.HARDWARE_DEFAULTS[g]).filter(([p]) => (title + ' ' + p.map(human).join(' ')).toLowerCase().includes(q));
+    return fields.length ? `<article><h3>${title}</h3>${fields.map(([p, d]) => {
+      const k = isAngle(g, p) ? DEG : 1, v = at(now[g], p), id = `${g}.${p.join('.')}`;
+      const unit = k !== 1 ? ({ maxRate: ', °/s', maxAccel: ', °/s²' }[p.at(-1)] ?? ', °') : /(M|Z)$/.test(p.at(-1)) ? ', m' : '';
+      return `<div class="z-field${v !== d ? ' changed' : ''}"><label for="${id}">${p.map(human).join(', ')}${unit}<small>Shipped ${n(d * k, 4)} <span class="tag${usedBySim(g, p) ? ' sim' : ''}">${usedBySim(g, p) ? 'Sim input' : 'Visual or classification'}</span></small></label>
+        <div class="in"><input id="${id}" type="number" inputmode="decimal" step="any" value="${+(v * k).toFixed(4)}"><button data-undo="${id}"${v === d ? ' hidden' : ''}>Undo</button></div></div>`;
+    }).join('')}</article>` : '';
+  }).join('') || '<p>No setting matches. Clear the filter to see all.</p>';
+}
+function write(id, value) {
+  const [g, ...p] = id.split('.');
+  const patch = p.reduceRight((acc, k) => ({ [k]: acc }), value);
+  HW.saveHardwareOverrides({ [g]: patch }, store);
+  bay?.refresh();
+  let ok = false; try { ok = !!store.getItem(HW.HARDWARE_OVERRIDES_KEY); } catch { /* blocked */ }
+  $('#note').textContent = ok ? 'Saved. Applies to every vehicle on its next load.' : 'Changed here only: browser storage is blocked.';
+}
+function invalid(id, v) {
+  const [g, ...p] = id.split('.'), key = p.at(-1), snap = HW.getHardwareSnapshot();
+  if (!Number.isFinite(v)) return 'Enter a number.';
+  if (g === 'ACTUATOR_SPECS') {
+    const a = snap[g][p[0]];
+    if (/maxRate|maxAccel/.test(key)) return v > 0 ? '' : 'Rate and acceleration must be above zero.';
+    if (key === 'min' && v >= a.max) return 'Minimum must be below maximum.';
+    if (key === 'max' && v <= a.min) return 'Maximum must be above minimum.';
+    return '';
   }
-  </script>
-  <script type="module">
-    import * as THREE from 'three';
-    import { loadZadsFont } from '../src/ui/zads-font.js';
-    import { mountComponentsBay } from '../src/ui/components/components-bay.js';
+  if (v < 0) return 'This value cannot be negative.';
+  return key === 'stowedDragFactor' && v > 1 ? 'Use a value from 0 to 1.' : '';
+}
 
-    loadZadsFont();
+let bay = null;
+function render() {
+  document.querySelectorAll('[role=tab]').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === tab));
+  $('#note').textContent = tab === 'hardware' ? 'Blue “Sim input” values feed physics. The rest change drawings or part classification.' : tab === 'engines' ? 'Thrust and Isp are computed by the sim’s engine model at full mass flow. Drawings share one scale.' : '';
+  $('#view').className = tab === 'models' ? '' : 'grid';
+  if (tab === 'models') {
+    $('#cmp').replaceChildren();
+    $('#view').replaceChildren(bay?.el ?? 'Loading 3D library…');
+    bay?.show(null, $('#q').value);
+  } else if (tab === 'hardware') {
+    hardware();
+    if (bay) { $('#cmp').prepend(bay.el); bay.show(['recoveryMechanism', 'aeroSurface']); }
+  } else cards();
+}
+$('.z-tabs').innerHTML = Object.entries(TABS).map(([k, t]) => `<button role="tab" data-tab="${k}">${t}</button>`).join('');
+$('.z-tabs').onclick = (e) => { const t = e.target.dataset.tab; if (!t) return; tab = t; picked.clear(); $('#q').value = ''; history.replaceState(null, '', '#' + t); render(); };
+$('#q').oninput = render;
+$('#view').onchange = (e) => {
+  const t = e.target;
+  if (t.dataset.pick) {
+    if (t.checked && picked.size === 3) { t.checked = false; $('#note').textContent = 'Compare up to three. Clear one first.'; return; }
+    picked[t.checked ? 'add' : 'delete'](t.dataset.pick); compare(); return;
+  }
+  if (tab !== 'hardware' || !t.id) return;
+  const [g, ...p] = t.id.split('.'), v = t.value === '' ? NaN : Number(t.value) / (isAngle(g, p) ? DEG : 1);
+  const bad = invalid(t.id, v);
+  if (bad) { t.value = +(at(HW.getHardwareSnapshot()[g], p) * (isAngle(g, p) ? DEG : 1)).toFixed(4); $('#note').textContent = bad; return; }
+  write(t.id, v);
+  const changed = v !== at(HW.HARDWARE_DEFAULTS[g], p);
+  t.closest('.z-field').classList.toggle('changed', changed);
+  t.nextElementSibling.hidden = !changed;
+  preview();
+};
+$('main').addEventListener('click', (e) => {
+  const id = e.target.dataset.undo;
+  if (id) { const [g, ...p] = id.split('.'); write(id, at(HW.HARDWARE_DEFAULTS[g], p)); const m = $('#note').textContent; hardware(); $('#note').textContent = m; }
+  if (e.target.id === 'reset') {
+    if (e.target.dataset.sure) { HW.resetHardwareOverrides(store); render(); $('#note').textContent = 'All hardware is back to shipped values.'; }
+    else { e.target.dataset.sure = 1; e.target.textContent = 'Press again to reset everything'; }
+  }
+});
+addEventListener('storage', (e) => { if (e.key === HW.HARDWARE_OVERRIDES_KEY) { HW.resetHardwareOverrides(); HW.loadHardwareOverrides(store); render(); } });
 
-    const safeStorage = {
-      getItem(key) { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
-      setItem(key, value) { try { globalThis.localStorage?.setItem(key, value); } catch { /* private mode */ } },
-    };
-
-    const root = document.getElementById('techBayMount');
-    const stageCanvas = document.getElementById('componentStageCanvas');
-    mountComponentsBay(root, { storage: safeStorage, THREE, stageCanvas });
-  </script>
+HW.loadHardwareOverrides(store);
+const jobs = { structures };
+await Promise.all(Object.entries(jobs).map(([k, f]) => f().catch((err) => { errors[k] = err.message; console.error(err); })));
+render();
+try { bay = await (await import('./components-3d.js')).createBay(); render(); }
+catch (err) { console.error(err); $('#note').textContent = 'The 3D library could not load. Other tabs still work.'; }
+</script>
 </body>
 </html>
