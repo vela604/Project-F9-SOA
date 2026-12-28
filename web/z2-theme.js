@@ -5,6 +5,7 @@ export const THEME_KEY = 'zads.theme.v1';
 
 export const PAGES = Object.freeze([
   ['simulation.html', 'Simulation'],
+  ['simulation-pro.html', 'Simulation Pro'],
   ['zads-fleet.html', 'Vehicle Control'],
   ['zads-bases.html', 'Ground Control'],
   ['components.html', 'Components'],

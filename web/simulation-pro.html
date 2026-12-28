@@ -5,11 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>ZADS · Simulation Pro</title>
   <link rel="stylesheet" href="z2-theme.css" />
-  <link rel="stylesheet" href="../src/ui/zads-theme.css" />
-  <link rel="stylesheet" href="../src/ui/minimal.css" />
-  <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; }
-  </style>
+  <link rel="stylesheet" href="sim-pro.css" />
   <script>
   (function bootErrorOverlay() {
     function paint(message) {
@@ -18,7 +14,8 @@
         if (!box) {
           box = document.createElement('pre');
           box.id = 'f9-boot-error';
-          box.setAttribute('style', 'position:fixed;left:8px;right:8px;top:8px;z-index:2147483647;margin:0;padding:12px;border:1px solid #ff6b6b;border-radius:8px;background:rgba(40,8,10,0.96);color:#ffb3b3;font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;max-height:45vh;overflow:auto;pointer-events:auto');
+          box.className = 'sp-error';
+          box.setAttribute('role', 'alert');
           (document.body || document.documentElement).appendChild(box);
         }
         box.textContent = 'BOOT / RUNTIME ERROR\n' + String(message);
@@ -39,11 +36,10 @@
     });
   })();
   </script>
-<link rel="stylesheet" href="sim-pro.css">
 </head>
 <body>
-  <canvas id="view" class="minimal-canvas"></canvas>
-  <div id="ui"></div>
+  <canvas id="view" class="sp-canvas"></canvas>
+  <div id="ui" class="sp-root"></div>
   <script type="importmap">
   {
     "imports": {
