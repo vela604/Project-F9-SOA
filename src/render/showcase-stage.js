@@ -235,8 +235,8 @@ export function createShowcaseStage({
   };
 
   // Procedural 304L brushed stainless steel PBR assets for Super Heavy (Block 3) and Starship (V3).
-  const shTex = createStainlessHullTextures(THREE, { rings: 34, frostStrength: 0.28, seed: 'sh-b3-304l' });
-  const ssTex = createStainlessHullTextures(THREE, { rings: 18, frostStrength: 0.14, seed: 'ss-v3-304l' });
+  const shTex = createStainlessHullTextures(THREE, { rings: 34, frostStrength: 0, seed: 'sh-b3-304l' });
+  const ssTex = createStainlessHullTextures(THREE, { rings: 18, frostStrength: 0, seed: 'ss-v3-304l' });
 
   const mats = {
     ground: standard(0x0b0f16, 0.96, 0.02),
@@ -980,7 +980,7 @@ export function createShowcaseStage({
 
     // Starbase skin: reflective welded steel and hex tiles (skipped headless).
     const env = createSteelEnvironment(THREE);
-    const plating = { booster: createSteelPlating(THREE, 35, { frost: 0.075 }), ship: createSteelPlating(THREE, 20) };
+    const plating = { booster: createSteelPlating(THREE, 35, { frost: 0 }), ship: createSteelPlating(THREE, 20, { frost: 0 }) };
     for (const [material, map] of [[mats.stainlessBooster, plating.booster], [mats.stainless, plating.ship], [mats.stainlessDark, null], [mats.flapSteel, null], [mats.weldSeam, null]]) {
       if (!env) break;
       Object.assign(material, { envMap: env, envMapIntensity: 1.0, metalness: 0.88, roughness: 0.36 });
@@ -1019,6 +1019,7 @@ export function createShowcaseStage({
     chineSkin.needsUpdate = true;
   }
   const chineCapMat = standard(0x1f242c, 0.62, 0.35);
+  const chineFootMat = standard(0x525b68, 0.44, 0.66, env ? { envMap: env, envMapIntensity: 0.7 } : {});
   const stringerBackMat = standard(0x9ca6b3, 0.44, 0.76, env ? { envMap: env, envMapIntensity: 0.85 } : {});
   const stringerRibMat = standard(0xcdd6e1, 0.38, 0.82, env ? { envMap: env, envMapIntensity: 0.95 } : {});
   const stringerRimMat = standard(0xb5bfcc, 0.40, 0.78, env ? { envMap: env, envMapIntensity: 0.9 } : {});
@@ -1090,9 +1091,10 @@ export function createShowcaseStage({
       cyl(booster, boosterRadius + 0.004, boosterRadius + 0.004, 0.025, 40, mats.weldSeam, 0, y, 0, 'weld-ring');
     }
 
-    // True 2-sided triangular-wedge booster chines seated flush at barrelBottom + dorsal raceway.
+    // True 2-sided triangular-wedge booster chines seated flush at barrelBottom with authentic
+  // angled bottom underside chamfers (footH > 0) + dorsal raceway.
   const addChine = ({
-    name, azimuthDeg, baseY = barrelBottom, height, depth, halfWidth, noseH, footH = 0, material = mats.stainlessBooster,
+    name, azimuthDeg, baseY = barrelBottom, height, depth, halfWidth, noseH, footH = 1.15, material = mats.stainlessBooster,
   }) => {
     const holder = new THREE.Group();
     holder.name = name;
@@ -1101,7 +1103,12 @@ export function createShowcaseStage({
       THREE, radius: boosterRadius, depth, halfWidth, height, noseH, footH,
     });
     const wide = depth > 0.5;
-    for (const [part, skin] of [['body', wide ? chineSkin : material], ['cap', chineCapMat], ['vent', mats.trench]]) {
+    for (const [part, skin] of [
+      ['body', wide ? chineSkin : material],
+      ['cap', chineCapMat],
+      ['foot', wide ? chineFootMat : mats.stainlessDark],
+      ['vent', mats.trench],
+    ]) {
       geometries.push(parts[part]);
       if (part !== 'vent' || wide) {
         const mesh = addMesh(holder, parts[part], skin, boosterRadius, baseY, 0, `${name}-${part}`);
@@ -1110,15 +1117,15 @@ export function createShowcaseStage({
     }
     booster.add(holder);
   };
-  // All 4 wedge chines seat flush on the aft collar (baseY = barrelBottom, footH = 0) with
-  // authentic staggered heights well below the ~62% common-dome vertical-stringer ring.
-  addChine({ name: 'tower-copv-chine-port', azimuthDeg: 160, height: barrelHeight * 0.455, depth: 0.78, halfWidth: 0.68, noseH: 2.65 });
-  addChine({ name: 'tower-copv-chine-starboard', azimuthDeg: 200, height: barrelHeight * 0.455, depth: 0.78, halfWidth: 0.68, noseH: 2.65 });
-  addChine({ name: 'flank-chine-port', azimuthDeg: 55, height: barrelHeight * 0.355, depth: 0.72, halfWidth: 0.64, noseH: 2.35 });
-  addChine({ name: 'flank-chine-starboard', azimuthDeg: 305, height: barrelHeight * 0.355, depth: 0.72, halfWidth: 0.64, noseH: 2.35 });
+  // All 4 wedge chines seat flush on the aft collar (baseY = barrelBottom) with crisp angled
+  // bottom chamfers (footH = 1.25 / 1.15 m) and staggered heights below the ~62% mid-body band.
+  addChine({ name: 'tower-copv-chine-port', azimuthDeg: 160, height: barrelHeight * 0.455, depth: 0.78, halfWidth: 0.68, noseH: 2.65, footH: 1.25 });
+  addChine({ name: 'tower-copv-chine-starboard', azimuthDeg: 200, height: barrelHeight * 0.455, depth: 0.78, halfWidth: 0.68, noseH: 2.65, footH: 1.25 });
+  addChine({ name: 'flank-chine-port', azimuthDeg: 55, height: barrelHeight * 0.355, depth: 0.72, halfWidth: 0.64, noseH: 2.35, footH: 1.15 });
+  addChine({ name: 'flank-chine-starboard', azimuthDeg: 305, height: barrelHeight * 0.355, depth: 0.72, halfWidth: 0.64, noseH: 2.35, footH: 1.15 });
   addChine({
     name: 'tower-side-raceway', azimuthDeg: 180, baseY: barrelBottom,
-    height: 61.5, depth: 0.28, halfWidth: 0.26, noseH: 1.6, material: mats.stainlessDark,
+    height: 61.5, depth: 0.28, halfWidth: 0.26, noseH: 1.6, footH: 0.65, material: mats.stainlessDark,
   });
 
   addHullLines({ THREE, parent: booster, geometries, material: mats.stainlessDark, radius: boosterRadius, y0: barrelBottom, y1: barrelBottom + 46, azimuths: [108, 114] });

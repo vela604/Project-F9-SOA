@@ -148,8 +148,11 @@ export function chineGeometry({ THREE, radius, depth, halfWidth, height, noseH, 
     // Back closure buried inside the booster cylinder (zero gap).
     [[L0, 0, L0[1]], [R0, 0, R0[1]], [R1, 0, R1[1]]],
     [[L0, 0, L0[1]], [R1, 0, R1[1]], [L1, 0, L1[1]]],
-    // Flush bottom closure.
-    [[L0, 0, 0], [A0, 1, 0], [R0, 0, 0]],
+  ]);
+
+  // Angled triangular bottom underside bevel sloping from hull base (y=0) up to outer ridge (y=footH).
+  const foot = buildUv([
+    [[L0, 0, 0], [A0, 0.5, 1], [R0, 1, 0]],
   ]);
 
   const cap = buildUv([
@@ -187,7 +190,7 @@ export function chineGeometry({ THREE, radius, depth, halfWidth, height, noseH, 
     ...capRect(0.16, 0.48, 0.24),
     ...capRect(0.58, 0.67, 0.16),
   ]);
-  return { body, cap, vent };
+  return { body, cap, foot, vent };
 }
 
 // Chine corrugated steel albedo: 1.83 m per repeat (matches one 304L barrel ring) with 8 crisp
@@ -519,25 +522,26 @@ export const createSteelEnvironment = (THREE) => paint(THREE, 512, 256, (ctx, w,
   for (const [u, spread] of [[0.15, 0.03], [0.25, 0.025], [0.42, 0.06], [0.63, 0.03], [0.78, 0.035], [0.94, 0.04]]) upright(u, spread, '40,48,60', 0.45);
 }, { mapping: THREE.EquirectangularReflectionMapping });
 
-// Welded 304L: thin girth seams flanked by spot-weld dots, fine dotted stringer columns, short
-// stitched vertical joints, and optionally a frosted aft band and a ring of vent slots.
+// Factory-fresh welded 304L stainless steel: clean rolled rings, hairline girth seams flanked
+// by fine spot-weld dots, dotted stringer columns, and neat stitched vertical seams — zero dirt,
+// soot, or weathered grime streaks.
 export const createSteelPlating = (THREE, rings, { frost = 0, slotsAt = null } = {}) => paint(THREE, 1024, 4096, (ctx, w, h) => {
   let n = 7;
   const random = () => { n = (n * 16807) % 2147483647; return n / 2147483647; };
   const step = h / rings;
   for (let i = 0; i < rings; i += 1) {
     const top = i * step;
-    const tone = Math.round(212 + random() * 12);
+    const tone = Math.round(218 + random() * 10);
     ctx.fillStyle = `rgb(${tone},${tone + 3},${tone + 6})`;
     ctx.fillRect(0, top, w, step + 1);
-    ctx.fillStyle = 'rgba(70,78,88,0.35)';
+    ctx.fillStyle = 'rgba(72,80,92,0.28)';
     for (let x = 4; x < w; x += 16) for (let y = top + 16; y < top + step - 10; y += 9) ctx.fillRect(x, y, 2, 2);
-    ctx.fillStyle = 'rgba(45,50,60,0.6)';
+    ctx.fillStyle = 'rgba(48,54,64,0.52)';
     for (let x = 2; x < w; x += 8) { ctx.fillRect(x, top + 6, 2, 3); ctx.fillRect(x, top + step - 8, 2, 3); }
-    ctx.fillStyle = 'rgba(35,40,48,0.75)';
+    ctx.fillStyle = 'rgba(38,44,52,0.68)';
     ctx.fillRect(0, top, w, 3);
     const x = w * (0.085 + (i % 2) * 0.006);
-    ctx.strokeStyle = 'rgba(40,45,55,0.8)';
+    ctx.strokeStyle = 'rgba(46,52,62,0.72)';
     ctx.lineWidth = 2;
     for (const dx of [0, 7]) {
       ctx.beginPath();
@@ -545,22 +549,14 @@ export const createSteelPlating = (THREE, rings, { frost = 0, slotsAt = null } =
       if (i % 3 !== 2) ctx.stroke();
     }
   }
-  for (let i = 0; i < 500; i += 1) {
-    ctx.fillStyle = random() > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(50,56,66,0.06)';
-    ctx.fillRect(random() * w, random() * h, 2 + random() * 6, 40 + random() * 220);
-  }
   if (slotsAt !== null) {
     ctx.fillStyle = 'rgba(30,34,42,0.85)';
     for (let x = 0; x < w; x += 16) ctx.fillRect(x, h * slotsAt, 6, h * 0.022);
   }
   if (frost > 0) {
     const y = h * (1 - frost);
-    ctx.fillStyle = 'rgba(232,234,232,0.72)';
+    ctx.fillStyle = 'rgba(232,238,244,0.38)';
     ctx.fillRect(0, y, w, h - y);
-    for (let i = 0; i < 700; i += 1) {
-      ctx.fillStyle = random() > 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(110,116,122,0.14)';
-      ctx.fillRect(random() * w, y - 30 + random() * (h - y), 3 + random() * 9, 20 + random() * 90);
-    }
   }
 });
 
