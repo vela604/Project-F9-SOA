@@ -11,6 +11,7 @@ import { EARTH, G0, SECONDS } from '../config/constants.js';
 import { ecefToGeodetic, earthRotationAngle, eciToEcef } from '../frames/frames.js';
 import { engineThrust } from '../parts/engines.js';
 import { measureBody } from '../sim/events.js';
+import { rootPositionEci } from '../sim/state.js';
 import { computeOsculatingOrbit } from '../render/orbit-math.js';
 import { atmosphere, speedOfSoundAt } from '../world/atmosphere-us76.js';
 import * as quat from '../math/quat.js';
@@ -71,23 +72,53 @@ function ownedTanks(body, feedSnapshot) {
   return feedSnapshot.tanks.filter((tank) => stages.has(tank.domain));
 }
 
-function tankTotals(tanks) {
+/** Design full load per tank part. Tanks carry ~2 % designed ullage, so raw fill at pad is 0.98. */
+function designFillMap(body) {
+  const fills = new Map();
+  if (!body?.assembly?.nodes || typeof body.assembly.nodes.values !== 'function') return fills;
+  for (const part of body.assembly.nodes.values()) {
+    const holder = part.capabilities?.propellantTank;
+    const design = holder?.tank?.defaultFillFraction;
+    if (Number.isFinite(design) && design > 0) {
+      fills.set(part.id, design);
+      if (typeof holder.tank.id === 'string') fills.set(holder.tank.id, design);
+    }
+  }
+  return fills;
+}
+
+function tankTotals(tanks, designFills = null) {
   let propellantKg = 0;
   let weightedFill = 0;
+  let weightedNormalizedFill = 0;
   let weight = 0;
   let fillSum = 0;
+  let normalizedSum = 0;
   for (const tank of tanks) {
     propellantKg += finiteOrZero(tank.propellantMassKg);
     const mass = Math.max(0, finiteOrZero(tank.totalMassKg));
     const fill = clamp(finiteOrZero(tank.fillFraction), 0, 1);
+    const design = finiteOrZero(designFills?.get(tank.id))
+      || finiteOrZero(designFills?.get(tank.tankTypeId))
+      || 1;
+    let normalized = clamp(fill / design, 0, 1);
+    if (normalized > 1 - 1e-4) normalized = 1;
+    else if (normalized < 1e-6) normalized = 0;
     weightedFill += fill * mass;
+    weightedNormalizedFill += normalized * mass;
     weight += mass;
     fillSum += fill;
+    normalizedSum += normalized;
   }
   const propellantFraction = tanks.length === 0
     ? 0
     : clamp(weight > 0 ? weightedFill / weight : fillSum / tanks.length, 0, 1);
-  return Object.freeze({ propellantKg, propellantFraction });
+  let tankFillFraction = tanks.length === 0
+    ? 0
+    : clamp(weight > 0 ? weightedNormalizedFill / weight : normalizedSum / tanks.length, 0, 1);
+  if (tankFillFraction > 1 - 1e-4) tankFillFraction = 1;
+  else if (tankFillFraction < 1e-6) tankFillFraction = 0;
+  return Object.freeze({ propellantKg, propellantFraction, tankFillFraction });
 }
 
 function orbitFor(body) {
@@ -209,7 +240,7 @@ export function ensureTelemetryChannels(session, feed = null) {
       accelSpeed = speed;
     }
 
-    const totals = tankTotals(tanks);
+    const totals = tankTotals(tanks, designFillMap(body));
     const altitudeM = measured ? measured.altitudeM : 0;
     const speedMps = measured ? measured.speedMps : 0;
     let soundSpeed = 0;
@@ -302,7 +333,7 @@ export function getBodiesSummary(sim, session, feed = null) {
   for (const body of sim.state.bodies.values()) {
     const measured = measureBody(sim, body);
     const elements = orbitFor(body);
-    const totals = tankTotals(ownedTanks(body, feedSnapshot));
+    const totals = tankTotals(ownedTanks(body, feedSnapshot), designFillMap(body));
     cards.push(Object.freeze({
       id: body.id,
       role: inferBodyRole(body),
@@ -313,6 +344,7 @@ export function getBodiesSummary(sim, session, feed = null) {
       massKg: finiteOrZero(body.mass),
       propellantKg: finiteOrZero(totals.propellantKg),
       propellantFraction: totals.propellantFraction,
+      tankFillFraction: totals.tankFillFraction,
       contactState: contactStateOf(body, session),
       orbitKind: elements?.valid ? elements.kind : (elements?.kind ?? 'unknown'),
       apogeeM: finiteOrZero(elements?.markers?.apoapsis?.altitudeM),
@@ -361,17 +393,28 @@ function enginePartsOf(body) {
   return out;
 }
 
+function siteFrameOf(candidate) {
+  if (!candidate) return null;
+  if (Number.isFinite(candidate.lat) && Number.isFinite(candidate.lon)) return candidate;
+  const frame = candidate.frame;
+  if (Number.isFinite(frame?.lat) && Number.isFinite(frame?.lon)) return frame;
+  return null;
+}
+
 function launchPadFrame(body, sites) {
-  const constraintFrame = body?.constraint?.site?.frame;
-  if (Number.isFinite(constraintFrame?.lat) && Number.isFinite(constraintFrame?.lon)) return constraintFrame;
+  const constraintFrame = siteFrameOf(body?.constraint?.site);
+  if (constraintFrame) return constraintFrame;
   try {
-    if (sites?.has?.('launch-f9-fl')) return sites.get('launch-f9-fl').frame;
+    if (sites?.has?.('launch-f9-fl')) {
+      const frame = siteFrameOf(sites.get('launch-f9-fl'));
+      if (frame) return frame;
+    }
   } catch {
     // Fall through to the first launch pad in the registry.
   }
   const list = Array.isArray(sites?.sites) ? sites.sites : [];
   const pad = list.find((site) => site.type === 'launchPad') ?? list[0];
-  return pad?.frame ?? null;
+  return siteFrameOf(pad);
 }
 
 function greatCircleAngle(lat0, lon0, lat1, lon1) {
@@ -416,8 +459,9 @@ export function readExtendedTelemetry(sim, session, feed = null, sites = null, t
   if (!body) {
     return Object.freeze({
       bodyId: null, role: 'NONE', tick, timeS: SECONDS(tick),
-      altitudeM: 0, downrangeM: 0, downrangeDeg: 0,
-      vRadialMps: 0, speedInertialMps: 0, speedRelativeMps: 0,
+      altitudeM: 0, baseAltitudeM: 0, aglM: 0, groundAltitudeM: 0,
+      downrangeM: 0, downrangeDeg: 0,
+      vRadialMps: 0, vRadialRelativeMps: 0, speedInertialMps: 0, speedRelativeMps: 0,
       vTangentialInertialMps: 0, vTangentialRelativeMps: 0, vEastRelMps: 0, vNorthRelMps: 0,
       apogeeM: 0, perigeeM: 0, orbitKind: 'unknown', eccentricity: 0, inclinationDeg: 0,
       periodS: 0, specificEnergyJkg: 0, velAtApogeeMps: 0, timeToNextApsisS: 0, nextApsisLabel: '—',
@@ -426,7 +470,7 @@ export function readExtendedTelemetry(sim, session, feed = null, sites = null, t
       tiltFromVerticalDeg: 0, pitchDeg: 0, headingDeg: 0, rollDeg: 0,
       omegaInertialDegS: 0, omegaRelativeDegS: 0, aoaDeg: 0,
       velLocalUnit: Object.freeze([0, 0, 0]),
-      massKg: 0, propellantKg: 0, dryMassKg: 0, propellantFraction: 0, comHeightM: 0,
+      massKg: 0, propellantKg: 0, dryMassKg: 0, propellantFraction: 0, tankFillFraction: 0, comHeightM: 0,
       inertiaKgM2: 0, thrustN: 0, maxThrustN: 0, throttleAvg: 0, twrLive: 0, twrMax: 0, accelG: 0,
       gimbalPitchDeg: 0, gimbalYawDeg: 0, deltaVRemainingMps: 0,
       mach: 0, dynamicPressurePa: 0, densityKgM3: 0, gravityMps2: 0,
@@ -457,7 +501,26 @@ export function readExtendedTelemetry(sim, session, feed = null, sites = null, t
     altitudeM = 0;
   }
 
+  // Structural root (aft-skirt plane, z = 0) in ECI → ECEF → geodetic height. CoM altitude moves
+  // with propellant drain and shifts on pad; the base-root altitude is the honest ground height.
+  let baseAltitudeM = altitudeM;
+  try {
+    const rRootEci = rootPositionEci(new Float64Array(3), body);
+    const rRootEcef = new Float64Array(3);
+    const rootLla = new Float64Array(3);
+    eciToEcef(rRootEcef, rRootEci, theta);
+    ecefToGeodetic(rootLla, rRootEcef);
+    baseAltitudeM = finiteOr(rootLla[2], altitudeM);
+  } catch {
+    baseAltitudeM = altitudeM;
+  }
+
   const padFrame = launchPadFrame(body, sites);
+  const groundFrame = siteFrameOf(body?.constraint?.site) ?? padFrame;
+  const groundAltitudeM = finiteOr(groundFrame?.alt, 0);
+  let aglM = baseAltitudeM - groundAltitudeM;
+  if (!Number.isFinite(aglM) || aglM < 0) aglM = 0;
+  if (aglM < 1e-6) aglM = 0;
   let downrangeM = 0;
   let downrangeDeg = 0;
   if (padFrame && Number.isFinite(padFrame.lat) && Number.isFinite(padFrame.lon)) {
@@ -475,10 +538,11 @@ export function readExtendedTelemetry(sim, session, feed = null, sites = null, t
   const vRadialMps = dot3(vVec, U);
   const vSurf = [-EARTH.omega * rVec[1], EARTH.omega * rVec[0], 0];
   const vRel = [vVec[0] - vSurf[0], vVec[1] - vSurf[1], vVec[2] - vSurf[2]];
+  const vRadialRelativeMps = dot3(vRel, U);
   const speedInertialMps = length3(vVec);
   const speedRelativeMps = length3(vRel);
   const vTangentialInertialMps = Math.sqrt(Math.max(0, speedInertialMps * speedInertialMps - vRadialMps * vRadialMps));
-  const vTangentialRelativeMps = Math.sqrt(Math.max(0, speedRelativeMps * speedRelativeMps - vRadialMps * vRadialMps));
+  const vTangentialRelativeMps = Math.sqrt(Math.max(0, speedRelativeMps * speedRelativeMps - vRadialRelativeMps * vRadialRelativeMps));
   const vEastRelMps = dot3(vRel, E);
   const vNorthRelMps = dot3(vRel, N);
 
@@ -538,7 +602,7 @@ export function readExtendedTelemetry(sim, session, feed = null, sites = null, t
 
   // Mass, CoM, inertia.
   const feedSnapshot = feed && typeof feed.snapshot === 'function' ? feed.snapshot() : null;
-  const totals = tankTotals(ownedTanks(body, feedSnapshot));
+  const totals = tankTotals(ownedTanks(body, feedSnapshot), designFillMap(body));
   const massKg = finiteOr(body.mass, 0);
   const propellantKg = finiteOr(totals.propellantKg, 0);
   const dryMassKg = Math.max(0, massKg - propellantKg);
@@ -669,9 +733,13 @@ export function readExtendedTelemetry(sim, session, feed = null, sites = null, t
     tick,
     timeS: SECONDS(tick),
     altitudeM,
+    baseAltitudeM,
+    aglM,
+    groundAltitudeM,
     downrangeM,
     downrangeDeg,
     vRadialMps,
+    vRadialRelativeMps,
     speedInertialMps,
     speedRelativeMps,
     vTangentialInertialMps,
@@ -708,6 +776,7 @@ export function readExtendedTelemetry(sim, session, feed = null, sites = null, t
     propellantKg,
     dryMassKg,
     propellantFraction,
+    tankFillFraction: totals.tankFillFraction,
     comHeightM,
     inertiaKgM2,
     thrustN,
