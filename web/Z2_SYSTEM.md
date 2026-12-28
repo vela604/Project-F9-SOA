@@ -40,4 +40,4 @@
 ## Stored data
 `zads.theme.v1` theme · `f9soa.fleet.v1` fleet (export format) ·
 `f9soa.hardwareOverrides.v1` shared hardware · `f9soa.launch.v1` sim handoff ·
-`f9soa.sites.v1` sites.
+`f9soa.sites.v1` sites · `f9soa.viewpoints.v1` spectator viewpoints.

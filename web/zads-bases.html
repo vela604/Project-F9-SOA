@@ -59,8 +59,8 @@ dialog::backdrop{background:#111a2e55}
     <p class="warn" id="msg" role="status"></p>
     <div id="detail"></div>
     <details><summary>Backup and reset</summary>
-      <div class="z-row"><button class="z-btn" id="exp">Export sites</button><label class="z-btn">Import sites<input id="imp" type="file" accept=".json" hidden></label><button class="z-btn" id="reset">Reset to shipped sites</button></div>
-      <p class="soft">Changes are saved in this browser and the simulator reads them. data/sites.json is never edited.</p>
+      <div class="z-row"><button class="z-btn" id="exp">Export sites &amp; viewpoints</button><label class="z-btn">Import sites &amp; viewpoints<input id="imp" type="file" accept=".json" hidden></label><button class="z-btn" id="reset">Reset to shipped sites &amp; viewpoints</button></div>
+      <p class="soft">Changes are saved in this browser and the simulator reads them. data/sites.json and data/viewpoints.json are never edited.</p>
     </details>
   </section>
 </main>
@@ -69,6 +69,7 @@ import * as THREE from 'three';
 import { createPadStage } from '../src/render/pad-stage.js';
 import { mountShell } from './z2-theme.js';
 import { createGroundStore } from '../src/world/sites-store.js';
+import { createViewpointsStore, VIEWPOINT_PRESETS } from '../src/world/viewpoints-store.js';
 mountShell(document.querySelector('.z-top'), 'zads-bases.html');
 
 const $ = (s) => document.querySelector(s);
@@ -85,22 +86,52 @@ const storage = {
 };
 const [base, fleet, views] = await Promise.all([json('../data/sites.json'), json('../data/vehicles/f9-vehicles.json'), json('../data/viewpoints.json')]);
 const store = createGroundStore({ baseData: base, storage });
+const vpStore = createViewpointsStore({ baseData: views, storage });
 
 const vehicles = new Map(fleet.vehicles.map((v) => [v.id, v.name || v.id]));
 vehicles.set('starship', 'Starship');
 try { for (const v of JSON.parse(storage.getItem('f9soa.fleet.v1'))?.customVehicles ?? []) vehicles.set(v.id, v.name || v.id); } catch { /* no custom fleet */ }
 
-const KINDS = { launchPad: ['Launch pads', '#2456c9'], landingZone: ['Landing zones', '#0f7a6c'], droneship: ['Droneships', '#9a5b08'], ocean: ['Ocean areas', '#5a4fb0'] };
-const ADD = [['strongbackPad', 'Falcon pad'], ['heavyStrongbackPad', 'Heavy pad'], ['mechazillaPad', 'Catch tower'], ['landingZone', 'Landing zone'], ['droneship', 'Droneship'], ['ocean', 'Ocean area']];
+const KINDS = { launchPad: ['Launch pads', '#2456c9'], landingZone: ['Landing zones', '#0f7a6c'], droneship: ['Droneships', '#9a5b08'], ocean: ['Ocean areas', '#5a4fb0'], viewpoint: ['Spectator sites', '#7b3fa0'] };
+const ADD = [['strongbackPad', 'Falcon pad'], ['heavyStrongbackPad', 'Heavy pad'], ['mechazillaPad', 'Catch tower'], ['landingZone', 'Landing zone'], ['droneship', 'Droneship'], ['ocean', 'Ocean area'], ['viewpoint', 'Spectator site']];
 let tab = 'all', veh = '', sel = null, placing = null, armed = '';
-
-const all = () => [...store.listSites(), ...store.listOceanAreas().map((a) => ({ ...a, type: 'ocean' }))];
-const current = () => all().find((s) => s.id === sel);
-const fits = (s) => !veh || s.type === 'ocean' || s.compatibleVehicles?.includes(veh);
 
 const D = Math.PI / 180, R = 6371;
 const km = (a, b) => 2 * R * Math.asin(Math.min(1, Math.sqrt(Math.sin((b.lat - a.lat) * D / 2) ** 2 + Math.cos(a.lat * D) * Math.cos(b.lat * D) * Math.sin((b.lon - a.lon) * D / 2) ** 2)));
 const wrap = (l) => ((l + 540) % 360) - 180;
+const destination = (site, rangeM, bearingDeg) => {
+  const d = rangeM / 1000 / R, b = bearingDeg * D, la = site.lat * D, lo = site.lon * D;
+  const la2 = Math.asin(Math.min(1, Math.max(-1, Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b))));
+  const lo2 = Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+  return { lat: la2 / D, lon: wrap((lo + lo2) / D) };
+};
+const inverse = (site, point) => {
+  const lat1 = site.lat * D, lon1 = site.lon * D, lat2 = point.lat * D;
+  const dLon = wrap(point.lon - site.lon) * D;
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  const bearingDeg = ((Math.atan2(y, x) / D) + 360) % 360;
+  const h = Math.sin((lat2 - lat1) / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
+  return { rangeM: 2 * R * 1000 * Math.asin(Math.min(1, Math.sqrt(h))), bearingDeg };
+};
+const round = (x, n) => Math.round(x * 10 ** n) / 10 ** n;
+const roundRange = (x) => round(x, 1);
+const roundBearing = (x) => ((round(x, 2) % 360) + 360) % 360;
+
+const mapViewpoints = () => {
+  const sites = new Map(store.listSites().map((site) => [site.id, site]));
+  return vpStore.listViewpoints().map((vp) => {
+    const site = sites.get(vp.siteId) ?? null;
+    const position = site ? destination(site, vp.rangeM, vp.bearingDeg) : { lat: 0, lon: 0 };
+    return { ...vp, type: 'viewpoint', lat: position.lat, lon: position.lon, site, siteMissing: !site };
+  });
+};
+const all = () => [...store.listSites(), ...store.listOceanAreas().map((a) => ({ ...a, type: 'ocean' })), ...mapViewpoints()];
+const current = () => all().find((s) => s.id === sel);
+const fits = (s) => {
+  if (s.type === 'viewpoint') return !veh || Boolean(s.site?.compatibleVehicles?.includes(veh));
+  return !veh || s.type === 'ocean' || s.compatibleVehicles?.includes(veh);
+};
 
 /* Earth: MapLibre globe with satellite imagery, so it zooms from whole planet to a few metres. */
 const esri = (n) => ({ type: 'raster', tileSize: 256, maxzoom: 18, tiles: [`https://server.arcgisonline.com/ArcGIS/rest/services/${n}/MapServer/tile/{z}/{y}/{x}`], attribution: 'Esri, Maxar, Earthstar Geographics' });
@@ -119,8 +150,18 @@ function areas() {
   map.addSource('ocean', { type: 'geojson', data });
   map.addLayer({ id: 'ocean', type: 'line', source: 'ocean', paint: { 'line-color': '#fff', 'line-width': 2, 'line-dasharray': [3, 2] } });
 }
+function sightlines() {
+  const s = current();
+  const data = { type: 'FeatureCollection', features: [] };
+  if (s && s.type === 'viewpoint' && s.site && !s.siteMissing) {
+    data.features.push({ type: 'Feature', properties: { id: s.id }, geometry: { type: 'LineString', coordinates: [[s.site.lon, s.site.lat], [s.lon, s.lat]] } });
+  }
+  if (map.getSource('sightline')) { map.getSource('sightline').setData(data); return; }
+  map.addSource('sightline', { type: 'geojson', data });
+  map.addLayer({ id: 'sightline', type: 'line', source: 'sightline', paint: { 'line-color': '#7b3fa0', 'line-width': 1.5, 'line-dasharray': [2, 2], 'line-opacity': 0.75 } });
+}
 let ready = false, pins = [];
-map.on('load', () => { ready = true; areas(); });
+map.on('load', () => { ready = true; areas(); sightlines(); });
 const near = () => $('#earth').classList.toggle('near', map.getZoom() > 11);
 map.on('zoom', near);
 map.on('click', (e) => { if (placing) place(+e.lngLat.lat.toFixed(6), +wrap(e.lngLat.lng).toFixed(6)); });
@@ -137,17 +178,26 @@ function model() {
 }
 function setMode(next) {
   const s = current();
+  const isVp = s?.type === 'viewpoint';
+  if (next === 'model' && (!s || s.type === 'ocean' || isVp)) next = 'earth';
   if (next !== 'earth' && (!s || s.type === 'ocean')) next = 'earth';
   mode = next;
   for (const id of ['earth', 'model', 'real']) $(`#${id}`).hidden = id !== next;
   if (next === 'model') model().setSite(s);
-  $('#real').src = next === 'real' ? `zads-bases-view.html?site=${encodeURIComponent(s.id)}` : 'about:blank';
-  for (const b of document.querySelectorAll('[data-v]')) { b.setAttribute('aria-pressed', b.dataset.v === next); b.disabled = b.dataset.v !== 'earth' && (!s || s.type === 'ocean'); }
+  $('#real').src = next === 'real'
+    ? (isVp
+      ? `zads-bases-view.html?viewpoint=${encodeURIComponent(s.id)}`
+      : `zads-bases-view.html?site=${encodeURIComponent(s.id)}`)
+    : 'about:blank';
+  for (const b of document.querySelectorAll('[data-v]')) {
+    b.setAttribute('aria-pressed', b.dataset.v === next);
+    b.disabled = b.dataset.v !== 'earth' && (!s || s.type === 'ocean' || (isVp && b.dataset.v === 'model'));
+  }
   if (next === 'earth') map.resize();
 }
 function sync() {
   pins.forEach((p) => p.remove());
-  pins = all().map((o) => {
+  pins = all().filter((o) => o.type !== 'viewpoint' || fits(o)).map((o) => {
     const el = document.createElement('div');
     el.className = `pin${o.id === sel ? ' on' : ''}`; el.style.setProperty('--c', KINDS[o.type][1]); el.style.opacity = fits(o) ? 1 : 0.35; el.title = o.name;
     el.innerHTML = `<i></i><span>${esc(o.name)}</span>`;
@@ -157,25 +207,39 @@ function sync() {
     pin.on('dragend', () => confirmMove(o.id, pin));
     return pin;
   });
-  if (ready) areas();
+  if (ready) { areas(); sightlines(); }
   if (!placing) $('#hint').hidden = true;
   setMode(mode);
 }
 /* Drag the selected pin, then keep or discard the new position. */
 function confirmMove(id, pin) {
   const to = pin.getLngLat(), lat = +to.lat.toFixed(6), lon = +wrap(to.lng).toFixed(6), s = all().find((o) => o.id === id);
+  if (!s) return;
+  const moved = km(s, { lat, lon }) < 1 ? `${Math.round(km(s, { lat, lon }) * 1000)} m` : `${km(s, { lat, lon }).toFixed(1)} km`;
+  let vpTarget = null;
+  if (s.type === 'viewpoint') {
+    const raw = vpStore.getViewpoint(id);
+    const site = raw ? store.listSites().find((o) => o.id === raw.siteId) : null;
+    if (!raw || !site) { render(); fail(new Error(`Spectator site "${s.name}" has no linked site.`)); return; }
+    const inv = inverse(site, { lat, lon });
+    vpTarget = { raw, site, rangeM: roundRange(inv.rangeM), bearingDeg: roundBearing(inv.bearingDeg) };
+  }
   $('#hint').hidden = false;
-  $('#hint').innerHTML = `<span>Moved ${km(s, { lat, lon }) < 1 ? `${Math.round(km(s, { lat, lon }) * 1000)} m` : `${km(s, { lat, lon }).toFixed(1)} km`} to ${lat.toFixed(5)}, ${lon.toFixed(5)}</span><span style="display:flex;gap:6px"><button class="z-btn solid" id="keep">Save</button><button class="z-btn" id="undo">Cancel</button></span>`;
+  $('#hint').innerHTML = `<span>Moved ${moved}${vpTarget ? ` · ${vpTarget.rangeM} m at ${vpTarget.bearingDeg}° from ${esc(vpTarget.site.name)}` : ` to ${lat.toFixed(5)}, ${lon.toFixed(5)}`}</span><span style="display:flex;gap:6px"><button class="z-btn solid" id="keep">Save</button><button class="z-btn" id="undo">Cancel</button></span>`;
   $('#undo').onclick = () => { $('#msg').textContent = ''; render(); };
   $('#keep').onclick = () => {
     try {
-      const next = { ...s, lat, lon };
-      if (s.type === 'ocean') {
+      if (vpTarget) {
+        if (!(vpTarget.rangeM > 0)) throw new Error('Move the spectator pin away from its linked site.');
+        vpStore.saveViewpoint({ ...vpTarget.raw, rangeM: vpTarget.rangeM, bearingDeg: vpTarget.bearingDeg });
+      } else if (s.type === 'ocean') {
+        const next = { ...s, lat, lon };
         delete next.type;
         const stranded = store.listSites('droneship').find((d) => d.oceanAreaId === id && km(next, d) * 1000 > next.radius);
         if (stranded) throw new Error(`${stranded.name} would fall outside this area. Move the ship first.`);
         store.saveOceanArea(next);
       } else {
+        const next = { ...s, lat, lon };
         if (next.type === 'droneship') next.oceanAreaId = areaFor(lat, lon);
         store.saveSite(next);
       }
@@ -215,6 +279,22 @@ function place(lat, lon) {
     if (key === 'ocean') {
       let n = 1; while (store.listOceanAreas().some((a) => a.id === `ocean-custom-${n}`)) n++;
       sel = store.saveOceanArea({ id: `ocean-custom-${n}`, name: `Recovery area ${n}`, lat, lon, radius: 300000 }).id;
+    } else if (key === 'viewpoint') {
+      const chosen = placing.siteId ? store.listSites().find((s) => s.id === placing.siteId) : null;
+      const selected = current();
+      let linked = chosen ?? (selected && selected.type !== 'ocean' && selected.type !== 'viewpoint' ? selected : null);
+      if (!linked) {
+        let bestD = Infinity;
+        for (const site of store.listSites()) {
+          const d = km(site, { lat, lon });
+          if (d < bestD) { bestD = d; linked = site; }
+        }
+      }
+      if (!linked) throw new Error('Add a ground site before placing a spectator site.');
+      const inv = inverse(linked, { lat, lon });
+      const rangeM = roundRange(inv.rangeM), bearingDeg = roundBearing(inv.bearingDeg);
+      if (!(rangeM > 0)) throw new Error('Tap the globe away from the linked site to place a spectator site.');
+      sel = vpStore.createViewpoint({ siteId: linked.id, rangeM, bearingDeg }).id;
     } else {
       const o = { lat, lon };
       if (veh) o.compatibleVehicles = [veh];
@@ -230,10 +310,16 @@ function select(id) {
 }
 
 function plan(s) {
-  const rows = all().filter((o) => o.id !== s.id && o.type !== 'ocean').map((o) => ({ o, d: km(s, o) })).filter((r) => r.d < 60).sort((a, b) => a.d - b.d);
-  const seen = views.viewpoints.filter((v) => v.siteId === s.id);
+  const rows = all().filter((o) => o.id !== s.id && o.type !== 'ocean' && o.type !== 'viewpoint').map((o) => ({ o, d: km(s, o) })).filter((r) => r.d < 60).sort((a, b) => a.d - b.d);
+  const seen = vpStore.listViewpoints(s.id);
   return `<h3>Surroundings</h3><div class="z-list">${rows.map(({ o, d }) => `<button type="button" data-go="${esc(o.id)}"><span><b style="color:${KINDS[o.type][1]}">●</b> ${esc(o.name)}</span><span class="num soft">${d.toFixed(2)} km</span></button>`).join('') || '<p class="soft">No other sites within 60 km.</p>'}</div>
-  ${seen.length ? `<h3>Spectator viewpoints</h3><table class="z-table">${seen.map((v) => `<tr><td>${esc(v.name)}</td><td>${v.rangeM} m at ${v.bearingDeg}°</td></tr>`).join('')}</table>` : ''}`;
+  <h3>Spectator viewpoints</h3>${seen.length ? `<div class="z-list">${seen.map((v) => `<button type="button" data-vp="${esc(v.id)}"><span><b style="color:${KINDS.viewpoint[1]}">●</b> ${esc(v.name)}</span><span class="num soft">${v.rangeM} m at ${v.bearingDeg}°</span></button>`).join('')}</div>` : '<p class="soft">No spectator viewpoints linked to this site.</p>'}
+  <div class="z-row"><button class="z-btn" type="button" data-add-vp="${esc(s.id)}">+ Add spectator here</button></div>`;
+}
+function bindPlanActions() {
+  for (const b of $('#detail').querySelectorAll('[data-go]')) b.onclick = () => select(b.dataset.go);
+  for (const b of $('#detail').querySelectorAll('[data-vp]')) b.onclick = () => select(b.dataset.vp);
+  for (const b of $('#detail').querySelectorAll('[data-add-vp]')) b.onclick = () => setPlacing({ key: 'viewpoint', label: 'Spectator site', siteId: b.dataset.addVp });
 }
 
 /* Heights the simulator actually uses, including the registry's defaults. */
@@ -244,9 +330,58 @@ function heights(s) {
 }
 
 const field = (name, label, value, type = 'number') => `<div class="z-field"><label for="f-${name}">${label}</label><input id="f-${name}" name="${name}" type="${type}" step="any" value="${esc(value)}"></div>`;
+function viewpointDetail(s) {
+  const raw = vpStore.getViewpoint(s.id);
+  if (!raw) { $('#detail').innerHTML = '<p class="soft">This spectator site no longer exists.</p>'; return; }
+  const allSites = store.listSites();
+  const styleKeys = Object.keys(VIEWPOINT_PRESETS);
+  if (raw.style && !styleKeys.includes(raw.style)) styleKeys.push(raw.style);
+  const styleLabel = (key) => key === 'pad-remote' ? 'Pad remote' : (key === 'boat' ? 'Chase boat' : (key === 'tripod' ? 'Tripod' : key));
+  const pos = s.siteMissing ? null : { lat: s.lat, lon: s.lon };
+  $('#detail').innerHTML = `<h2>${esc(raw.name)}</h2>
+  <p class="soft">Spectator site · ${s.siteMissing ? 'linked site is missing' : `watching ${esc(s.site.name)}`}${pos ? ` · pin at ${pos.lat.toFixed(5)}, ${pos.lon.toFixed(5)}` : ''}</p>
+  <form id="edit">${field('name', 'Name', raw.name, 'text')}
+  <div class="z-field"><label for="f-siteId">Linked site</label><select id="f-siteId" name="siteId">${allSites.map((site) => `<option value="${esc(site.id)}"${site.id === raw.siteId ? ' selected' : ''}>${esc(site.name)}</option>`).join('')}</select></div>
+  ${field('rangeM', 'Range (m)', raw.rangeM)}${field('bearingDeg', 'Bearing (°)', raw.bearingDeg)}${field('heightM', 'Height above ground (m)', raw.heightM)}
+  <div class="z-field"><label for="f-style">Camera style</label><select id="f-style" name="style">${styleKeys.map((key) => `<option value="${esc(key)}"${key === raw.style ? ' selected' : ''}>${esc(styleLabel(key))}</option>`).join('')}</select></div>
+  ${field('minFovDeg', 'Min FOV (°)', raw.minFovDeg)}${field('maxFovDeg', 'Max FOV (°)', raw.maxFovDeg)}${field('fill', 'Target fill', raw.fill)}
+  <div class="z-row"><button class="z-btn solid">Save changes</button><button class="z-btn" type="button" id="del">${armed === s.id ? 'Tap again to delete' : 'Delete'}</button></div></form>
+  <p class="soft">Camera and mic position watching a site. data/viewpoints.json is never edited.</p>`;
+  $('#edit').onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target), num = (n) => { const v = String(f.get(n) ?? '').trim(); if (v === '' || !Number.isFinite(+v)) throw new Error(`Enter a number for ${n}.`); return +v; };
+    try {
+      const style = String(f.get('style') || raw.style || 'tripod');
+      const next = {
+        ...raw,
+        name: String(f.get('name') || '').trim() || raw.name,
+        siteId: String(f.get('siteId') || raw.siteId),
+        rangeM: num('rangeM'),
+        bearingDeg: num('bearingDeg'),
+        heightM: num('heightM'),
+        style,
+        minFovDeg: num('minFovDeg'),
+        maxFovDeg: num('maxFovDeg'),
+        fill: num('fill'),
+        mic: raw.mic ?? VIEWPOINT_PRESETS[style]?.mic ?? 'ground',
+      };
+      if (!next.siteId) throw new Error('Choose a linked site.');
+      const saved = vpStore.saveViewpoint(next);
+      render();
+      const site = store.listSites().find((o) => o.id === saved.siteId);
+      if (site) { const p = destination(site, saved.rangeM, saved.bearingDeg); fly(p.lat, p.lon, 'viewpoint'); }
+      $('#msg').textContent = 'Changes saved.';
+    } catch (err) { fail(err); }
+  };
+  $('#del').onclick = () => {
+    if (armed !== s.id) { armed = s.id; detail(); return; }
+    try { vpStore.deleteViewpoint(s.id); sel = null; render(); } catch (err) { fail(err); }
+  };
+}
 function detail() {
   const s = current();
   if (!s) { $('#detail').innerHTML = '<p class="soft">Select a site in the list or on the globe to inspect and edit it.</p>'; return; }
+  if (s.type === 'viewpoint') { viewpointDetail(s); return; }
   const ocean = s.type === 'ocean', ids = new Set([...vehicles.keys(), ...(s.compatibleVehicles ?? [])]);
   const others = all().filter((o) => o.type === 'launchPad' && o.id !== s.id && s.type !== 'launchPad');
   $('#detail').innerHTML = `<h2>${esc(s.name)}</h2>
@@ -257,7 +392,7 @@ function detail() {
   ${ocean ? '' : `<p class="soft">Equipment: ${esc((s.parts ?? []).join(', '))}</p>`}
   ${others.length ? `<h3>Distance from launch pads</h3><table class="z-table">${others.map((o) => `<tr><td>${esc(o.name)}</td><td>${km(s, o).toFixed(1)} km</td></tr>`).join('')}</table>` : ''}
   ${ocean ? '' : plan(s)}`;
-  for (const b of $('#detail').querySelectorAll('[data-go]')) b.onclick = () => select(b.dataset.go);
+  bindPlanActions();
   $('#edit').onsubmit = (e) => {
     e.preventDefault();
     const f = new FormData(e.target), num = (n) => { const v = f.get(n).trim(); if (v === '' || !Number.isFinite(+v)) throw new Error(`Enter a number for ${n}.`); return +v; };
@@ -289,7 +424,8 @@ function detail() {
 function render() {
   const rows = all();
   if (veh) {
-    const mine = rows.filter((s) => s.compatibleVehicles?.includes(veh)), pads = mine.filter((s) => s.type === 'launchPad').length;
+    const sites = rows.filter((s) => s.type !== 'viewpoint');
+    const mine = sites.filter((s) => s.compatibleVehicles?.includes(veh)), pads = mine.filter((s) => s.type === 'launchPad').length;
     $('#cover').textContent = `${pads || 'No'} launch pad${pads === 1 ? '' : 's'}, ${mine.length - pads || 'no'} recovery site${mine.length - pads === 1 ? '' : 's'}`;
   } else $('#cover').textContent = 'Pick one to check what it can use';
   $('#tabs').innerHTML = [['all', 'All'], ...Object.entries(KINDS).map(([k, v]) => [k, v[0]])].map(([k, n]) => `<button data-k="${k}" aria-selected="${k === tab}">${n}</button>`).join('');
@@ -299,7 +435,7 @@ function render() {
 
 $('#veh').innerHTML = '<option value="">All vehicles</option>' + [...vehicles].map(([id, n]) => `<option value="${esc(id)}">${esc(n)}</option>`).join('');
 $('#veh').onchange = (e) => { veh = e.target.value; render(); };
-const HELP = { strongbackPad: 'Launch: single-stick rockets', heavyStrongbackPad: 'Launch: three-core rockets', mechazillaPad: 'Launch and arm catch', landingZone: 'Recovery on land', droneship: 'Recovery at sea', ocean: 'Region where droneships can sit' };
+const HELP = { strongbackPad: 'Launch: single-stick rockets', heavyStrongbackPad: 'Launch: three-core rockets', mechazillaPad: 'Launch and arm catch', landingZone: 'Recovery on land', droneship: 'Recovery at sea', ocean: 'Region where droneships can sit', viewpoint: 'Camera and mic position watching a site' };
 $('#add').innerHTML = ADD.map(([k, n]) => `<button data-add="${k}"><span>${n}<br><small class="soft">${HELP[k] || ''}</small></span></button>`).join('');
 $('#new').onclick = () => $('#menu').showModal();
 $('#close').onclick = () => $('#menu').close();
@@ -307,11 +443,36 @@ $('#add').onclick = (e) => { const k = e.target.closest('[data-add]')?.dataset.a
 $('#tabs').onclick = (e) => { if (e.target.dataset.k) { tab = e.target.dataset.k; render(); } };
 $('#list').onclick = (e) => { const b = e.target.closest('[data-id]'); if (b) select(b.dataset.id); };
 addEventListener('keydown', (e) => { if (e.key === 'Escape') setPlacing(null); });
-$('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([store.exportJson()], { type: 'application/json' })); a.download = 'zads-sites.json'; a.click(); };
-$('#imp').onchange = async (e) => { try { store.importJson(await e.target.files[0].text()); sel = null; render(); } catch (err) { fail(err); } e.target.value = ''; };
+$('#exp').onclick = () => {
+  const combined = { ...store.getRawData(), viewpoints: vpStore.getRawData().viewpoints };
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(combined, null, 2)], { type: 'application/json' })); a.download = 'zads-ground-control.json'; a.click();
+};
+$('#imp').onchange = async (e) => {
+  try {
+    const text = await e.target.files[0].text();
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (err) { throw new Error(`Import failed: invalid JSON (${err.message})`); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.schema !== 1) throw new RangeError('Import needs a schema 1 JSON file.');
+    const hasSites = Array.isArray(parsed.sites), hasViews = Array.isArray(parsed.viewpoints);
+    if (!hasSites && !hasViews) throw new RangeError('Import needs sites or viewpoints.');
+    const beforeSites = store.exportJson(), beforeViews = vpStore.exportJson();
+    try {
+      if (hasSites) store.importJson(JSON.stringify(parsed));
+      if (hasViews) vpStore.importJson(JSON.stringify({ schema: 1, viewpoints: parsed.viewpoints }));
+    } catch (err) {
+      try { store.importJson(beforeSites); } catch { /* ignore rollback error */ }
+      try { vpStore.importJson(beforeViews); } catch { /* ignore rollback error */ }
+      throw err;
+    }
+    sel = null; render(); $('#msg').textContent = 'Import complete.';
+  } catch (err) { fail(err); }
+  e.target.value = '';
+};
 $('#reset').onclick = (e) => {
-  if (e.target.dataset.armed) { store.resetDefaults(); sel = null; delete e.target.dataset.armed; e.target.textContent = 'Reset to shipped sites'; render(); }
-  else { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to erase your changes'; }
+  if (e.target.dataset.armed) {
+    store.resetDefaults(); vpStore.resetDefaults(); sel = null;
+    delete e.target.dataset.armed; e.target.textContent = 'Reset to shipped sites & viewpoints'; render();
+  } else { e.target.dataset.armed = '1'; e.target.textContent = 'Tap again to erase your changes'; }
 };
 render();
 </script>

@@ -55,6 +55,7 @@
     import { createScenario } from '../src/sim/scenarios.js';
     import { createSitesRegistry } from '../src/world/sites.js';
     import { loadSitesData } from '../src/world/sites-store.js';
+    import { loadViewpointsData } from '../src/world/viewpoints-store.js';
     import { createEphemeris, julianDate } from '../src/world/ephemeris.js';
     import { createRenderEngine } from '../src/render/scene.js';
     import { createMissionController } from '../src/ui/controller.js';
@@ -91,7 +92,7 @@
     const vehicleId = requestedVehicle === 'fh' ? 'fh' : 'f9b5';
     const scenarioId = params.get('scenario') || 'pad-ready';
 
-    const [, vehicles, structuresFile, sitesFile, viewpoints] = await Promise.all([
+    const [, vehicles, structuresFile, sitesFile, viewpointsFile] = await Promise.all([
       loadZadsFont(),
       readJson('../data/vehicles/f9-vehicles.json'),
       readJson('../data/parts/f9b5-structures.json'),
@@ -100,6 +101,7 @@
     ]);
     const data = { vehicles, structures: structuresFile.parts };
     const sites = createSitesRegistry(loadSitesData(sitesFile, safeStorage));
+    const viewpoints = loadViewpointsData(viewpointsFile, safeStorage);
     const ephemeris = createEphemeris({ jd0: julianDate(2026, 6, 21, 15, 0, 0) });
 
     let engine;
