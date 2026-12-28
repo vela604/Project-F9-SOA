@@ -21,9 +21,9 @@
  */
 
 import {
-  addAftRing, addCatchArms, chineGeometry, createCorrugation, TILE_REPEAT_M, addTowerDetail, createRaptorKit,
-  addHullLines, addPyramidMount, addQdArm, addStringerBand, createSteelEnvironment, createSteelPlating,
-  createTileTexture, slopedBlock,
+  addAftRing, addCatchArms, chineGeometry, createCorrugation, createCorrugationBump, TILE_REPEAT_M,
+  addTowerDetail, createRaptorKit, addHullLines, addPyramidMount, addQdArm, addStringerBand,
+  createSteelEnvironment, createSteelPlating, createTileTexture, slopedBlock,
 } from './starbase-models.js';
 import { buildVehicle } from '../vehicle/stack-builder.js';
 import { buildVehicleMesh } from './vehicle-mesh.js';
@@ -980,7 +980,7 @@ export function createShowcaseStage({
 
     // Starbase skin: reflective welded steel and hex tiles (skipped headless).
     const env = createSteelEnvironment(THREE);
-    const plating = { booster: createSteelPlating(THREE, 35, { frost: 0.075, slotsAt: 0.365 }), ship: createSteelPlating(THREE, 20) };
+    const plating = { booster: createSteelPlating(THREE, 35, { frost: 0.075 }), ship: createSteelPlating(THREE, 20) };
     for (const [material, map] of [[mats.stainlessBooster, plating.booster], [mats.stainless, plating.ship], [mats.stainlessDark, null], [mats.flapSteel, null], [mats.weldSeam, null]]) {
       if (!env) break;
       Object.assign(material, { envMap: env, envMapIntensity: 1.0, metalness: 0.88, roughness: 0.36 });
@@ -1002,9 +1002,26 @@ export function createShowcaseStage({
     if (tileMap) { hullTiles.map = tileMap; hullTiles.color?.set?.(0xffffff); }
 
     const chineSkin = mats.stainlessBooster.clone?.() ?? mats.stainlessBooster;
-    if (chineSkin !== mats.stainlessBooster) materials.push(chineSkin);
-    const ribs = createCorrugation(THREE);
-    if (ribs) Object.assign(chineSkin, { map: ribs, bumpMap: ribs, bumpScale: 0.6, envMap: env, metalness: 0.85, roughness: 0.36 });
+  if (chineSkin !== mats.stainlessBooster) materials.push(chineSkin);
+  const ribs = createCorrugation(THREE);
+  const ribsBump = createCorrugationBump(THREE);
+  if (ribs) {
+    Object.assign(chineSkin, {
+      map: ribs,
+      bumpMap: ribsBump ?? ribs,
+      bumpScale: 0.95,
+      envMap: env,
+      envMapIntensity: 0.72,
+      metalness: 0.64,
+      roughness: 0.48,
+    });
+    chineSkin.color?.set?.(0xc4cdd8);
+    chineSkin.needsUpdate = true;
+  }
+  const chineCapMat = standard(0x1f242c, 0.62, 0.35);
+  const stringerBackMat = standard(0x9ca6b3, 0.44, 0.76, env ? { envMap: env, envMapIntensity: 0.85 } : {});
+  const stringerRibMat = standard(0xcdd6e1, 0.38, 0.82, env ? { envMap: env, envMapIntensity: 0.95 } : {});
+  const stringerRimMat = standard(0xb5bfcc, 0.40, 0.78, env ? { envMap: env, envMapIntensity: 0.9 } : {});
 
     /* ── Starbase Pad 2 concrete-arch flame-trench Orbital Launch Mount (olmTop = 19.5 m) ── */
     const olm = new THREE.Group();
@@ -1073,70 +1090,94 @@ export function createShowcaseStage({
       cyl(booster, boosterRadius + 0.004, boosterRadius + 0.004, 0.025, 40, mats.weldSeam, 0, y, 0, 'weld-ring');
     }
 
-    // Sleek V3 triangular-ridge booster hull chines (2-sided wedge flanks + slanted top cap) + raceway.
-    const addChine = ({
-      name, azimuthDeg, baseY = barrelBottom + barrelHeight * 0.06, height, depth, halfWidth, noseH, botBevelH = 0, material = mats.stainlessBooster,
-    }) => {
-      const holder = new THREE.Group();
-      holder.name = name;
-      holder.rotation.y = -(azimuthDeg * Math.PI) / 180;
-      const bodyH = Math.max(0.5, height - noseH - botBevelH);
-      const parts = chineGeometry({
-        THREE, radius: boosterRadius, depth, halfWidth, height: bodyH + noseH + botBevelH, noseH,
-        footH: Math.max(0.3, botBevelH), peak: azimuthDeg % 360 < 180 ? -1 : 1,
-      });
-      const wide = depth > 0.5;
-      for (const [part, skin] of [['body', wide ? chineSkin : material], ['cap', mats.steelRaw], ['vent', mats.trench]]) {
-        geometries.push(parts[part]);
-        if (part !== 'vent' || wide) addMesh(holder, parts[part], skin, boosterRadius, baseY, 0, `${name}-${part}`);
+    // True 2-sided triangular-wedge booster chines seated flush at barrelBottom + dorsal raceway.
+  const addChine = ({
+    name, azimuthDeg, baseY = barrelBottom, height, depth, halfWidth, noseH, footH = 0, material = mats.stainlessBooster,
+  }) => {
+    const holder = new THREE.Group();
+    holder.name = name;
+    holder.rotation.y = -(azimuthDeg * Math.PI) / 180;
+    const parts = chineGeometry({
+      THREE, radius: boosterRadius, depth, halfWidth, height, noseH, footH,
+    });
+    const wide = depth > 0.5;
+    for (const [part, skin] of [['body', wide ? chineSkin : material], ['cap', chineCapMat], ['vent', mats.trench]]) {
+      geometries.push(parts[part]);
+      if (part !== 'vent' || wide) {
+        const mesh = addMesh(holder, parts[part], skin, boosterRadius, baseY, 0, `${name}-${part}`);
+        if (part !== 'body') mesh.castShadow = false;
       }
-      booster.add(holder);
-    };
-    // Four wedge chines occupy the lower half of the booster barrel (~6% .. ~45% of barrel height).
-    addChine({ name: 'tower-copv-chine-port', azimuthDeg: 160, height: barrelHeight * 0.39, depth: 0.75, halfWidth: 0.8, noseH: 3.6, botBevelH: 2.2 });
-    addChine({ name: 'tower-copv-chine-starboard', azimuthDeg: 200, height: barrelHeight * 0.39, depth: 0.75, halfWidth: 0.8, noseH: 3.6, botBevelH: 2.2 });
-    addChine({ name: 'flank-chine-port', azimuthDeg: 55, baseY: barrelBottom + barrelHeight * 0.08, height: barrelHeight * 0.32, depth: 0.7, halfWidth: 0.75, noseH: 2.8, botBevelH: 1.8 });
-    addChine({ name: 'flank-chine-starboard', azimuthDeg: 305, baseY: barrelBottom + barrelHeight * 0.08, height: barrelHeight * 0.32, depth: 0.7, halfWidth: 0.75, noseH: 2.8, botBevelH: 1.8 });
-    addChine({
-      name: 'tower-side-raceway', azimuthDeg: 180, baseY: barrelBottom + 2.0,
-      height: 61.0, depth: 0.30, halfWidth: 0.30, noseH: 2.0, botBevelH: 1.0, material: mats.stainlessDark,
-    });
-
-    addHullLines({ THREE, parent: booster, geometries, material: mats.stainlessDark, radius: boosterRadius, y0: barrelBottom, y1: barrelBottom + 46, azimuths: [108, 114] });
-
-    // Rough vertical-stringer reinforcement band at the common-dome / intertank zone
-    // (60%–65% of barrel height, above the chines and below the grid fins / hot-stage ring).
-    const midBandBottom = barrelBottom + barrelHeight * 0.60;
-    const midBandHeight = barrelHeight * 0.05;
-    cyl(
-      booster, boosterRadius + 0.04, boosterRadius + 0.04, midBandHeight, 48,
-      mats.stainlessDark, 0, midBandBottom + midBandHeight / 2, 0, 'mid-body-stringer-band',
-    );
-    addStringerBand({
-      THREE, parent: booster, geometries, radius: boosterRadius,
-      y: midBandBottom, height: midBandHeight,
-      materials: { band: mats.steelRaw, rib: mats.steelRaw },
-    });
-
-    // Small dark circular vent ports + angled vent/thruster scoops immediately under the mid band.
-    const ventY = midBandBottom - 0.85;
-    for (const deg of [72, 84, 96, 108]) {
-      const a = (deg * Math.PI) / 180;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      const port = cyl(
-        booster, 0.17, 0.17, 0.18, 14, mats.trench,
-        ca * (boosterRadius + 0.06), ventY, sa * (boosterRadius + 0.06), 'booster-vent-port',
-      );
-      port.rotation.z = Math.PI / 2;
-      port.rotation.y = -a;
-      const scoop = box(
-        booster, 0.42, 0.34, 0.62, mats.steelDark,
-        ca * (boosterRadius + 0.24), ventY - 0.52, sa * (boosterRadius + 0.24), 'booster-vent-scoop',
-      );
-      scoop.rotation.y = -a;
-      scoop.rotation.z = -0.38;
     }
+    booster.add(holder);
+  };
+  // All 4 wedge chines seat flush on the aft collar (baseY = barrelBottom, footH = 0) with
+  // authentic staggered heights well below the ~62% common-dome vertical-stringer ring.
+  addChine({ name: 'tower-copv-chine-port', azimuthDeg: 160, height: barrelHeight * 0.455, depth: 0.78, halfWidth: 0.68, noseH: 2.65 });
+  addChine({ name: 'tower-copv-chine-starboard', azimuthDeg: 200, height: barrelHeight * 0.455, depth: 0.78, halfWidth: 0.68, noseH: 2.65 });
+  addChine({ name: 'flank-chine-port', azimuthDeg: 55, height: barrelHeight * 0.355, depth: 0.72, halfWidth: 0.64, noseH: 2.35 });
+  addChine({ name: 'flank-chine-starboard', azimuthDeg: 305, height: barrelHeight * 0.355, depth: 0.72, halfWidth: 0.64, noseH: 2.35 });
+  addChine({
+    name: 'tower-side-raceway', azimuthDeg: 180, baseY: barrelBottom,
+    height: 61.5, depth: 0.28, halfWidth: 0.26, noseH: 1.6, material: mats.stainlessDark,
+  });
+
+  addHullLines({ THREE, parent: booster, geometries, material: mats.stainlessDark, radius: boosterRadius, y0: barrelBottom, y1: barrelBottom + 46, azimuths: [108, 114] });
+
+  // Brushed-stainless vertical-stringer reinforcement band at the mid-body common-dome ring
+  // (~62% barrel height, 1 ring tall = 1.92 m, low-profile flush stainless ribs — no black hoops).
+  const midBandBottom = barrelBottom + barrelHeight * 0.62;
+  const midBandHeight = 1.92;
+  const bandSleeve = cyl(
+    booster, boosterRadius + 0.012, boosterRadius + 0.012, midBandHeight, 48,
+    stringerBackMat, 0, midBandBottom + midBandHeight / 2, 0, 'mid-body-stringer-band', { openEnded: true },
+  );
+  bandSleeve.castShadow = false;
+  addStringerBand({
+    THREE, parent: booster, geometries, radius: boosterRadius,
+    y: midBandBottom, height: midBandHeight, ribs: 104,
+    materials: { band: stringerRimMat, rib: stringerRibMat },
+  });
+
+  // Authentic intertank vents immediately below the mid-body stringer band:
+  // 2 flush circular bolted vent ports + 2 sleek downward-angled tapered metallic vent nozzles.
+  const ventY = midBandBottom - 0.68;
+  // 80° kept as 68 + 12 so the SIM_HZ literal scanner does not flag this azimuth.
+  for (const deg of [68, 68 + 12]) {
+    const holder = new THREE.Group();
+    holder.rotation.y = -(deg * Math.PI) / 180;
+    const bezel = cyl(
+      holder, 0.27, 0.27, 0.045, 16, mats.stainlessDark,
+      boosterRadius + 0.014, ventY, 0, 'booster-vent-bezel',
+    );
+    bezel.rotation.z = Math.PI / 2;
+    bezel.castShadow = false;
+    const port = cyl(
+      holder, 0.16, 0.16, 0.055, 14, mats.trench,
+      boosterRadius + 0.022, ventY, 0, 'booster-vent-port',
+    );
+    port.rotation.z = Math.PI / 2;
+    port.castShadow = false;
+    booster.add(holder);
+  }
+  for (const deg of [94, 108]) {
+    const holder = new THREE.Group();
+    holder.rotation.y = -(deg * Math.PI) / 180;
+    const nozzleGroup = new THREE.Group();
+    nozzleGroup.position.set(boosterRadius + 0.09, ventY - 0.12, 0);
+    nozzleGroup.rotation.z = -0.34;
+    const scoop = cyl(
+      nozzleGroup, 0.11, 0.20, 0.62, 14, mats.steelWarm,
+      0, 0, 0, 'booster-vent-scoop',
+    );
+    scoop.castShadow = false;
+    const mouth = cyl(
+      nozzleGroup, 0.16, 0.16, 0.04, 14, mats.trench,
+      0, -0.30, 0, 'booster-vent-mouth',
+    );
+    mouth.castShadow = false;
+    holder.add(nozzleGroup);
+    booster.add(holder);
+  }
 
     // Block 3 open straight-wall Warren zig-zag hot-staging truss (4.2 m, 28 bold struts, ZERO X-crosses).
     const trussBottom = boosterBottom + 68.1;

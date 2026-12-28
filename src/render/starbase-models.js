@@ -104,22 +104,31 @@ export function addAftRing({ THREE, parent, geometries, materials, y, radius }) 
   batch.flush();
 }
 
-// Booster chine: a true 2-sided triangular wedge (two flat angled flanks converging on an
-// outward radial apex ridge — no flat outer wall) emerging cleanly from the cylindrical hull.
-// The slanted top is a beveled triangular cap carrying a dark rectangular vent opening; the
-// foot chamfers into the hull. `peak` picks which hull-side top corner stands higher.
-export function chineGeometry({ THREE, radius, depth, halfWidth, height, noseH, footH, peak = 1 }) {
-  const seat = (z) => Math.sqrt(Math.max(0, radius * radius - z * z)) - radius - 0.05;
+// Booster chine: true 2-sided triangular wedge cross-section (two flat angled flanks meeting
+// at an outward radial ridge — zero flat outer third wall) seated flush into the cylindrical
+// hull with planar flank UVs so horizontal corrugated ribs align seamlessly across the ridge.
+// Top is a symmetric steeply slanted dark triangular cap with a crisp rectangular vent cutout
+// and lower louvered slit; footH = 0 seats the chine flush down onto the aft collar.
+export function chineGeometry({ THREE, radius, depth, halfWidth, height, noseH, footH = 0 }) {
   const hw = halfWidth;
-  const hx = seat(hw);
-  const build = (faces) => {
+  const hx = Math.sqrt(Math.max(0, radius * radius - hw * hw)) - radius - 0.06;
+  const ridgeTop = height - noseH;
+  const L0 = [hx, 0, -hw];
+  const R0 = [hx, 0, hw];
+  const A0 = [depth, footH, 0];
+  const L1 = [hx, height, -hw];
+  const R1 = [hx, height, hw];
+  const A1 = [depth, ridgeTop, 0];
+
+  // Build BufferGeometry from triangles with explicit per-vertex UVs: each entry is [point, u, v].
+  const buildUv = (tris) => {
     const verts = [];
     const uvs = [];
-    for (const poly of faces) {
-      const tris = poly.length === 3
-        ? [[poly[0], poly[1], poly[2]]]
-        : [[poly[0], poly[1], poly[2]], [poly[0], poly[2], poly[3]]];
-      for (const tri of tris) for (const p of tri) { verts.push(...p); uvs.push(p[2], p[1]); }
+    for (const tri of tris) {
+      for (const [p, u, v] of tri) {
+        verts.push(p[0], p[1], p[2]);
+        uvs.push(u, v);
+      }
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
@@ -127,25 +136,27 @@ export function chineGeometry({ THREE, radius, depth, halfWidth, height, noseH, 
     if (typeof geometry.computeVertexNormals === 'function') geometry.computeVertexNormals();
     return geometry;
   };
-  const hullTopL = height - (peak > 0 ? 0 : noseH * 0.25);
-  const hullTopR = height - (peak > 0 ? noseH * 0.25 : 0);
-  const ridgeTop = height - noseH;
-  const L0 = [hx, 0, -hw];
-  const R0 = [hx, 0, hw];
-  const A0 = [depth, footH, 0];
-  const L1 = [hx, hullTopL, -hw];
-  const R1 = [hx, hullTopR, hw];
-  const A1 = [depth, ridgeTop, 0];
-  const body = build([
-    // Two flat angled flanks converging on the outward radial ridge (no outer third wall).
-    [L0, L1, A1], [L0, A1, A0],
-    [R0, A0, A1], [R0, A1, R1],
-    // Inner hull back face (seated inside the barrel, zero gap).
-    [L0, R0, R1], [L0, R1, L1],
-    // Slanted bottom foot bevel into the hull.
-    [L0, A0, R0],
+
+  // Planar flank UVs: u = 0 at hull join (L or R), u = 1 at outer ridge (A), v = y in metres.
+  const body = buildUv([
+    // Left angled flank (L -> A, outward +X / -Z).
+    [[L0, 0, L0[1]], [L1, 0, L1[1]], [A1, 1, A1[1]]],
+    [[L0, 0, L0[1]], [A1, 1, A1[1]], [A0, 1, A0[1]]],
+    // Right angled flank (A -> R, outward +X / +Z).
+    [[R0, 0, R0[1]], [A0, 1, A0[1]], [A1, 1, A1[1]]],
+    [[R0, 0, R0[1]], [A1, 1, A1[1]], [R1, 0, R1[1]]],
+    // Back closure buried inside the booster cylinder (zero gap).
+    [[L0, 0, L0[1]], [R0, 0, R0[1]], [R1, 0, R1[1]]],
+    [[L0, 0, L0[1]], [R1, 0, R1[1]], [L1, 0, L1[1]]],
+    // Flush bottom closure.
+    [[L0, 0, 0], [A0, 1, 0], [R0, 0, 0]],
   ]);
-  const cap = build([[L1, R1, A1]]);
+
+  const cap = buildUv([
+    [[L1, 0, 0], [R1, 1, 0], [A1, 0.5, 1]],
+  ]);
+
+  // Unit outward normal of the slanted triangular cap (L1, R1, A1).
   const e1 = [R1[0] - L1[0], R1[1] - L1[1], R1[2] - L1[2]];
   const e2 = [A1[0] - L1[0], A1[1] - L1[1], A1[2] - L1[2]];
   const n = [
@@ -154,32 +165,107 @@ export function chineGeometry({ THREE, radius, depth, halfWidth, height, noseH, 
     e1[0] * e2[1] - e1[1] * e2[0],
   ];
   const nl = Math.hypot(...n) || 1;
-  const off = n.map((v) => (v / nl) * 0.035);
-  const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  const onTop = (u, v) => {
-    const hull = lerp(L1, R1, u);
-    const p = lerp(hull, A1, v);
-    return [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
+  const off = n.map((c) => (c / nl) * 0.026);
+  const M = [hx, height, 0];
+  const capRect = (v0, v1, wFrac) => {
+    const pt = (v, zf) => [
+      M[0] + (A1[0] - M[0]) * v + off[0],
+      M[1] + (A1[1] - M[1]) * v + off[1],
+      zf * hw + off[2],
+    ];
+    const p00 = pt(v0, -wFrac);
+    const p01 = pt(v0, wFrac);
+    const p11 = pt(v1, wFrac);
+    const p10 = pt(v1, -wFrac);
+    return [
+      [[p00, 0, 0], [p01, 1, 0], [p11, 1, 1]],
+      [[p00, 0, 0], [p11, 1, 1], [p10, 0, 1]],
+    ];
   };
-  const vent = build([[onTop(0.32, 0.28), onTop(0.68, 0.28), onTop(0.68, 0.66), onTop(0.32, 0.66)]]);
+  // Upper dark rectangular vent opening + smaller lower louvered slit on the slanted cap.
+  const vent = buildUv([
+    ...capRect(0.16, 0.48, 0.24),
+    ...capRect(0.58, 0.67, 0.16),
+  ]);
   return { body, cap, vent };
 }
 
-// Chine skin, two metres per repeat: pressed horizontal ribs and one riveted joint band.
+// Chine corrugated steel albedo: 1.83 m per repeat (matches one 304L barrel ring) with 8 crisp
+// pressed horizontal ribs, riveted joint band, hull-seam shadow (u=0) and outer ridge edge (u=1).
 export const createCorrugation = (THREE) => paint(THREE, 256, 512, (ctx, w, h) => {
-  ctx.fillStyle = '#c3c8ce';
+  ctx.fillStyle = '#adb6c1';
   ctx.fillRect(0, 0, w, h);
-  for (let y = 40; y < h; y += 52) {
-    ctx.fillStyle = '#9aa0a8';
-    ctx.fillRect(10, y, w - 20, 10);
-    ctx.fillStyle = '#e3e7ec';
-    ctx.fillRect(10, y + 10, w - 20, 8);
+  // Subtle vertical metal grain.
+  for (let x = 0; x < w; x += 6) {
+    ctx.fillStyle = x % 12 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(42,48,56,0.05)';
+    ctx.fillRect(x, 0, 3, h);
   }
-  ctx.fillStyle = '#a7adb5';
-  ctx.fillRect(0, 0, w, 24);
-  ctx.fillStyle = '#666c75';
-  for (let x = 8; x < w; x += 20) { ctx.fillRect(x, 5, 5, 5); ctx.fillRect(x, 15, 5, 5); }
-}, { repeat: [1, 0.5] });
+  // 8 pressed horizontal ribs across the full flank (between joint bands).
+  const ribTop = 34;
+  const ribSpan = h - ribTop - 10;
+  const ribCount = 8;
+  const pitch = ribSpan / ribCount;
+  for (let i = 0; i < ribCount; i += 1) {
+    const y = Math.round(ribTop + i * pitch);
+    ctx.fillStyle = '#dde3eb';
+    ctx.fillRect(10, y, w - 18, 9);
+    ctx.fillStyle = '#c2cbd6';
+    ctx.fillRect(10, y + 9, w - 18, 12);
+    ctx.fillStyle = '#5c6572';
+    ctx.fillRect(10, y + 21, w - 18, 11);
+    ctx.fillStyle = '#8b94a0';
+    ctx.fillRect(10, y + 32, w - 18, 5);
+  }
+  // Horizontal riveted panel joint seam at top of each ring.
+  ctx.fillStyle = '#8d96a3';
+  ctx.fillRect(0, 0, w, 26);
+  ctx.fillStyle = '#4c5460';
+  ctx.fillRect(0, 0, w, 3);
+  ctx.fillRect(0, 25, w, 2);
+  ctx.fillStyle = '#474f5a';
+  for (let x = 10; x < w - 6; x += 18) {
+    ctx.fillRect(x, 6, 4, 4);
+    ctx.fillRect(x, 16, 4, 4);
+  }
+  // Hull weld margin on left (u = 0) and crisp vertical fold highlight on outer ridge (u = 1).
+  const hullGrad = ctx.createLinearGradient(0, 0, 18, 0);
+  hullGrad.addColorStop(0, 'rgba(38,44,54,0.48)');
+  hullGrad.addColorStop(1, 'rgba(38,44,54,0)');
+  ctx.fillStyle = hullGrad;
+  ctx.fillRect(0, 0, 18, h);
+  const ridgeGrad = ctx.createLinearGradient(w - 16, 0, w, 0);
+  ridgeGrad.addColorStop(0, 'rgba(255,255,255,0)');
+  ridgeGrad.addColorStop(0.65, 'rgba(240,245,252,0.42)');
+  ridgeGrad.addColorStop(1, 'rgba(72,80,92,0.55)');
+  ctx.fillStyle = ridgeGrad;
+  ctx.fillRect(w - 16, 0, 16, h);
+}, { repeat: [1, 1 / 1.83] });
+
+// Matching high-contrast grayscale heightmap for crisp 3D normal-bump rib shading.
+export const createCorrugationBump = (THREE) => paint(THREE, 256, 512, (ctx, w, h) => {
+  ctx.fillStyle = '#787878';
+  ctx.fillRect(0, 0, w, h);
+  const ribTop = 34;
+  const ribSpan = h - ribTop - 10;
+  const ribCount = 8;
+  const pitch = ribSpan / ribCount;
+  for (let i = 0; i < ribCount; i += 1) {
+    const y = Math.round(ribTop + i * pitch);
+    const g = ctx.createLinearGradient(0, y, 0, y + 34);
+    g.addColorStop(0, '#888888');
+    g.addColorStop(0.25, '#f2f2f2');
+    g.addColorStop(0.58, '#e0e0e0');
+    g.addColorStop(0.76, '#242424');
+    g.addColorStop(1, '#787878');
+    ctx.fillStyle = g;
+    ctx.fillRect(10, y, w - 18, 34);
+  }
+  ctx.fillStyle = '#505050';
+  ctx.fillRect(0, 0, w, 26);
+  ctx.fillStyle = '#1e1e1e';
+  ctx.fillRect(0, 0, w, 3);
+  ctx.fillRect(0, 25, w, 2);
+}, { srgb: false, repeat: [1, 1 / 1.83] });
 
 // One pair of catch arms: flat top chords, deep belly near the carriage, shallow tip.
 export function addCatchArms({ THREE, parent, geometries, materials, hingeX, endX, rootZ, tipZ, topY, carriageX, carriageBottomY, rootDepth, halfW = 0.86 }) {
@@ -356,26 +442,28 @@ export function addQdArm({ THREE, parent, geometries, materials, startX, endX })
   batch.flush();
 }
 
-// Rough vertical-stringer reinforcement band wrapping a cylindrical hull (mid-body common-dome
-// / intertank zone). Bounded by raised band rims and fine vertical stringer ribs.
-export function addStringerBand({ THREE, parent, geometries, materials, radius, y, height, ribs = 72 }) {
+// Low-profile brushed-stainless vertical-stringer reinforcement band wrapping the mid-body
+// common-dome / intertank ring (~1 barrel ring tall, flush with the 304L skin — zero protruding
+// dark hoops).
+export function addStringerBand({ THREE, parent, geometries, materials, radius, y, height, ribs = 104 }) {
   const batch = beamBatch(THREE, parent, geometries, false);
   const at = (a, r, h) => [Math.cos(a) * r, h, Math.sin(a) * r];
-  const rimR = radius + 0.12;
+  const rimR = radius + 0.024;
   const rimSegs = 64;
-  for (const h of [y, y + height]) {
+  for (const h of [y + 0.02, y + height - 0.02]) {
     for (let k = 0; k < rimSegs; k += 1) {
       const a0 = (TAU * k) / rimSegs;
       const a1 = (TAU * (k + 1)) / rimSegs;
-      batch.beam(at(a0, rimR, h), at(a1, rimR, h), 0.14, materials.band, 'mid-body-band-rim', 0.18);
+      batch.beam(at(a0, rimR, h), at(a1, rimR, h), 0.04, materials.band, 'mid-body-band-rim', 0.042);
     }
   }
-  const ribR = radius + 0.085;
+  // Tight circumferential row of uniform low-profile vertical stainless stringer ribs.
+  const ribR = radius + 0.036;
   for (let k = 0; k < ribs; k += 1) {
     const a = (TAU * k) / ribs;
     const x = Math.cos(a) * ribR;
     const z = Math.sin(a) * ribR;
-    batch.beam([x, y + 0.14, z], [x, y + height - 0.14, z], 0.065, materials.rib, 'mid-body-stringer-rib', 0.09);
+    batch.beam([x, y + 0.04, z], [x, y + height - 0.04, z], 0.058, materials.rib, 'mid-body-stringer-rib', 0.058);
   }
   batch.flush();
 }
