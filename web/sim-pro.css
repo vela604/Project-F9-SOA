@@ -1,0 +1,52 @@
+/* Z2 skin over minimal.css: same layout and controls, light studio finish. */
+:root { color-scheme: light; }
+
+.minimal-root, .minimal-root button, .minimal-root select, .minimal-root input, .minimal-root a { font-family: var(--f-ui); }
+.minimal-root { color: var(--ink); text-shadow: none; }
+
+/* Floating surfaces */
+.minimal-root :is(.minimal-brand, .minimal-controls, .minimal-bottom, .minimal-pop, .minimal-focus-field, .minimal-restore, .minimal-toast, .zads-compass-tape) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.minimal-root .minimal-pop { background: var(--raise); }
+
+/* Controls */
+.minimal-root :is(.minimal-btn, .minimal-select, .minimal-ff-seconds) {
+  color: var(--ink); background: var(--raise);
+  border: 1px solid var(--edge); box-shadow: none; text-shadow: none;
+}
+.minimal-root .minimal-btn:hover:not(.minimal-btn-launch) { background: var(--hull); border-color: var(--accent); }
+.minimal-root .minimal-btn.active { color: var(--accent); background: var(--raise); border-color: var(--accent); }
+.minimal-root .minimal-btn-launch,
+.minimal-root .minimal-btn-launch:hover,
+.minimal-root .minimal-btn-launch.active { color: var(--raise); background: var(--ink); border-color: var(--ink); }
+
+/* Type */
+.minimal-root .minimal-zads { font-family: SpaceXFont, var(--f-display); color: var(--ink); }
+.minimal-root .minimal-title { font-family: var(--f-display); font-stretch: 112%; color: var(--ink); }
+.minimal-root :is(.minimal-value, .minimal-time, .minimal-shortcut kbd) { font-family: var(--f-num); font-variant-numeric: tabular-nums; color: var(--ink); text-shadow: none; }
+.minimal-root :is(.minimal-label, .minimal-unit, .minimal-sub, .minimal-fuel-tons, .minimal-focus-label, .minimal-pop-title, .minimal-status, .minimal-phase, .minimal-badge) { color: var(--soft); text-shadow: none; }
+.minimal-root .minimal-badge { border-color: var(--line); background: var(--wash); }
+.minimal-root .minimal-badge-warn { color: var(--warn); }
+
+/* Telemetry: fuel, trajectory arc, milestones */
+.minimal-root .minimal-fuel-bar { background: var(--line); }
+.minimal-root .minimal-fuel-fill { background: var(--accent); box-shadow: none; }
+.minimal-root .minimal-arc-track { stroke: var(--edge); }
+.minimal-root .minimal-arc-progress { stroke: var(--accent); filter: none; }
+.minimal-root .minimal-arc-dot { fill: var(--accent); filter: none; }
+.minimal-root .minimal-milestone { color: var(--soft); }
+.minimal-root .minimal-milestone.lit { color: var(--accent); text-shadow: none; }
+.minimal-root .minimal-milestone.lit::before { background: var(--accent); box-shadow: none; }
+
+/* The engine view is drawn in light strokes, so it sits on an ink disc. */
+.minimal-root .minimal-basal-canvas { background: var(--deep); border-radius: 50%; }
+
+.minimal-root .zads-compass-tick { color: var(--soft); }
+.minimal-root .zads-compass-tick::before { background: var(--edge); }
+.minimal-root :is(.zads-compass-readout, .zads-compass-tick.is-cardinal) { color: var(--ink); text-shadow: none; }
+.minimal-root .zads-compass-tick.is-north { color: var(--warn); }
+.minimal-root .zads-compass-lubber { background: var(--accent); }
