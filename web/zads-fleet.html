@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ZADS · Vehicle Control</title>
+<script>try{document.documentElement.dataset.theme=localStorage.getItem('zads.theme.v1')==='dark'?'dark':'light'}catch{}</script>
+<link rel="stylesheet" href="z2-theme.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:1280px;margin:0 auto;padding:0 clamp(14px,3vw,32px) 60px}
+#picker{grid-column:1/-1}
+.stage{min-width:0}
+#visual{height:clamp(400px,62svh,720px);background:var(--surface);border-radius:var(--r);overflow:hidden;position:relative}
+#visual[data-mode=engines]{height:auto;min-height:260px}
+.work{min-width:0}
+#tabs{position:sticky;top:0;z-index:2;background:var(--mist)}
+#panel{padding-top:16px}
+@media(min-width:900px){
+  main{grid-template-columns:minmax(0,11fr) minmax(0,9fr);column-gap:40px}
+  .stage{position:sticky;top:12px;align-self:start}
+  #visual{height:calc(100svh - 300px);min-height:440px}
+}
+.pad{padding:24px}
+.gl{width:100%;height:100%;display:block;touch-action:pan-y;cursor:grab}
+.bp{display:block;width:100%;height:100%;font:11px system-ui,sans-serif;fill:var(--soft)}
+.bp .pt{cursor:pointer;fill:var(--hull);stroke:var(--ink);stroke-width:.8;stroke-linejoin:round}
+.bp .pt.on{stroke-width:2}
+.bp .pt.on path:not(.lead){fill:var(--edge)}
+.bp .pt path.dash{fill:none;stroke-dasharray:3 3;stroke:var(--soft)}
+.bp .lead{fill:none;stroke:var(--edge);stroke-width:1}
+.bp text{stroke:none;fill:var(--ink);font-size:11px}
+.bp text.dim{fill:var(--soft);font-size:10px}
+.bp .man{fill:none;stroke:var(--ink);stroke-width:1}
+.bp .cg,.bp .man,.bp .lead{pointer-events:none}
+.bp .cg{fill:none;stroke:var(--ink);stroke-width:1}
+.bays{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;padding:16px}
+.bay{display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px;border:1px solid transparent;border-radius:var(--r)}
+.bay[aria-pressed=true]{border-color:var(--edge)}
+.bay svg{width:100%;max-width:260px}
+.bay circle{stroke:var(--ink);stroke-width:1;vector-effect:non-scaling-stroke}
+.bay .hullc{fill:var(--hull);stroke:var(--edge)}
+.bay .gim{fill:var(--ink)}
+.bay .fix{fill:none}
+.key{padding:0 16px 14px}
+#views{margin-bottom:10px}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));translate:-50% 0;width:max-content;max-width:92vw;padding:10px 18px;border-radius:20px;background:var(--raise);box-shadow:var(--shadow);font-size:13px;opacity:0;pointer-events:none;transition:opacity .3s;z-index:5}
+#toast.on{opacity:1}
+</style>
+</head>
+<body>
+<header class="z-top"></header>
+<main>
+  <nav id="picker" class="z-tabs" role="tablist" aria-label="Vehicle"></nav>
+  <section class="stage" aria-label="Vehicle drawing and figures">
+    <div id="views" class="z-tabs" role="tablist" aria-label="View">
+      <button type="button" role="tab" data-view="profile">Profile</button>
+      <button type="button" role="tab" data-view="engines">Engine bays</button>
+      <button type="button" role="tab" data-view="3d">3D</button>
+    </div>
+    <div id="visual"><p class="soft pad">Loading vehicle data…</p></div>
+    <div id="figures"></div>
+  </section>
+  <section class="work" aria-label="Workbench">
+    <div id="tabs" class="z-tabs" role="tablist" aria-label="Level"></div>
+    <div id="panel"></div>
+  </section>
+</main>
+<input id="import" type="file" accept=".json,application/json" hidden>
+<div id="toast" role="status"></div>
+<script type="module">
+const fail = (error) => {
+  console.error(error);
+  const el = document.getElementById('visual');
+  el.innerHTML = '<p class="warn pad"></p>';
+  el.firstChild.textContent = `Could not start: ${error.message}. Serve the repo root (npm run serve), not the file itself.`;
+};
+import('./z2-theme.js').then((t) => t.mountShell(document.querySelector('.z-top'), 'zads-fleet.html')).catch(fail);
+import('./zads-fleet.js').then((m) => m.boot()).catch(fail);
+</script>
+</body>
+</html>

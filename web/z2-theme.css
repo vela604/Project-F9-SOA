@@ -1,0 +1,61 @@
+/* ZADS Z2 shared theme. Tokens come from web/index.html; see web/Z2_SYSTEM.md. */
+:root{
+  --mist:#dce1e8;--surface:#eef1f5;--raise:#fff;--ink:#14171c;--soft:#626b78;
+  --line:#14171c1f;--edge:#14171c40;--wash:#14171c0a;--hull:#f7f9fb;--warn:#8c3b2a;
+  --shadow:0 2px 10px #14171c14;--r:14px;color-scheme:light;
+}
+:root[data-theme=dark]{
+  --mist:#0f1216;--surface:#161a20;--raise:#1d222a;--ink:#e6e9ee;--soft:#929baa;
+  --line:#e6e9ee1c;--edge:#e6e9ee45;--wash:#e6e9ee0c;--hull:#222833;--warn:#e19a88;
+  --shadow:0 2px 14px #0006;color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html{background:var(--mist);color:var(--ink);font:14px/1.55 system-ui,sans-serif}
+a,button{color:inherit;font:inherit;text-decoration:none;background:none;border:0;cursor:pointer}
+:focus-visible{outline:1px solid var(--ink);outline-offset:3px}
+h1,h2,h3{font-weight:300;letter-spacing:-.01em;line-height:1.3}
+h2{font-size:22px}
+h3{font-size:15px;font-weight:500;margin:26px 0 8px}
+.soft{color:var(--soft);font-size:12px}
+.warn{color:var(--warn)}
+.num{font-variant-numeric:tabular-nums}
+
+/* top bar */
+.z-top{display:flex;align-items:center;flex-wrap:wrap;gap:4px 28px;padding:calc(10px + env(safe-area-inset-top,0px)) clamp(14px,3vw,32px) 6px;border-bottom:1px solid var(--line)}
+.z-mark{font:26px/1 SpaceXFont,system-ui,sans-serif;letter-spacing:.04em;padding:8px 0}
+.z-nav{display:flex;justify-content:space-between;gap:10px;font-size:13px;overflow-x:auto;scrollbar-width:none;order:3;width:100%}
+.z-nav a,.z-tabs button{padding:9px 0;color:var(--soft);white-space:nowrap;border-bottom:1px solid transparent}
+.z-nav a[aria-current],.z-tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--ink)}
+.z-theme{margin-left:auto;padding:8px 0;color:var(--soft);font-size:12px}
+@media(min-width:760px){.z-nav{order:0;width:auto;gap:22px;font-size:14px}}
+
+/* controls */
+.z-tabs{display:flex;gap:22px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--line)}
+.z-btn{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:6px 15px;border:1px solid var(--edge);border-radius:20px;font-size:13px}
+.z-btn:hover{background:var(--wash)}
+.z-btn.solid{background:var(--ink);border-color:var(--ink);color:var(--mist)}
+.z-btn:disabled{opacity:.4;cursor:default}
+.z-row{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.z-field{display:grid;grid-template-columns:1fr minmax(120px,46%);align-items:center;gap:12px;padding:7px 0;border-top:1px solid var(--line)}
+.z-field label{font-size:13px;overflow-wrap:anywhere}
+.z-field label small{display:block;color:var(--soft);font-size:11px}
+input,select,textarea{width:100%;min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:9px;background:var(--raise);color:var(--ink);font:16px/1.3 system-ui,sans-serif}
+@media(min-width:760px){input,select,textarea{font-size:13px}}
+input:focus,select:focus,textarea:focus{border-color:var(--ink);outline:0}
+
+/* data */
+.z-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+.z-table th{font-weight:400;font-size:11px;color:var(--soft);text-align:right;padding:4px 0 4px 10px}
+.z-table td{border-top:1px solid var(--line);padding:8px 0 8px 10px;text-align:right;vertical-align:top}
+.z-table th:first-child,.z-table td:first-child{text-align:left;padding-left:0}
+.z-scroll{overflow-x:auto}
+.z-kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:12px 18px;margin:14px 0}
+.z-kv dt{font-size:11px;color:var(--soft)}
+.z-kv dd{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.z-list button{display:grid;grid-template-columns:1fr auto;gap:2px 12px;width:100%;text-align:left;padding:10px 0;border-top:1px solid var(--line)}
+.z-list button[aria-pressed=true]{box-shadow:inset 2px 0 var(--ink);padding-left:10px}
+.z-bar{grid-column:1/-1;height:2px;background:var(--line)}
+.z-bar i{display:block;height:2px;background:var(--ink)}
+details{border-top:1px solid var(--line)}
+summary{padding:10px 0;cursor:pointer;font-size:13px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
