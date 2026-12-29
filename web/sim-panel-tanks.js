@@ -3,6 +3,9 @@ import { el, slider } from '../src/ui/panels/dom.js';
 import { designFills } from './sim-honest.js';
 
 const tonnes = (kg) => `${(kg / 1000).toLocaleString('en-US', { maximumFractionDigits: 1 })} t`;
+const STAGES = Object.freeze({ s1: 'Stage 1', s2: 'Stage 2', core: 'Centre core', 'sl-b': 'Left booster', 'sr-b': 'Right booster' });
+const stageName = (stage) => STAGES[stage] ?? String(stage);
+const fluidOf = (id) => (/lox/i.test(id) ? 'LOX' : /rp/i.test(id) ? 'RP-1' : /ch4|methane/i.test(id) ? 'CH4' : id);
 
 export const tankGaugePanel = {
   id: 'fueling',
@@ -30,17 +33,23 @@ export const tankGaugePanel = {
     const dry = total('Dry mass');
     container.append(totals);
 
-    const master = slider(container, {
-      label: 'Master load', min: 0, max: 100, step: 1, value: 100, unit: '%',
-      // 100 % is each tank's design full load, which leaves its ullage space.
-      onInput: (value) => guard(() => {
-        const design = designFills(controller);
-        for (const tank of controller.getTanksSummary()) {
-          controller.setTankFuel(tank.id, (value / 100) * (design.get(tank.id) ?? 1));
-        }
-      }),
+    // 100 % is each tank's design full load, which leaves its ullage space.
+    const loadAll = (value) => guard(() => {
+      const design = designFills(controller);
+      for (const tank of controller.getTanksSummary()) {
+        controller.setTankFuel(tank.id, (value / 100) * (design.get(tank.id) ?? 1));
+      }
     });
-    container.append(master.wrap);
+    const master = slider(container, {
+      label: 'Load all tanks', min: 0, max: 100, step: 1, value: 100, unit: '%', onInput: loadAll,
+    });
+    const presets = el(container, 'div', { class: 'tank-presets' });
+    for (const [label, value] of [['Empty', 0], ['Quarter', 25], ['Half', 50], ['Full', 100]]) {
+      const chip = el(container, 'button', { class: 'ui-button ui-small', type: 'button', text: label });
+      chip.addEventListener('click', () => { master.set(value); loadAll(value); refresh(); });
+      presets.append(chip);
+    }
+    container.append(master.wrap, presets);
 
     const rack = el(container, 'div', { class: 'tank-rack' });
     container.append(rack);
@@ -52,20 +61,27 @@ export const tankGaugePanel = {
     function rebuild(tanks) {
       const design = designFills(controller);
       rack.replaceChildren();
+      let stage = null;
       gauges = tanks.map((tank) => {
+        if (tank.stage !== stage) {
+          stage = tank.stage;
+          rack.append(el(container, 'h4', { class: 'tank-stage', text: stageName(stage) }));
+        }
+        const fluid = fluidOf(tank.id);
         const card = el(container, 'div', { class: 'tank' });
-        const vessel = el(container, 'div', { class: 'tank-vessel', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': `${tank.id} fill` });
+        const vessel = el(container, 'div', { class: 'tank-vessel', role: 'meter', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-label': `${fluid}, ${stageName(tank.stage)} fill` });
         const fill = el(container, 'i', { class: 'tank-fill' });
         const percent = el(container, 'b', { class: 'tank-pct' });
         vessel.append(fill, percent);
         const control = slider(container, {
-          label: `${tank.id} · ${tank.stage}`, min: 0, max: 100, step: 1,
+          label: fluid, min: 0, max: 100, step: 1,
           value: Math.round(fillOf(tank, design) * 100), unit: '%',
           onInput: (value) => guard(() => controller.setTankFuel(tank.id, (value / 100) * (design.get(tank.id) ?? 1))),
         });
         const detail = el(container, 'div', { class: 'ui-tank-detail' });
         const side = el(container, 'div', { class: 'tank-side' });
         side.append(control.wrap, detail);
+        card.dataset.fluid = fluid;
         card.append(vessel, side);
         rack.append(card);
         return { id: tank.id, vessel, fill, percent, control, detail };
@@ -94,7 +110,7 @@ export const tankGaugePanel = {
         gauge.vessel.setAttribute('aria-valuenow', String(pct));
         gauge.vessel.classList.toggle('low', pct <= 10);
         if (document.activeElement !== gauge.control.input) gauge.control.set(pct);
-        gauge.detail.textContent = `RP-1 ${tonnes(tank.fuelMass)} · LOX ${tonnes(tank.oxidizerMass)}`;
+        gauge.detail.textContent = tonnes(tank.fuelMass + tank.oxidizerMass);
       }
     }
 

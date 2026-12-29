@@ -86,13 +86,24 @@
 .cr-vthr-fill{position:absolute;left:13px;right:13px;bottom:0;border-radius:4px;background:#ffb04d}
 .cr-vthr-thumb{position:absolute;left:-4px;right:-4px;height:12px;border-radius:4px;background:linear-gradient(#fff,#b9c3d5);box-shadow:0 2px 6px #0007}
 
-.cr-fins-body{flex-direction:column;align-items:stretch;gap:3px;width:176px}
-.cr-fin-row{display:grid;grid-template-columns:1fr auto;align-items:center}
-.cr-fin-row input{grid-column:1/-1}
-.cr-fin-name{font-size:10.5px;color:var(--soft)}
-.cr-fin-roll-row{display:flex;align-items:center;gap:4px}
-.cr-fin-roll-row .cr-deck-btn{min-height:28px;padding:0 7px}
-.cr-fin-roll-row .cr-deck-readout{margin-left:auto}
+/* grid fin aero pad; the stock sliders stay in the DOM and are driven by it */
+.cr-fins-body .cr-fin-row,.cr-fins-body .cr-fin-roll-row{display:none}
+.sim-finpad{width:122px;height:122px;border-radius:18px;background:var(--screen);box-shadow:inset 0 0 0 4px var(--hull),0 0 0 1px var(--edge);touch-action:none;cursor:crosshair;user-select:none}
+.sim-finpad svg{display:block;width:100%;height:100%;overflow:visible;transform:scale(.92);pointer-events:none}
+.sim-finpad .field{fill:#17233d;stroke:var(--screen-line);stroke-width:1}
+.sim-finpad .lattice{fill:none;stroke:#7fa0d81f;stroke-width:.8}
+.sim-finpad .cross{stroke:var(--screen-line);stroke-width:.8}
+.sim-finpad .hull{fill:none;stroke:#93a4c266;stroke-width:1;stroke-dasharray:2.5 2.5}
+.sim-finpad .fin-blade rect{fill:#2b3a59;stroke:#c3d0e8;stroke-width:1.2}
+.sim-finpad .fin-blade path{fill:none;stroke:#c3d0e88c;stroke-width:.7}
+.sim-finpad .vector{stroke:#ffb04d;stroke-width:2;stroke-linecap:round}
+.sim-finpad .knob circle{fill:#f4f7fd;stroke:#ffb04d;stroke-width:2.5}
+.sim-finpad .knob path{stroke:var(--screen);stroke-width:1.2}
+.sim-fin-side{width:118px;gap:5px}
+.sim-fin-readout>div{display:flex;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--soft)}
+.sim-fin-readout b{font:500 11px var(--f-num);color:var(--ink)}
+.sim-fin-side .cr-deck-btn{min-height:28px;padding:2px 4px;white-space:nowrap}
+#ui .sim-fin-deploy[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
 
 .cr-rcs-pad{display:grid;grid-template-columns:repeat(3,38px);grid-auto-rows:32px;gap:4px}
 .cr-rcs-btn{border:1px solid var(--edge);border-radius:8px;background:var(--raise);font:500 10px var(--f-num)!important;box-shadow:0 2px 0 var(--line);touch-action:none}
@@ -147,3 +158,64 @@
 .ack-log{list-style:none;padding:0}
 .ack-log li{display:flex;justify-content:space-between;gap:8px;padding:4px 0;border-bottom:1px solid var(--line);font-size:11px}
 .ack-log li.rejected{color:var(--warn)}
+
+/* popover polish: shared controls */
+.sim-pop input[type=range]{appearance:none;-webkit-appearance:none;height:24px}
+.sim-pop input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--line)}
+.sim-pop input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:var(--raise);border:4px solid var(--accent);box-shadow:0 1px 4px #1b2f5c4d}
+.sim-pop input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--line)}
+.sim-pop input[type=range]::-moz-range-thumb{width:8px;height:8px;border-radius:50%;background:var(--raise);border:4px solid var(--accent)}
+.sim-pop select,.sim-pop input[type=number]{min-height:32px;padding:4px 9px;font-size:12.5px}
+.sim-pop .sim-replaced{display:none}
+
+/* propellant */
+.tank-presets{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.tank-rack{gap:7px}
+.tank-stage{font:600 11px var(--f-display);color:var(--deep);padding-top:8px;border-top:1px solid var(--line)}
+.tank{--fluid:#2456c9}
+.tank[data-fluid='LOX']{--fluid:#2f9fd6}
+.tank[data-fluid='RP-1']{--fluid:#c98a1e}
+.tank[data-fluid='CH4']{--fluid:#1f9c80}
+.tank .tank-vessel{width:40px;min-height:56px;border-radius:12px;background:repeating-linear-gradient(to top,transparent 0 24.5%,var(--line) 24.5% 25%),var(--hull)}
+.tank .tank-fill{background:color-mix(in srgb,var(--fluid) 38%,transparent);border-top-color:var(--fluid)}
+.tank .tank-vessel.low .tank-fill{background:color-mix(in srgb,var(--warn) 30%,transparent);border-top-color:var(--warn)}
+.tank input[type=range]::-webkit-slider-thumb{border-color:var(--fluid)}
+
+/* weather */
+.sim-wind{display:flex;align-items:center;gap:14px}
+.sim-wind svg{width:108px;height:108px;flex:none;border-radius:50%;background:var(--screen)}
+.sim-wind .rim,.sim-wind .inner{fill:none;stroke:var(--screen-line)}
+.sim-wind .tick{stroke:#93a4c299;stroke-width:1}
+.sim-wind text{fill:var(--screen-soft);font:600 8px var(--f-ui);text-anchor:middle}
+.sim-wind .needle{fill:#ffb04d}
+.sim-wind.off .needle{fill:#93a4c2}
+.sim-wind-text{display:flex;flex-direction:column;gap:3px;font-size:11.5px;color:var(--soft)}
+.sim-wind-text b{font:500 22px var(--f-num);color:var(--ink)}
+.sim-wind-state{font-size:10.5px}
+
+/* camera */
+.sim-cams,.sim-pop .sim-camera .ui-section .ui-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.sim-cams .ui-button{padding-inline:4px}
+.sim-camera .ui-section{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.sim-camera .ui-section>:not(.ui-check){grid-column:1/-1}
+.sim-camera .ui-check{min-height:30px;padding:3px 9px;border:1px solid var(--line);border-radius:9px;cursor:pointer}
+.sim-camera .ui-check:has(input:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 9%,transparent)}
+
+/* sandbox */
+.sim-tabs{display:flex;gap:2px;padding:2px;border-radius:11px;background:var(--wash)}
+.sim-tabs button{flex:1;min-height:28px;border-radius:9px;font-size:11.5px;color:var(--soft);white-space:nowrap;padding:0 6px}
+.sim-tabs button[aria-selected=true]{background:var(--raise);color:var(--ink);box-shadow:0 1px 3px #1b2f5c26}
+.sim-sandbox .ui-section{border-top:0;padding-top:0}
+.sim-sandbox .ui-section-title{display:none}
+
+/* engine cluster */
+.sim-pop .eng-map{width:min(100%,200px)}
+.sim-pop .eng-map.triple{width:100%}
+.eng-skirt{stroke:var(--raise);stroke-width:6}
+.eng-map{filter:drop-shadow(0 3px 8px #1b2f5c4d)}
+.eng-tag{fill:#dbe6f7;font-family:var(--f-num);text-anchor:middle;pointer-events:none}
+.eng-fold summary{cursor:pointer;font-size:11.5px;color:var(--accent);padding:3px 0}
+
+/* flight deck: RCS labels on one line */
+.cr-rcs-pad{grid-template-columns:repeat(3,46px)}
+.cr-rcs-btn{white-space:nowrap}

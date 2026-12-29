@@ -211,12 +211,14 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
   });
 
   const quickChips = make(topbar, 'div', { class: 'cr-quick-chips' });
-  let orbitalOrbits = true;
-  let orbitalTrails = true;
+  let orbitalOrbits = Boolean(controller.renderEngine?.planetView?.orbitGroup?.visible ?? false);
+  let orbitalTrails = Boolean(controller.renderEngine?.planetView?.trailsEnabled ?? true);
   const orbitsChip = make(quickChips, 'button', {
-    class: 'cr-top-btn cr-chip', type: 'button', text: 'Orbits', title: 'Toggle orbital paths',
+    class: 'cr-top-btn cr-chip', type: 'button', text: 'Orbits', title: 'Toggle predicted trajectory & orbital paths',
     onClick: () => {
-      orbitalOrbits = !orbitalOrbits;
+      const pv = controller.renderEngine?.planetView;
+      const shown = pv ? Boolean(pv.orbitGroup?.visible) : orbitalOrbits;
+      orbitalOrbits = !shown;
       try { controller.setOrbitVisible?.(orbitalOrbits); } catch (error) { flash(`orbits failed: ${error.message}`); }
       dirty = true;
       flush();
@@ -1474,8 +1476,13 @@ export function mountControlRoom({ root, controller, registry, layoutManager, ca
     topPlayBtn.classList.toggle('active', !state.paused);
     scaleBtn.textContent = `⏱ ${state.timeScale}×`;
 
-    orbitsChip.classList.toggle('active', orbitalOrbits);
-    trailsChip.classList.toggle('active', orbitalTrails);
+    const pv = controller.renderEngine?.planetView;
+    const orbitsShown = pv ? Boolean(pv.orbitGroup?.visible) : orbitalOrbits;
+    const trailsShown = pv ? Boolean(pv.trailsEnabled) : orbitalTrails;
+    orbitalOrbits = orbitsShown;
+    orbitalTrails = trailsShown;
+    orbitsChip.classList.toggle('active', orbitsShown);
+    trailsChip.classList.toggle('active', trailsShown);
     hudChip.classList.toggle('active', hudClean);
     syncPadTimeUi();
 

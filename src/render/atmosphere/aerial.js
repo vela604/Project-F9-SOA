@@ -72,7 +72,14 @@ export function updateAtmosphereUniforms(U, {
 
 export function patchAtmosphere(mat, U, { rgba8Fallback = false } = {}) {
   if (!mat || typeof mat !== 'object' || mat.userData?.atmo) return false;
-  if (mat.transparent === true || mat.isPointsMaterial || mat.isLineMaterial) return false;
+  if (
+    mat.transparent === true
+    || mat.isPointsMaterial
+    || mat.isLineMaterial
+    || mat.isLineBasicMaterial
+    || mat.isLineDashedMaterial
+    || mat.userData?.noAtmo === true
+  ) return false;
   // ShaderMaterial uniforms are live objects: merging U would replace its own uSunDir, uUp and others.
   if (mat.isShaderMaterial) return false;
   const prev = mat.onBeforeCompile;

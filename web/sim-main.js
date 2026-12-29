@@ -15,6 +15,10 @@ import { mountControlRoom } from '../src/ui/dom-shell.js';
 import { loadLaunchHandoff, createControllerFromHandoff } from '../src/ui/fleet/mission-store.js';
 import { mountShell } from './z2-theme.js';
 import { enhanceChrome } from './sim-chrome.js';
+import { mountBubbles } from './sim-bubbles.js';
+import { mountPopovers } from './sim-popovers.js';
+import { mountFinPad } from './sim-finpad.js';
+import { polishPanel } from './sim-polish.js';
 import { createSimAudio } from './sim-audio.js';
 import { bindShortcuts } from './sim-shortcuts.js';
 import { engineClusterPanel } from './sim-panel-engines.js';
@@ -49,7 +53,7 @@ function buildRegistry() {
     [honestBodiesPanel.id, honestBodiesPanel],
   ]);
   const registry = createPanelRegistry();
-  for (const panel of DEFAULT_PANELS) registry.register(replacements.get(panel.id) ?? panel);
+  for (const panel of DEFAULT_PANELS) registry.register(replacements.get(panel.id) ?? polishPanel(panel));
   for (const panel of [engineClusterPanel, spectatorPanel, flightDataPanel]) registry.register(panel);
   return registry;
 }
@@ -124,6 +128,9 @@ async function boot() {
   const shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });
   mountHonestHud({ root, controller });
   const chrome = enhanceChrome({ root, controller, layout, shell });
+  mountBubbles({ root, controller, layout });
+  mountPopovers({ root, controller, registry, layout, shell });
+  mountFinPad({ root, controller });
   const audio = createSimAudio({ controller, engine, host: root.querySelector('.cr-transport'), flash: shell.flash });
   bindShortcuts({ root, controller, layout, shell, audio });
   if (handoffProblem) shell.flash(handoffProblem);

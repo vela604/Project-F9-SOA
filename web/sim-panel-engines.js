@@ -126,7 +126,9 @@ export const engineClusterPanel = {
       applyGimbal();
     }, 'ui-button ui-small'));
 
-    card.append(name, detail, throttleRow, actions, gimbal);
+    const fold = el(container, 'details', { class: 'eng-fold' });
+    fold.append(el(container, 'summary', { text: 'Gimbal trim' }), gimbal);
+    card.append(name, detail, throttleRow, actions, fold);
     container.append(card);
 
     function rebuild(engines) {
@@ -145,7 +147,10 @@ export const engineClusterPanel = {
         title.textContent = engine.id;
         const bell = svg(doc, 'circle', { class: 'eng-bell', r: radius });
         const plume = svg(doc, 'circle', { class: 'eng-fire', r: radius * 0.62 });
-        group.append(title, bell, plume);
+        // Short number from the engine id, so a disc can be matched to its name below.
+        const label = svg(doc, 'text', { class: 'eng-tag', y: radius * 0.3, 'font-size': radius * 0.85 });
+        label.textContent = /cent(re|er)|core-eng-c/i.test(engine.id) ? 'C' : String(Number(engine.id.match(/(\d+)$/)?.[1] ?? '') || '');
+        group.append(title, bell, plume, label);
         const pick = () => { selected = selected === engine.id ? null : engine.id; refresh(); };
         group.addEventListener('click', pick);
         group.addEventListener('keydown', (event) => {

@@ -474,7 +474,7 @@ export function createRenderEngine({
         vehicleHeightM,
         sunE: frameOptionsRecord.sunE,
       });
-      planetView.update(sim, body, origin, cameraRig.distance);
+      planetView.update(sim, body, origin, cameraRig.distance, { camera, theta });
       renderFrame();
       return getStats();
     }
@@ -501,7 +501,7 @@ export function createRenderEngine({
     });
     scenery.update(sim, focusAnchor, origin, { dayFactor: skyState?.dayFactor });
     overlaysMgr.update({ sim, body, session, origin });
-    planetView.update(sim, body, origin, cameraRig.distance);
+    planetView.update(sim, body, origin, cameraRig.distance, { camera, theta });
     lastTimeS = timeS;
     if (volumetricFx) {
       volumetricFx.update({

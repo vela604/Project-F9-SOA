@@ -1,18 +1,19 @@
 /**
- * S17 planet view.
+ * S17 planet view + local-flight multi-body trails & predicted osculating trajectory.
  *
- * Owns the local/planet split and everything that only makes sense at orbital scale:
- *   - one osculating orbit line per body (sampled from `orbit-math.js` and pushed through the
- *     floating origin),
- *   - focus-body markers (apoapsis, periapsis, atmosphere entry/exit, ground impact),
- *   - bounded ECI history trails sampled during live flight and fast-forward,
- *   - a distance-scaled velocity arrow.
+ * Owns the local/planet split and renders:
+ * - predicted two-body gravitational osculating trajectory per body (dashed camera-facing ribbon +
+ *   Line fallback; solved against local oblate WGS84 surface radius & Earth-fixed ToF in local view),
+ * - focus-body markers (apoapsis, periapsis, atmosphere entry/exit, ground impact) in planet view,
+ * - bounded multi-body flight trails (solid camera-facing ribbon + Line fallback; Earth-fixed in
+ *   local view with live tip attachment and distinct per-body colors after separation; ECI in planet view),
+ * - a distance-scaled velocity arrow in planet view.
  *
- * Like the rest of the render layer it is read-only over `sim.state` and receives the Three.js
- * namespace by injection (zero top-level `three` import).
+ * Read-only over `sim.state`; receives Three.js by injection (zero top-level `three` import).
  */
 
 import { EARTH } from '../config/constants.js';
+import { earthRotationAngle, ecefToEci, eciToEcef } from '../frames/frames.js';
 import * as quat from '../math/quat.js';
 import { VIEW_MODES } from './cameras.js';
 import { computeOsculatingOrbit, sampleOsculatingOrbit } from './orbit-math.js';
@@ -23,11 +24,18 @@ const ORBIT_SAMPLES = 360;
 const MARKER_RADIUS = 1;
 
 const TWO_PI = Math.PI * 2;
-const LOCAL_ARC_SAMPLES = 180;
-const LOCAL_TRAIL_MIN_MOVE_M = 15;
+const LOCAL_ARC_SAMPLES = 160;
+const LOCAL_TRAIL_MIN_MOVE_M = 8;
 const LOCAL_TRAIL_TICK_MIN_MOVE_M = 1.5;
-const LOCAL_TRAIL_EVERY_TICKS = 24;
+const LOCAL_TRAIL_EVERY_TICKS = 16;
 const TRAIL_RESET_JUMP_M = 100000;
+
+const RIBBON_TRAIL_ANGULAR_W = 0.0023;
+const RIBBON_ORBIT_ANGULAR_W = 0.0020;
+const RIBBON_MIN_HALF_W_LOCAL = 0.14;
+const RIBBON_MIN_HALF_W_PLANET = 2500;
+const ORBIT_DASH_PITCH_RAD = 0.018;
+const ORBIT_DASH_DUTY = 0.58;
 
 const COLOR_FOCUS = 0x38d9a9;
 const COLOR_BLIP_FOCUS = 0x35d6ff;
@@ -59,15 +67,44 @@ const MARKER_DEFS = Object.freeze([
 ]);
 
 const isFairing = (id) => /fairing/i.test(String(id));
+const clamp = (x, lo, hi) => (x < lo ? lo : (x > hi ? hi : x));
 
 function isValidViewMode(mode) {
   return VIEW_MODES.includes(mode);
 }
 
+// Exact WGS84 ellipsoid radius along the body's geocentric direction (< 1 m error everywhere).
+function localEarthSurfaceRadiusM(rEci) {
+  const r = Math.hypot(rEci[0], rEci[1], rEci[2]);
+  if (!(r > 1)) return EARTH.a;
+  const sinPhi = rEci[2] / r;
+  const cos2 = Math.max(0, 1 - sinPhi * sinPhi);
+  const a = EARTH.a;
+  const b = EARTH.b;
+  return (a * b) / Math.sqrt(b * b * cos2 + a * a * sinPhi * sinPhi);
+}
+
+function eccentricAnomalyFromTrue(nu, e) {
+  let E = 2 * Math.atan2(Math.sqrt(1 - e) * Math.sin(nu * 0.5), Math.sqrt(1 + e) * Math.cos(nu * 0.5));
+  if (E < 0) E += TWO_PI;
+  return E;
+}
+
+function rotateZ(out, v, angle) {
+  const c = Math.cos(angle);
+  const s = Math.sin(angle);
+  const x = v[0];
+  const y = v[1];
+  out[0] = c * x - s * y;
+  out[1] = s * x + c * y;
+  out[2] = v[2];
+  return out;
+}
+
 /**
  * @param {object} options
- * @param {object} options.THREE  injected Three.js namespace
- * @param {object} options.scene  Three.js scene
+ * @param {object} options.THREE injected Three.js namespace
+ * @param {object} options.scene Three.js scene
  * @param {number} [options.maxTrailPoints=400]
  * @param {number} [options.trailSampleEveryTicks=40]
  * @param {number} [options.trailMinMoveM=250]
@@ -95,6 +132,7 @@ export function createPlanetView({
   const orbitLines = new Map();
   const bodyColors = new Map();
   const lineMaterialByColor = new Map();
+  const ribbonMaterialByKey = new Map();
 
   const orbitGroup = new THREE.Group();
   orbitGroup.name = 'planet-orbit-lines';
@@ -109,7 +147,10 @@ export function createPlanetView({
   scene.add(orbitGroup, markerGroup, trailGroup, velocityGroup, bodyMarkerGroup);
 
   const _scratch = new Float64Array(3);
+  const _eciScratch = new Float64Array(3);
+  const _ecefScratch = new Float64Array(3);
   const _dir = new Float64Array(3);
+  const _camPos = new Float64Array(3);
 
   const markerMaterials = new Map();
   const markerGeometry = new THREE.SphereGeometry(MARKER_RADIUS, 8, 6);
@@ -124,18 +165,25 @@ export function createPlanetView({
     markers.set(def.key, mesh);
   }
 
-  const orbitMaterials = {
-    focus: new THREE.LineBasicMaterial({ color: COLOR_FOCUS }),
-    booster: new THREE.LineBasicMaterial({ color: COLOR_BOOSTER }),
-    fairing: new THREE.LineBasicMaterial({ color: COLOR_FAIRING }),
+  const makeLineMat = (hex) => {
+    const mat = new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: 0.95, depthWrite: false, fog: false });
+    if ('toneMapped' in mat) mat.toneMapped = false;
+    mat.userData = { ...(mat.userData ?? {}), noAtmo: true };
+    return mat;
   };
 
-  // Lightweight planet-view spacecraft blips: one glowing sphere per live body so orbital flight
+  const orbitMaterials = {
+    focus: makeLineMat(COLOR_FOCUS),
+    booster: makeLineMat(COLOR_BOOSTER),
+    fairing: makeLineMat(COLOR_FAIRING),
+  };
+
+  // Lightweight planet-view spacecraft blips: one glowing cone per live body so orbital flight
   // stays legible even when the heavy local vehicle meshes are culled.
   const bodyMarkerGeometry = typeof THREE.ConeGeometry === 'function'
     ? new THREE.ConeGeometry(0.6, 2.2, 16)
     : new THREE.SphereGeometry(1, 12, 8);
-  bodyMarkerGeometry.translate?.(0, 1.1, 0); // base sits on the vehicle, tip along the nose
+  bodyMarkerGeometry.translate?.(0, 1.1, 0);
   const _nose = [0, 0, 0];
   const bodyMarkerMaterials = {
     focus: new THREE.MeshBasicMaterial({ color: COLOR_BLIP_FOCUS }),
@@ -182,13 +230,141 @@ export function createPlanetView({
     return chosen;
   }
 
-  function materialForColor(hex) {
+  function lineMaterialForColor(hex) {
     let mat = lineMaterialByColor.get(hex);
     if (!mat) {
-      mat = new THREE.LineBasicMaterial({ color: hex });
+      mat = makeLineMat(hex);
       lineMaterialByColor.set(hex, mat);
     }
     return mat;
+  }
+
+  function ribbonMaterialFor(hex, opacity = 0.94) {
+    const key = `${hex}:${opacity}`;
+    let mat = ribbonMaterialByKey.get(key);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        color: hex,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        side: THREE.DoubleSide ?? 2,
+        fog: false,
+      });
+      if ('toneMapped' in mat) mat.toneMapped = false;
+      if (typeof mat.color?.multiplyScalar === 'function') mat.color.multiplyScalar(1.18);
+      mat.userData = { ...(mat.userData ?? {}), noAtmo: true };
+      ribbonMaterialByKey.set(key, mat);
+    }
+    return mat;
+  }
+
+  function createRibbonBuffer(maxSegments, material, name) {
+    const segCap = Math.max(16, maxSegments);
+    const geometry = new THREE.BufferGeometry();
+    const positions = new Float32Array(segCap * 6 * 3);
+    const attr = new THREE.Float32BufferAttribute(positions, 3);
+    geometry.setAttribute('position', attr);
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = name;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 12;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.visible = false;
+    return { mesh, geometry, positions, attr, segCap };
+  }
+
+  // Write camera-facing distance-scaled quads along a render-space polyline (solid or screen-dashed).
+  function updateRibbon(ribbon, linePositions, pointCount, camPos, {
+    dashed = false,
+    angularWidth = RIBBON_TRAIL_ANGULAR_W,
+    minHalfWidth = RIBBON_MIN_HALF_W_LOCAL,
+    visible = true,
+  } = {}) {
+    if (!visible || pointCount < 2) {
+      ribbon.mesh.visible = false;
+      return 0;
+    }
+    const maxSegs = pointCount - 1;
+    if (maxSegs > ribbon.segCap) {
+      ribbon.segCap = Math.max(maxSegs + 16, 400);
+      ribbon.positions = new Float32Array(ribbon.segCap * 6 * 3);
+      ribbon.attr = new THREE.Float32BufferAttribute(ribbon.positions, 3);
+      ribbon.geometry.setAttribute('position', ribbon.attr);
+    }
+    const out = ribbon.positions;
+    const cx = camPos[0];
+    const cy = camPos[1];
+    const cz = camPos[2];
+    let vCount = 0;
+    let cumPhase = 0;
+
+    for (let i = 0; i < maxSegs; i += 1) {
+      const i0 = i * 3;
+      const i1 = i0 + 3;
+      const x0 = linePositions[i0];
+      const y0 = linePositions[i0 + 1];
+      const z0 = linePositions[i0 + 2];
+      const x1 = linePositions[i1];
+      const y1 = linePositions[i1 + 1];
+      const z1 = linePositions[i1 + 2];
+      const tx = x1 - x0;
+      const ty = y1 - y0;
+      const tz = z1 - z0;
+      const segLen = Math.hypot(tx, ty, tz);
+      if (!(segLen > 1e-4)) continue;
+
+      const mx = 0.5 * (x0 + x1);
+      const my = 0.5 * (y0 + y1);
+      const mz = 0.5 * (z0 + z1);
+      const vx = cx - mx;
+      const vy = cy - my;
+      const vz = cz - mz;
+      const dist = Math.hypot(vx, vy, vz);
+      if (!(dist > 1e-3)) continue;
+
+      if (dashed) {
+        const ds = segLen / Math.max(1, dist * ORBIT_DASH_PITCH_RAD);
+        const midPhase = cumPhase + 0.5 * ds;
+        cumPhase += ds;
+        if ((midPhase % 1) > ORBIT_DASH_DUTY) continue;
+      }
+
+      let sx = ty * vz - tz * vy;
+      let sy = tz * vx - tx * vz;
+      let sz = tx * vy - ty * vx;
+      let sl = Math.hypot(sx, sy, sz);
+      if (sl < 1e-6) {
+        sx = -ty;
+        sy = tx;
+        sz = 0;
+        sl = Math.hypot(sx, sy, sz);
+        if (sl < 1e-6) { sx = 1; sy = 0; sz = 0; sl = 1; }
+      }
+      const hw = Math.max(minHalfWidth, dist * angularWidth);
+      const inv = hw / sl;
+      sx *= inv;
+      sy *= inv;
+      sz *= inv;
+
+      const o = vCount * 3;
+      // Tri 1: (p0 - s), (p0 + s), (p1 + s)
+      out[o] = x0 - sx; out[o + 1] = y0 - sy; out[o + 2] = z0 - sz;
+      out[o + 3] = x0 + sx; out[o + 4] = y0 + sy; out[o + 5] = z0 + sz;
+      out[o + 6] = x1 + sx; out[o + 7] = y1 + sy; out[o + 8] = z1 + sz;
+      // Tri 2: (p0 - s), (p1 + s), (p1 - s)
+      out[o + 9] = x0 - sx; out[o + 10] = y0 - sy; out[o + 11] = z0 - sz;
+      out[o + 12] = x1 + sx; out[o + 13] = y1 + sy; out[o + 14] = z1 + sz;
+      out[o + 15] = x1 - sx; out[o + 16] = y1 - sy; out[o + 17] = z1 - sz;
+      vCount += 6;
+    }
+
+    ribbon.attr.needsUpdate = true;
+    ribbon.attr.count = vCount;
+    ribbon.geometry.setDrawRange?.(0, vCount);
+    ribbon.mesh.visible = vCount > 0;
+    return vCount;
   }
 
   function applyVisibility() {
@@ -199,7 +375,9 @@ export function createPlanetView({
     bodyMarkerGroup.visible = viewMode === 'planet';
     velocityGroup.visible = viewMode === 'planet' && Boolean(velocityArrow);
     for (const entry of trails.values()) {
-      entry.line.visible = trailsEnabled && entry.samples.length >= 2;
+      const hasTrail = trailsEnabled && entry.samples.length >= 2;
+      entry.line.visible = hasTrail;
+      entry.ribbon.mesh.visible = hasTrail;
     }
   }
   applyVisibility();
@@ -236,56 +414,101 @@ export function createPlanetView({
     line.name = `orbit-${bodyId}`;
     line.frustumCulled = false;
     line.visible = false;
-    orbitGroup.add(line);
-    entry = { line, geometry, positions, attr, capacity };
+    const ribbon = createRibbonBuffer(capacity, ribbonMaterialFor(COLOR_FOCUS, 0.88), `orbit-ribbon-${bodyId}`);
+    orbitGroup.add(line, ribbon.mesh);
+    entry = { line, ribbon, geometry, positions, attr, capacity };
     orbitLines.set(bodyId, entry);
     return entry;
   }
 
-  function sampleLocalPredictedArc(elements) {
-    // Sub-orbital local view: sample dense forward pure-gravity osculating arc from current
-    // position to predicted ground impact (ignoring air drag), instead of wasting vertices
-    // inside Earth's interior.
-    if (
-      viewMode === 'local'
-      && elements.kind === 'elliptic'
-      && elements.rp < EARTH.a
-      && elements.groundIntersections
-      && elements.eciAtTrueAnomaly
-    ) {
-      const nuAsc = Math.abs(elements.groundIntersections.ascending.nu);
-      const nuDesc = TWO_PI - nuAsc;
+  function sampleLocalPredictedArc(elements, body) {
+    if (viewMode !== 'local') {
+      return sampleOsculatingOrbit(elements, {
+        samples: orbitSamples,
+        maxRadiusM: Math.max(elements.ra !== Infinity ? elements.ra * 1.2 : 0, 8e7),
+      });
+    }
+    if (!body?.r || body.constraint?.type === 'pad-hold') return { points: [] };
+
+    const rSurface = localEarthSurfaceRadiusM(body.r);
+    if (elements.kind === 'elliptic' && elements.a > 0 && elements.e < 1 && elements.basis) {
+      const { a, e, p, basis } = elements;
+      const { P, Q } = basis;
+      const b = a * Math.sqrt(Math.max(0, 1 - e * e));
       const nuNow = ((elements.trueAnomalyRad % TWO_PI) + TWO_PI) % TWO_PI;
-      if (nuNow >= nuDesc - 1e-6) return { points: [] };
-      const span = nuDesc - nuNow;
-      // Skip tiny degenerate pad-rest micro-arcs (< 0.001 rad ~ 6 km chord at apoapsis <= pad).
-      if (elements.ra - EARTH.a < 25 || span < 1e-5) return { points: [] };
-      const points = [];
+      const E0 = eccentricAnomalyFromTrue(nuNow, e);
+      const M0 = E0 - e * Math.sin(E0);
+      const nMean = Math.sqrt(elements.mu / (a * a * a));
+
+      if (elements.rp < rSurface) {
+        // Sub-orbital pure-gravity predicted arc (ignoring air drag) from current state to
+        // predicted surface impact at the exact local oblate WGS84 radius, rotated by -omega*dt
+        // into the Earth-fixed local scene so vertical/ballistic arcs align with the pad & ocean.
+        if (elements.ra - rSurface < 12) return { points: [] };
+        const cosNuGnd = (p / rSurface - 1) / e;
+        if (!(Math.abs(cosNuGnd) <= 1)) return { points: [] };
+        const nuAsc = Math.acos(clamp(cosNuGnd, -1, 1));
+        const nuDesc = TWO_PI - nuAsc;
+        const EEnd = eccentricAnomalyFromTrue(nuDesc, e);
+        if (EEnd <= E0 + 1e-7) return { points: [] };
+
+        const steps = Math.min(LOCAL_ARC_SAMPLES, orbitSamples);
+        const points = [];
+        for (let i = 0; i <= steps; i += 1) {
+          const E = E0 + ((EEnd - E0) * i) / steps;
+          const x = a * (Math.cos(E) - e);
+          const y = b * Math.sin(E);
+          _eciScratch[0] = x * P[0] + y * Q[0];
+          _eciScratch[1] = x * P[1] + y * Q[1];
+          _eciScratch[2] = x * P[2] + y * Q[2];
+          const dt = ((E - e * Math.sin(E)) - M0) / nMean;
+          const pt = new Float64Array(3);
+          rotateZ(pt, _eciScratch, -EARTH.omega * dt);
+          points.push(pt);
+        }
+        return { points };
+      }
+
+      // Already orbital in local view: forward pure-gravity conic arc around Earth.
       const steps = Math.min(LOCAL_ARC_SAMPLES, orbitSamples);
+      const points = [];
       for (let i = 0; i <= steps; i += 1) {
-        const nu = nuNow + (span * i) / steps;
-        points.push(elements.eciAtTrueAnomaly(nu));
+        const E = E0 + (TWO_PI * i) / steps;
+        const x = a * (Math.cos(E) - e);
+        const y = b * Math.sin(E);
+        points.push(Float64Array.of(
+          x * P[0] + y * Q[0],
+          x * P[1] + y * Q[1],
+          x * P[2] + y * Q[2],
+        ));
       }
       return { points };
     }
+
     return sampleOsculatingOrbit(elements, {
       samples: orbitSamples,
       maxRadiusM: Math.max(elements.ra !== Infinity ? elements.ra * 1.2 : 0, 8e7),
     });
   }
 
-  function updateOrbitLine(bodyId, focusId, elements, origin, body = null) {
+  function updateOrbitLine(bodyId, focusId, elements, origin, body = null, camPos = _camPos) {
     const entry = ensureOrbitLine(bodyId, focusId);
-    entry.line.material = viewMode === 'local'
-      ? materialForColor(colorForBody(bodyId, body))
-      : orbitMaterials[roleFor(bodyId, focusId)];
+    const role = roleFor(bodyId, focusId);
+    const hex = viewMode === 'local'
+      ? colorForBody(bodyId, body)
+      : (role === 'focus' ? COLOR_FOCUS : (role === 'fairing' ? COLOR_FAIRING : COLOR_BOOSTER));
+    entry.line.material = viewMode === 'local' ? lineMaterialForColor(hex) : orbitMaterials[role];
+    entry.ribbon.mesh.material = ribbonMaterialFor(hex, viewMode === 'local' ? 0.9 : 0.85);
+
     if (!elements?.valid || elements.kind === 'radial') {
       entry.line.visible = false;
+      entry.ribbon.mesh.visible = false;
       return 0;
     }
-    const { points } = sampleLocalPredictedArc(elements);
+    const { points } = sampleLocalPredictedArc(elements, body);
     if (points.length < 2) {
       entry.line.visible = false;
+      entry.ribbon.mesh.visible = false;
       return 0;
     }
     if (points.length > entry.capacity) {
@@ -305,6 +528,12 @@ export function createPlanetView({
     entry.geometry.setDrawRange?.(0, points.length);
     entry.geometry.computeBoundingSphere?.();
     entry.line.visible = true;
+    updateRibbon(entry.ribbon, entry.positions, points.length, camPos, {
+      dashed: viewMode === 'local',
+      angularWidth: RIBBON_ORBIT_ANGULAR_W,
+      minHalfWidth: viewMode === 'planet' ? RIBBON_MIN_HALF_W_PLANET : RIBBON_MIN_HALF_W_LOCAL,
+      visible: true,
+    });
     return points.length;
   }
 
@@ -365,80 +594,126 @@ export function createPlanetView({
   function ensureTrail(bodyId, body = null) {
     let entry = trails.get(bodyId);
     if (entry) return entry;
-    const capacity = Math.max(maxTrailPoints, 400);
+    const capacity = Math.max(maxTrailPoints + 2, 402);
     const geometry = new THREE.BufferGeometry();
     const positions = new Float32Array(capacity * 3);
     const attr = new THREE.Float32BufferAttribute(positions, 3);
     geometry.setAttribute('position', attr);
-    const mat = materialForColor(colorForBody(bodyId, body));
-    const line = new THREE.Line(geometry, mat);
+    const hex = colorForBody(bodyId, body);
+    const line = new THREE.Line(geometry, lineMaterialForColor(hex));
     line.name = `trail-${bodyId}`;
     line.frustumCulled = false;
     line.visible = false;
-    trailGroup.add(line);
-    entry = { samples: [], lastTick: null, lastPos: null, line, geometry, positions, attr, capacity };
+    const ribbon = createRibbonBuffer(capacity, ribbonMaterialFor(hex, 0.95), `trail-ribbon-${bodyId}`);
+    trailGroup.add(line, ribbon.mesh);
+    entry = { samples: [], ecefSamples: [], lastTick: null, lastPos: null, line, ribbon, geometry, positions, attr, capacity };
     trails.set(bodyId, entry);
     return entry;
   }
 
-  /** Append one bounded ECI sample per body if the tick/move threshold is met. */
+  /** Append one bounded dual-frame (ECI + ECEF) sample per body if the tick/move threshold is met. */
   function recordSample(sim) {
     if (!sim?.state?.bodies) return { bodies: 0, samples: 0 };
     const tick = Number.isFinite(sim.state.tick) ? sim.state.tick : 0;
+    const theta = earthRotationAngle(tick, sim.state.theta0 ?? 0);
     let appended = 0;
     for (const body of sim.state.bodies.values()) {
       const entry = ensureTrail(body.id, body);
-      // Reset stale trail cleanly on scenario rewind or teleport jump.
       if (entry.lastTick !== null && tick < entry.lastTick) {
         entry.samples.length = 0;
+        entry.ecefSamples.length = 0;
         entry.lastTick = null;
       }
-      const last = entry.samples[entry.samples.length - 1] ?? null;
-      const moved = last
-        ? Math.hypot(body.r[0] - last[0], body.r[1] - last[1], body.r[2] - last[2])
+      eciToEcef(_ecefScratch, body.r, theta);
+      const lastEci = entry.samples[entry.samples.length - 1] ?? null;
+      const lastEcef = entry.ecefSamples[entry.ecefSamples.length - 1] ?? null;
+      const movedEci = lastEci
+        ? Math.hypot(body.r[0] - lastEci[0], body.r[1] - lastEci[1], body.r[2] - lastEci[2])
         : Infinity;
-      if (last && moved > TRAIL_RESET_JUMP_M && tick - (entry.lastTick ?? 0) <= 2) {
+      const movedEcef = lastEcef
+        ? Math.hypot(_ecefScratch[0] - lastEcef[0], _ecefScratch[1] - lastEcef[1], _ecefScratch[2] - lastEcef[2])
+        : Infinity;
+
+      if (lastEci && movedEci > TRAIL_RESET_JUMP_M && tick - (entry.lastTick ?? 0) <= 2) {
         entry.samples.length = 0;
-      } else if (last) {
+        entry.ecefSamples.length = 0;
+      } else if (lastEci) {
         if (viewMode === 'local') {
-          const tickDue = tick - (entry.lastTick ?? 0) >= LOCAL_TRAIL_EVERY_TICKS && moved >= LOCAL_TRAIL_TICK_MIN_MOVE_M;
-          if (moved < LOCAL_TRAIL_MIN_MOVE_M && !tickDue) continue;
+          const tickDue = tick - (entry.lastTick ?? 0) >= LOCAL_TRAIL_EVERY_TICKS && movedEcef >= LOCAL_TRAIL_TICK_MIN_MOVE_M;
+          if (movedEcef < LOCAL_TRAIL_MIN_MOVE_M && !tickDue) continue;
         } else {
-          if (tick - (entry.lastTick ?? 0) < trailSampleEveryTicks && moved < trailMinMoveM) continue;
+          if (tick - (entry.lastTick ?? 0) < trailSampleEveryTicks && movedEci < trailMinMoveM) continue;
         }
       }
       entry.samples.push(Float64Array.from(body.r));
+      entry.ecefSamples.push(Float64Array.from(_ecefScratch));
       entry.lastTick = tick;
-      if (entry.samples.length > maxTrailPoints) entry.samples.splice(0, entry.samples.length - maxTrailPoints);
+      if (entry.samples.length > maxTrailPoints) {
+        const drop = entry.samples.length - maxTrailPoints;
+        entry.samples.splice(0, drop);
+        entry.ecefSamples.splice(0, drop);
+      }
       appended += 1;
     }
     return { bodies: sim.state.bodies.size, samples: appended };
   }
 
-  function updateTrail(bodyId, origin, body = null) {
+  function updateTrail(bodyId, origin, body = null, thetaNow = 0, camPos = _camPos) {
     const entry = ensureTrail(bodyId, body);
-    if (entry.samples.length < 2) {
+    const baseCount = entry.samples.length;
+    if (baseCount === 0) {
       entry.line.visible = false;
+      entry.ribbon.mesh.visible = false;
       return 0;
     }
-    const count = entry.samples.length;
+    const useLocalEcef = viewMode === 'local' && entry.ecefSamples.length === baseCount;
+    // Append live current position so the trail meets the vehicle seamlessly with zero gap.
+    let appendTip = false;
+    if (body?.r) {
+      const last = useLocalEcef
+        ? ecefToEci(_eciScratch, entry.ecefSamples[baseCount - 1], thetaNow)
+        : entry.samples[baseCount - 1];
+      const tipGap = Math.hypot(body.r[0] - last[0], body.r[1] - last[1], body.r[2] - last[2]);
+      appendTip = tipGap > 0.4;
+    }
+    const count = baseCount + (appendTip ? 1 : 0);
+    if (count < 2) {
+      entry.line.visible = false;
+      entry.ribbon.mesh.visible = false;
+      return 0;
+    }
     if (count > entry.capacity) {
-      entry.capacity = Math.max(count + 4, 400);
+      entry.capacity = Math.max(count + 4, 402);
       entry.positions = new Float32Array(entry.capacity * 3);
       entry.attr = new THREE.Float32BufferAttribute(entry.positions, 3);
       entry.geometry.setAttribute('position', entry.attr);
     }
-    for (let i = 0; i < count; i += 1) {
-      origin.eciToRenderPos(_scratch, entry.samples[i]);
+    for (let i = 0; i < baseCount; i += 1) {
+      const srcEci = useLocalEcef
+        ? ecefToEci(_eciScratch, entry.ecefSamples[i], thetaNow)
+        : entry.samples[i];
+      origin.eciToRenderPos(_scratch, srcEci);
       entry.positions[i * 3] = _scratch[0];
       entry.positions[i * 3 + 1] = _scratch[1];
       entry.positions[i * 3 + 2] = _scratch[2];
+    }
+    if (appendTip) {
+      origin.eciToRenderPos(_scratch, body.r);
+      entry.positions[baseCount * 3] = _scratch[0];
+      entry.positions[baseCount * 3 + 1] = _scratch[1];
+      entry.positions[baseCount * 3 + 2] = _scratch[2];
     }
     entry.attr.needsUpdate = true;
     entry.attr.count = count;
     entry.geometry.setDrawRange?.(0, count);
     entry.geometry.computeBoundingSphere?.();
     entry.line.visible = trailsEnabled;
+    updateRibbon(entry.ribbon, entry.positions, count, camPos, {
+      dashed: false,
+      angularWidth: RIBBON_TRAIL_ANGULAR_W,
+      minHalfWidth: viewMode === 'planet' ? RIBBON_MIN_HALF_W_PLANET : RIBBON_MIN_HALF_W_LOCAL,
+      visible: trailsEnabled,
+    });
     return count;
   }
 
@@ -466,13 +741,31 @@ export function createPlanetView({
    * Refresh orbit lines, markers, trails and the velocity arrow.
    * @param {object} sim
    * @param {object} focusBody
-   * @param {object} origin       floating origin
+   * @param {object} origin floating origin
    * @param {number} [cameraDistance=0]
    * @param {object} [options]
-   * @param {boolean} [options.record=true]  append a trail sample too (the live-sync path)
+   * @param {boolean} [options.record=true] append a trail sample too (the live-sync path)
+   * @param {object} [options.camera] Three.js camera for screen-space ribbon facing
+   * @param {number} [options.theta] current Earth rotation angle [rad]
    */
   function update(sim, focusBody, origin, cameraDistance = 0, options = {}) {
     if (!sim?.state?.bodies || !origin) return getStats();
+    const tick = Number.isFinite(sim.state.tick) ? sim.state.tick : 0;
+    const thetaNow = Number.isFinite(options.theta)
+      ? options.theta
+      : earthRotationAngle(tick, sim.state.theta0 ?? 0);
+    const cam = options.camera?.position;
+    if (cam && Number.isFinite(cam.x) && Number.isFinite(cam.y) && Number.isFinite(cam.z)) {
+      _camPos[0] = cam.x;
+      _camPos[1] = cam.y;
+      _camPos[2] = cam.z;
+    } else {
+      const d = Number.isFinite(cameraDistance) && cameraDistance > 1 ? cameraDistance : 100;
+      _camPos[0] = 0;
+      _camPos[1] = 0;
+      _camPos[2] = d;
+    }
+
     if (options.record !== false) recordSample(sim);
     const focusId = focusBody?.id ?? null;
     const computeAll = viewMode === 'planet' || showOrbitInLocal || localOrbitOverride;
@@ -483,7 +776,7 @@ export function createPlanetView({
       if (!computeAll && !isFocus) continue;
       const elements = computeOsculatingOrbit(body.r, body.v);
       orbitsByBody.set(body.id, elements);
-      updateOrbitLine(body.id, focusId, elements, origin, body);
+      updateOrbitLine(body.id, focusId, elements, origin, body, _camPos);
       if (elements.valid) orbitKinds += 1;
     }
 
@@ -493,6 +786,8 @@ export function createPlanetView({
       const entry = orbitLines.get(bodyId);
       entry.line.parent?.remove?.(entry.line);
       entry.line.geometry?.dispose?.();
+      entry.ribbon.mesh.parent?.remove?.(entry.ribbon.mesh);
+      entry.ribbon.geometry?.dispose?.();
       orbitLines.delete(bodyId);
       orbitsByBody.delete(bodyId);
     }
@@ -505,10 +800,12 @@ export function createPlanetView({
         const entry = trails.get(bodyId);
         entry.line.parent?.remove?.(entry.line);
         entry.line.geometry?.dispose?.();
+        entry.ribbon.mesh.parent?.remove?.(entry.ribbon.mesh);
+        entry.ribbon.geometry?.dispose?.();
         trails.delete(bodyId);
         continue;
       }
-      updateTrail(bodyId, origin, sim.state.bodies.get(bodyId) ?? null);
+      updateTrail(bodyId, origin, sim.state.bodies.get(bodyId) ?? null, thetaNow, _camPos);
     }
     updateVelocity(focusBody, origin, cameraDistance);
     return getStats();
@@ -517,9 +814,11 @@ export function createPlanetView({
   function clearTrails() {
     for (const entry of trails.values()) {
       entry.samples.length = 0;
+      entry.ecefSamples.length = 0;
       entry.lastTick = null;
       entry.lastPos = null;
       entry.line.visible = false;
+      entry.ribbon.mesh.visible = false;
     }
     return trails.size;
   }
@@ -549,14 +848,22 @@ export function createPlanetView({
   }
 
   function dispose() {
-    for (const entry of orbitLines.values()) entry.geometry.dispose?.();
-    for (const entry of trails.values()) entry.geometry.dispose?.();
+    for (const entry of orbitLines.values()) {
+      entry.geometry.dispose?.();
+      entry.ribbon.geometry.dispose?.();
+    }
+    for (const entry of trails.values()) {
+      entry.geometry.dispose?.();
+      entry.ribbon.geometry.dispose?.();
+    }
     for (const group of [orbitGroup, markerGroup, trailGroup, velocityGroup, bodyMarkerGroup]) scene.remove?.(group);
     markerGeometry.dispose?.();
     for (const material of markerMaterials.values()) material.dispose?.();
     for (const material of Object.values(orbitMaterials)) material.dispose?.();
     for (const material of lineMaterialByColor.values()) material.dispose?.();
+    for (const material of ribbonMaterialByKey.values()) material.dispose?.();
     lineMaterialByColor.clear();
+    ribbonMaterialByKey.clear();
     bodyColors.clear();
     for (const group of [bodyMarkerGroup]) group.clear?.();
     bodyMarkerGeometry.dispose?.();

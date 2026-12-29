@@ -1,23 +1,101 @@
-// Presentation layer over the control-room shell: clean labels, extra panel toggles, paused
-// banner, layout measurements and first-view ergonomics. It never talks to the simulation.
+// Presentation layer over the control-room shell: the compact top bar, clean labels, paused
+// banner, layout measurements and first-view ergonomics. It never talks to the
+// simulation.
 
 const LEADING_GLYPH = /^(?:\p{Extended_Pictographic}|[▶⏩⏱⏸↺⏹✓⚠ⓘ☀])\uFE0F?\s*/u;
 const LABEL_SELECTOR = [
-  '.cr-top-play', '.cr-top-reset', '.cr-ff-open', '.cr-top-scale', '.cr-padtime-btn', '.cr-ptoggle',
+  '.cr-top-play', '.cr-top-reset', '.cr-ff-open', '.cr-top-scale', '.cr-padtime-btn',
   '.cr-timebar-head b', '.cr-time-presets button', '.cr-ignite-btn', '.cr-cut-btn', '.cr-clamp-btn',
   '.cr-ff-head b', '.cr-ff-continue', '.cr-ff-complete-title', '.cr-rail-pro',
 ].join(',');
-const TOGGLE_NAMES = Object.freeze({
-  'command-deck': 'Command', fueling: 'Propellant', environment: 'Weather', graphs: 'Graphs',
-  bodies: 'Bodies', timeline: 'Log', time: 'Time', 'camera-view': 'Camera', glossary: 'Glossary',
-});
-const EXTRA_TOGGLES = Object.freeze([
-  ['engine-cluster', 'Engines'],
-  ['spectator', 'Viewpoints'],
-  ['telemetry', 'Readouts'],
-  ['flight-data', 'Data'],
-  ['cheat', 'Sandbox'],
-]);
+function make(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) node.textContent = text;
+  if (tag === 'button') node.type = 'button';
+  return node;
+}
+
+/**
+ * One bar instead of four rows. The site header becomes a menu behind the wordmark; on phones the
+ * primary actions stay up top, the rest scroll in one row and the panels sit behind one button.
+ */
+function compactBar({ root, layout }) {
+  const q = (selector) => root.querySelector(selector);
+  const bar = q('.cr-topbar');
+  const siteHeader = document.querySelector('.z-top');
+
+  const brand = make('button', 'sim-brand');
+  brand.setAttribute('aria-label', 'ZADS site menu');
+  brand.setAttribute('aria-expanded', 'false');
+  const mark = siteHeader?.querySelector('.z-mark');
+  if (mark) {
+    const copy = mark.cloneNode(true);
+    copy.removeAttribute('href');
+    const holder = make('span', 'sim-brand-mark');
+    holder.append(...copy.childNodes);
+    brand.append(holder);
+  } else brand.textContent = 'ZADS';
+  bar.prepend(brand);
+
+  const panelsButton = make('button', 'cr-top-btn sim-panels-btn');
+  panelsButton.setAttribute('aria-label', 'Panels');
+  panelsButton.title = 'Panels';
+  panelsButton.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="6" height="6" rx="1.5"/><rect x="9" y="1" width="6" height="6" rx="1.5"/><rect x="1" y="9" width="6" height="6" rx="1.5"/><rect x="9" y="9" width="6" height="6" rx="1.5"/></svg>';
+  panelsButton.setAttribute('aria-expanded', 'false');
+  bar.append(panelsButton);
+
+  const setOpen = (button, className, open) => {
+    document.body.classList.toggle(className, open);
+    button.setAttribute('aria-expanded', String(open));
+  };
+  const closeMenus = () => {
+    setOpen(brand, 'sim-nav-open', false);
+    setOpen(panelsButton, 'sim-panels-open', false);
+  };
+  const toggle = (button, className) => {
+    const open = !document.body.classList.contains(className);
+    closeMenus();
+    setOpen(button, className, open);
+  };
+  brand.addEventListener('click', () => toggle(brand, 'sim-nav-open'));
+  panelsButton.addEventListener('click', () => toggle(panelsButton, 'sim-panels-open'));
+  document.addEventListener('pointerdown', (event) => {
+    if (event.target.closest?.('.z-top, .sim-brand, .sim-panels-btn, .cr-panel-toggles')) return;
+    closeMenus();
+  });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeMenus(); });
+  q('.cr-panel-toggles').addEventListener('click', () => setOpen(panelsButton, 'sim-panels-open', false));
+  document.body.classList.add('sim-merged');
+
+  // Phones: Start and time scale join the first band; view chips and pad time join the scroll row.
+  const transport = q('.cr-transport');
+  const play = q('.cr-top-play');
+  const scale = q('.cr-top-scale');
+  const chips = q('.cr-quick-chips');
+  const padTime = q('.cr-padtime-btn');
+  const chipsNext = chips.nextSibling;
+  const padNext = padTime.nextSibling;
+  let phone = null;
+  const place = () => {
+    const next = layout.mode === 'phone';
+    if (next === phone) return;
+    phone = next;
+    closeMenus();
+    if (phone) {
+      bar.insertBefore(play, panelsButton);
+      bar.insertBefore(scale, panelsButton);
+      transport.append(padTime, chips);
+    } else {
+      transport.prepend(play);
+      transport.insertBefore(scale, q('.cr-ff-open').nextSibling);
+      bar.insertBefore(chips, chipsNext);
+      bar.insertBefore(padTime, padNext);
+    }
+  };
+  layout.subscribe(place);
+  place();
+}
 
 export function enhanceChrome({ root, controller, layout, shell }) {
   const stage = root.parentElement;
@@ -26,37 +104,10 @@ export function enhanceChrome({ root, controller, layout, shell }) {
   function cleanLabels() {
     for (const node of root.querySelectorAll(LABEL_SELECTOR)) {
       const text = node.textContent;
-      const next = node.classList.contains('cr-ptoggle') && TOGGLE_NAMES[node.dataset.panel]
-        ? TOGGLE_NAMES[node.dataset.panel]
-        : text.replace(LEADING_GLYPH, '');
+      const next = text.replace(LEADING_GLYPH, '');
       if (next !== text) node.textContent = next;
     }
   }
-
-  const strip = q('.cr-panel-toggles');
-  const extraButtons = [];
-  for (const [id, name] of EXTRA_TOGGLES) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'cr-top-btn cr-ptoggle';
-    button.dataset.panel = id;
-    button.textContent = name;
-    button.addEventListener('click', () => {
-      if (layout.mode === 'phone') layout.setActiveSheet(layout.activeSheet === id ? null : id);
-      else layout.toggleVisible(id);
-    });
-    strip.append(button);
-    extraButtons.push({ button, id });
-  }
-  const syncExtras = () => {
-    for (const { button, id } of extraButtons) {
-      const on = layout.mode === 'phone' ? layout.activeSheet === id : Boolean(layout.get(id)?.visible);
-      button.classList.toggle('active', on);
-      button.setAttribute('aria-pressed', String(on));
-    }
-  };
-  layout.subscribe(syncExtras);
-  syncExtras();
 
   // The shell's rail list omits one camera the rig supports.
   const railCamera = q('.cr-right-rail select');
@@ -64,67 +115,21 @@ export function enhanceChrome({ root, controller, layout, shell }) {
     railCamera.append(new Option('ground-tracking', 'ground-tracking'));
   }
 
-  const banner = document.createElement('div');
-  banner.className = 'sim-paused';
+  const banner = make('div', 'sim-paused');
   banner.setAttribute('role', 'status');
   root.append(banner);
   const syncPaused = () => {
     const state = controller.getUiState();
     const text = state.crashed
       ? 'Vehicle lost · press Reset to fly again'
-      : 'Paused · commands queue until you press Space';
+      : layout.mode === 'phone' ? 'Paused · commands queue until Start' : 'Paused · commands queue until you press Space';
     if (banner.textContent !== text) banner.textContent = text;
     banner.hidden = !(state.paused || state.crashed) || state.fastForwarding;
   };
   controller.subscribe(syncPaused);
   syncPaused();
 
-  // A panel that just opened is brought into view inside its dock.
-  let openPanels = new Set();
-  layout.subscribe(() => {
-    const now = new Set(layout.list().filter((panel) => panel.visible).map((panel) => panel.id));
-    const opened = [...now].filter((id) => !openPanels.has(id));
-    openPanels = now;
-    if (opened.length !== 1 || layout.mode === 'phone') return;
-    requestAnimationFrame(() => {
-      q(`.cr-panel[data-panel="${opened[0]}"]`)?.scrollIntoView({ block: 'nearest' });
-    });
-  });
-
-  // On phones the view chips join the transport row, which saves a line of the bar.
-  const chips = q('.cr-quick-chips');
-  const chipsHome = chips.nextSibling;
-  const placeChips = () => {
-    const transport = q('.cr-transport');
-    if (layout.mode === 'phone') {
-      if (chips.parentNode !== transport) transport.append(chips);
-    } else if (chips.parentNode === transport) {
-      q('.cr-topbar').insertBefore(chips, chipsHome);
-    }
-  };
-  layout.subscribe(placeChips);
-  placeChips();
-
-  // Compass and notices sit in the middle of whatever the docks leave free.
-  const centre = () => {
-    const bounds = root.getBoundingClientRect();
-    const edge = (selector, side, fallback) => {
-      const node = q(selector);
-      const open = node && node.childElementCount > 0 && node.offsetWidth > 0;
-      return open ? node.getBoundingClientRect()[side] - bounds.left : fallback;
-    };
-    const from = edge('.cr-dock.left', 'right', edge('.cr-tele-hud', 'right', 0));
-    const to = edge('.cr-dock.right', 'left', bounds.width);
-    const free = to - from > 280 && layout.mode !== 'phone';
-    if (free) stage.style.setProperty('--mid', `${(from + to) / 2}px`);
-    else stage.style.removeProperty('--mid');
-  };
-  const centreSoon = () => requestAnimationFrame(centre);
-  layout.subscribe(centreSoon);
-  root.addEventListener('click', centreSoon);
-  window.addEventListener('resize', centreSoon);
-  root.addEventListener('transitionend', centreSoon);
-  centreSoon();
+  compactBar({ root, layout });
 
   // Docks are positioned from the measured bar and flight deck so nothing overlaps.
   const measure = () => {
