@@ -50,8 +50,8 @@ const BODY_TRAIL_PALETTE = Object.freeze([
   0x69db7c, // side booster R (bright emerald)
   0xa5b4fc, // fairing A (soft lavender)
   0xfacc15, // fairing B / payload (solar gold)
-  0x38bdf8, // upper stage (sky blue)
-  0xc084fc, // extra body (violet)
+  0xc084fc, // upper stage (violet, well apart from the stack's cyan)
+  0x38bdf8, // extra body (sky blue)
 ]);
 const COLOR_APOAPSIS = 0x4dabf7;
 const COLOR_PERIAPSIS = 0x51cf66;
@@ -259,11 +259,17 @@ export function createPlanetView({
     return mat;
   }
 
+  // Float32BufferAttribute COPIES the array it is given, so per-frame vertex writes must go into the
+  // attribute's own array. Writing into the source array left every trail and orbit vertex at zero.
+  function dynamicPositions(length) {
+    const attr = new THREE.Float32BufferAttribute(new Float32Array(length), 3);
+    return { attr, positions: attr.array };
+  }
+
   function createRibbonBuffer(maxSegments, material, name) {
     const segCap = Math.max(16, maxSegments);
     const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array(segCap * 6 * 3);
-    const attr = new THREE.Float32BufferAttribute(positions, 3);
+    const { attr, positions } = dynamicPositions(segCap * 6 * 3);
     geometry.setAttribute('position', attr);
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name;
@@ -289,8 +295,7 @@ export function createPlanetView({
     const maxSegs = pointCount - 1;
     if (maxSegs > ribbon.segCap) {
       ribbon.segCap = Math.max(maxSegs + 16, 400);
-      ribbon.positions = new Float32Array(ribbon.segCap * 6 * 3);
-      ribbon.attr = new THREE.Float32BufferAttribute(ribbon.positions, 3);
+      Object.assign(ribbon, dynamicPositions(ribbon.segCap * 6 * 3));
       ribbon.geometry.setAttribute('position', ribbon.attr);
     }
     const out = ribbon.positions;
@@ -306,9 +311,9 @@ export function createPlanetView({
       const x0 = linePositions[i0];
       const y0 = linePositions[i0 + 1];
       const z0 = linePositions[i0 + 2];
-      const x1 = linePositions[i1];
-      const y1 = linePositions[i1 + 1];
-      const z1 = linePositions[i1 + 2];
+      let x1 = linePositions[i1];
+      let y1 = linePositions[i1 + 1];
+      let z1 = linePositions[i1 + 2];
       const tx = x1 - x0;
       const ty = y1 - y0;
       const tz = z1 - z0;
@@ -328,7 +333,14 @@ export function createPlanetView({
         const ds = segLen / Math.max(1, dist * ORBIT_DASH_PITCH_RAD);
         const midPhase = cumPhase + 0.5 * ds;
         cumPhase += ds;
-        if ((midPhase % 1) > ORBIT_DASH_DUTY) continue;
+        if (ds >= 1) {
+          // A segment longer than one dash period draws its leading dash instead of being
+          // kept or dropped whole, which left random holes near the vehicle.
+          const cut = Math.max(ORBIT_DASH_DUTY / ds, 0.35);
+          x1 = x0 + tx * cut;
+          y1 = y0 + ty * cut;
+          z1 = z0 + tz * cut;
+        } else if ((midPhase % 1) > ORBIT_DASH_DUTY) continue;
       }
 
       let sx = ty * vz - tz * vy;
@@ -342,21 +354,25 @@ export function createPlanetView({
         sl = Math.hypot(sx, sy, sz);
         if (sl < 1e-6) { sx = 1; sy = 0; sz = 0; sl = 1; }
       }
-      const hw = Math.max(minHalfWidth, dist * angularWidth);
-      const inv = hw / sl;
-      sx *= inv;
-      sy *= inv;
-      sz *= inv;
+      // Width follows the distance of each end, so long segments stay a constant size on screen.
+      const hw0 = Math.max(minHalfWidth, Math.hypot(cx - x0, cy - y0, cz - z0) * angularWidth) / sl;
+      const hw1 = Math.max(minHalfWidth, Math.hypot(cx - x1, cy - y1, cz - z1) * angularWidth) / sl;
+      const ax = sx * hw0;
+      const ay = sy * hw0;
+      const az = sz * hw0;
+      const bx = sx * hw1;
+      const by = sy * hw1;
+      const bz = sz * hw1;
 
       const o = vCount * 3;
-      // Tri 1: (p0 - s), (p0 + s), (p1 + s)
-      out[o] = x0 - sx; out[o + 1] = y0 - sy; out[o + 2] = z0 - sz;
-      out[o + 3] = x0 + sx; out[o + 4] = y0 + sy; out[o + 5] = z0 + sz;
-      out[o + 6] = x1 + sx; out[o + 7] = y1 + sy; out[o + 8] = z1 + sz;
-      // Tri 2: (p0 - s), (p1 + s), (p1 - s)
-      out[o + 9] = x0 - sx; out[o + 10] = y0 - sy; out[o + 11] = z0 - sz;
-      out[o + 12] = x1 + sx; out[o + 13] = y1 + sy; out[o + 14] = z1 + sz;
-      out[o + 15] = x1 - sx; out[o + 16] = y1 - sy; out[o + 17] = z1 - sz;
+      // Tri 1: (p0 - a), (p0 + a), (p1 + b)
+      out[o] = x0 - ax; out[o + 1] = y0 - ay; out[o + 2] = z0 - az;
+      out[o + 3] = x0 + ax; out[o + 4] = y0 + ay; out[o + 5] = z0 + az;
+      out[o + 6] = x1 + bx; out[o + 7] = y1 + by; out[o + 8] = z1 + bz;
+      // Tri 2: (p0 - a), (p1 + b), (p1 - b)
+      out[o + 9] = x0 - ax; out[o + 10] = y0 - ay; out[o + 11] = z0 - az;
+      out[o + 12] = x1 + bx; out[o + 13] = y1 + by; out[o + 14] = z1 + bz;
+      out[o + 15] = x1 - bx; out[o + 16] = y1 - by; out[o + 17] = z1 - bz;
       vCount += 6;
     }
 
@@ -407,8 +423,7 @@ export function createPlanetView({
     if (entry) return entry;
     const capacity = Math.max(orbitSamples + 4, 364);
     const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array(capacity * 3);
-    const attr = new THREE.Float32BufferAttribute(positions, 3);
+    const { attr, positions } = dynamicPositions(capacity * 3);
     geometry.setAttribute('position', attr);
     const line = new THREE.Line(geometry, orbitMaterials[roleFor(bodyId, focusId)]);
     line.name = `orbit-${bodyId}`;
@@ -455,7 +470,7 @@ export function createPlanetView({
         const steps = Math.min(LOCAL_ARC_SAMPLES, orbitSamples);
         const points = [];
         for (let i = 0; i <= steps; i += 1) {
-          const E = E0 + ((EEnd - E0) * i) / steps;
+          const E = E0 + (EEnd - E0) * (i / steps) ** 2; // dense near the vehicle
           const x = a * (Math.cos(E) - e);
           const y = b * Math.sin(E);
           _eciScratch[0] = x * P[0] + y * Q[0];
@@ -473,7 +488,7 @@ export function createPlanetView({
       const steps = Math.min(LOCAL_ARC_SAMPLES, orbitSamples);
       const points = [];
       for (let i = 0; i <= steps; i += 1) {
-        const E = E0 + (TWO_PI * i) / steps;
+        const E = E0 + TWO_PI * (i / steps) ** 2;
         const x = a * (Math.cos(E) - e);
         const y = b * Math.sin(E);
         points.push(Float64Array.of(
@@ -513,8 +528,7 @@ export function createPlanetView({
     }
     if (points.length > entry.capacity) {
       entry.capacity = Math.max(points.length + 4, 364);
-      entry.positions = new Float32Array(entry.capacity * 3);
-      entry.attr = new THREE.Float32BufferAttribute(entry.positions, 3);
+      Object.assign(entry, dynamicPositions(entry.capacity * 3));
       entry.geometry.setAttribute('position', entry.attr);
     }
     for (let i = 0; i < points.length; i += 1) {
@@ -528,12 +542,14 @@ export function createPlanetView({
     entry.geometry.setDrawRange?.(0, points.length);
     entry.geometry.computeBoundingSphere?.();
     entry.line.visible = true;
-    updateRibbon(entry.ribbon, entry.positions, points.length, camPos, {
+    const ribbonVertices = updateRibbon(entry.ribbon, entry.positions, points.length, camPos, {
       dashed: viewMode === 'local',
       angularWidth: RIBBON_ORBIT_ANGULAR_W,
       minHalfWidth: viewMode === 'planet' ? RIBBON_MIN_HALF_W_PLANET : RIBBON_MIN_HALF_W_LOCAL,
       visible: true,
     });
+    // In local view the solid 1 px fallback line would fill the gaps of the dashed ribbon.
+    if (viewMode === 'local' && ribbonVertices > 0) entry.geometry.setDrawRange?.(0, 0);
     return points.length;
   }
 
@@ -596,8 +612,7 @@ export function createPlanetView({
     if (entry) return entry;
     const capacity = Math.max(maxTrailPoints + 2, 402);
     const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array(capacity * 3);
-    const attr = new THREE.Float32BufferAttribute(positions, 3);
+    const { attr, positions } = dynamicPositions(capacity * 3);
     geometry.setAttribute('position', attr);
     const hex = colorForBody(bodyId, body);
     const line = new THREE.Line(geometry, lineMaterialForColor(hex));
@@ -649,9 +664,11 @@ export function createPlanetView({
       entry.ecefSamples.push(Float64Array.from(_ecefScratch));
       entry.lastTick = tick;
       if (entry.samples.length > maxTrailPoints) {
-        const drop = entry.samples.length - maxTrailPoints;
-        entry.samples.splice(0, drop);
-        entry.ecefSamples.splice(0, drop);
+        // Thin the older half rather than dropping it, so liftoff and separation points survive.
+        const half = entry.samples.length >> 1;
+        const keep = (_, i) => i >= half || i % 2 === 0;
+        entry.samples = entry.samples.filter(keep);
+        entry.ecefSamples = entry.ecefSamples.filter(keep);
       }
       appended += 1;
     }
@@ -684,8 +701,7 @@ export function createPlanetView({
     }
     if (count > entry.capacity) {
       entry.capacity = Math.max(count + 4, 402);
-      entry.positions = new Float32Array(entry.capacity * 3);
-      entry.attr = new THREE.Float32BufferAttribute(entry.positions, 3);
+      Object.assign(entry, dynamicPositions(entry.capacity * 3));
       entry.geometry.setAttribute('position', entry.attr);
     }
     for (let i = 0; i < baseCount; i += 1) {
@@ -766,6 +782,8 @@ export function createPlanetView({
       _camPos[2] = d;
     }
 
+    // A new vehicle starts the palette again, so its stack gets the primary colour.
+    if (bodyColors.size && ![...bodyColors.keys()].some((id) => sim.state.bodies.has(id))) bodyColors.clear();
     if (options.record !== false) recordSample(sim);
     const focusId = focusBody?.id ?? null;
     const computeAll = viewMode === 'planet' || showOrbitInLocal || localOrbitOverride;

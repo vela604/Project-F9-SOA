@@ -1,6 +1,8 @@
 // Ergonomics layered over three stock panels. Each decorator only rearranges or mirrors the
 // panel's own inputs, so every command still goes through the handlers the panel already has.
 
+import { designFills } from './sim-honest.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CAMERA_NAMES = Object.freeze({
   chase: 'Chase', orbit: 'Orbit', pad: 'Pad', onboard: 'Onboard', tracking: 'Tracking',
@@ -113,13 +115,27 @@ function sandbox(body) {
 
 const DECORATORS = Object.freeze({ environment: weather, 'camera-view': camera, cheat: sandbox });
 
+/** Sandbox fuel in design-full terms: 100 % is each tank's design load, as on the Propellant gauges. */
+function designFuelController(controller) {
+  const cheatFuel = (target) => {
+    if (typeof target !== 'number') return controller.cheatFuel(target);
+    const design = designFills(controller);
+    return controller.cheatFuel(Object.fromEntries(
+      controller.getTanksSummary().map((tank) => [tank.id, target * (design.get(tank.id) ?? 1)]),
+    ));
+  };
+  // Inherits every other member; defineProperty semantics also work on a frozen controller.
+  return Object.create(controller, { cheatFuel: { value: cheatFuel } });
+}
+
 export function polishPanel(spec) {
   const decorate = DECORATORS[spec.id];
   if (!decorate) return spec;
   return {
     ...spec,
     render(container, ctx) {
-      const refresh = spec.render(container, ctx);
+      const shown = spec.id === 'cheat' ? { ...ctx, controller: designFuelController(ctx.controller) } : ctx;
+      const refresh = spec.render(container, shown);
       const paint = decorate(container);
       if (!refresh && !paint) return undefined;
       return () => { refresh?.(); paint?.(); };

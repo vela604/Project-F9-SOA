@@ -129,6 +129,7 @@ export function mountFinPad({ root, controller }) {
     pitchInput.value = String(clamp(pitch));
     yawInput.value = String(clamp(yaw));
     pitchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    yawInput.dispatchEvent(new Event('input', { bubbles: true }));
     sync();
   }
   /** Lets the stock handlers spring the fins back when AUTO-STABLE is on. */
@@ -137,6 +138,9 @@ export function mountFinPad({ root, controller }) {
     yawInput.dispatchEvent(new Event('change', { bubbles: true }));
     sync();
   }
+
+  // Center also zeroes pitch and yaw; the stock handler on this button zeroes roll.
+  zero.addEventListener('click', () => { command(0, 0); release(); });
 
   const fromPointer = (event) => {
     const rect = art.getBoundingClientRect();
@@ -181,6 +185,6 @@ export function mountFinPad({ root, controller }) {
   });
   pad.addEventListener('keyup', (event) => { if (STEPS[event.key]) release(); });
 
-  setInterval(sync, SYNC_MS);
+  setInterval(() => { if (document.hidden) return; sync(); }, SYNC_MS);
   sync();
 }

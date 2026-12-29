@@ -135,7 +135,7 @@ export function mountBasesPage({ root, store, THREE = null, earthTextureUrl = nu
   appendEl(brand, 'span', { text: 'ZADS' });
 
   const pageLinks = appendEl(nav, 'div', { class: 'bases-page-links' });
-  appendEl(pageLinks, 'a', { href: 'sim-full.html', text: 'Flight Simulation' });
+  appendEl(pageLinks, 'a', { href: 'simulation.html', text: 'Flight Simulation' });
   appendEl(pageLinks, 'a', { href: 'fleet.html', text: 'Vehicle Control' });
   appendEl(pageLinks, 'a', {
     class: 'active', href: 'bases.html', 'aria-current': 'page', text: 'Ground Control',

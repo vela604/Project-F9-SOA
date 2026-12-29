@@ -171,7 +171,7 @@ export function mountMinimalShell({
   // Page navigation tucked neatly into the bottom of the View popover so the broadcast
   // overlay stays as clean as Guided Mission Pro.
   const navRow = appendEl(viewPop, 'div', { class: 'minimal-pop-row minimal-view-nav' });
-  appendEl(navRow, 'a', { class: 'minimal-btn minimal-link', href: 'sim-full.html', text: 'Control Room' });
+  appendEl(navRow, 'a', { class: 'minimal-btn minimal-link', href: 'simulation.html', text: 'Control Room' });
   appendEl(navRow, 'a', { class: 'minimal-btn minimal-link', href: 'fleet.html', text: 'Vehicle Control' });
   appendEl(navRow, 'a', { class: 'minimal-btn minimal-link', href: 'bases.html', text: 'Ground' });
 

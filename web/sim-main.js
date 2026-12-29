@@ -23,7 +23,7 @@ import { createSimAudio } from './sim-audio.js';
 import { bindShortcuts } from './sim-shortcuts.js';
 import { engineClusterPanel } from './sim-panel-engines.js';
 import { tankGaugePanel } from './sim-panel-tanks.js';
-import { stripChartPanel } from './sim-panel-graphs.js';
+import { honestHistory, stripChartPanel } from './sim-panel-graphs.js';
 import { spectatorPanel } from './sim-panel-spectator.js';
 import { flightDataPanel } from './sim-panel-flightdata.js';
 import { mountHonestHud, readoutsPanel } from './sim-telemetry.js';
@@ -124,9 +124,12 @@ async function boot() {
   layout.setActiveSheet(null);
   engine.setFocusBody(controller.session.activeBodyId ?? controller.getUiState().controlledBodyId);
   engine.sync(controller.sim, controller.session);
+  // Predicted trajectory on in local view; set before the shell mounts so its chip reads active.
+  controller.setOrbitVisible(true);
 
   const shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });
   mountHonestHud({ root, controller });
+  honestHistory(controller);
   const chrome = enhanceChrome({ root, controller, layout, shell });
   mountBubbles({ root, controller, layout });
   mountPopovers({ root, controller, registry, layout, shell });

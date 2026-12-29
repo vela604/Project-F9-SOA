@@ -101,6 +101,6 @@ export function mountBubbles({ root, controller, layout }) {
       if (engines.textContent !== engineText) engines.textContent = engineText;
     } catch { /* a readout must never stop the page */ }
   };
-  setInterval(refresh, REFRESH_MS);
+  setInterval(() => { if (document.hidden) return; refresh(); }, REFRESH_MS);
   refresh();
 }

@@ -3,7 +3,7 @@
  *
  * Fleet Catalog: custom parts, custom vehicles, payloads, missions, JSON export/import, and the
  * "Fly This" launch handoff. All data is cloned on read/write; nothing mutates the shipped
- * defaults. The launch handoff bundle is consumed by `web/sim-full.html?launch=1` via
+ * defaults. The launch handoff bundle is consumed by `web/simulation.html?launch=1` via
  * `createControllerFromHandoff`.
  */
 
@@ -333,7 +333,7 @@ export function createFleetStore({
     if (storage) storage.setItem(LAUNCH_HANDOFF_KEY, JSON.stringify(handoff));
     return Object.freeze({
       key: LAUNCH_HANDOFF_KEY,
-      url: 'sim-full.html?launch=1',
+      url: 'simulation.html?launch=1',
       handoff,
     });
   }

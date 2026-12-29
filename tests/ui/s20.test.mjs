@@ -448,7 +448,7 @@ test('S20 saveLaunchHandoff -> loadLaunchHandoff -> createControllerFromHandoff 
   // saveLaunchHandoff into in-memory storage
   const result = storeWithStorage.saveLaunchHandoff('custom-mission');
   assert.equal(result.key, LAUNCH_HANDOFF_KEY);
-  assert.equal(result.url, 'sim-full.html?launch=1');
+  assert.equal(result.url, 'simulation.html?launch=1');
   assert.ok(result.handoff);
   assert.equal(result.handoff.version, FLEET_VERSION);
   assert.equal(result.handoff.missionId, 'custom-mission');
@@ -554,7 +554,7 @@ test('S20 mountFleetPage attaches all 4 slides, nav buttons, and Fly This handle
   flyThisBtn.click();
   assert.ok(launched, 'onLaunch was called');
   assert.equal(launched.key, LAUNCH_HANDOFF_KEY);
-  assert.equal(launched.url, 'sim-full.html?launch=1');
+  assert.equal(launched.url, 'simulation.html?launch=1');
   assert.ok(launched.handoff, 'handoff returned');
 
   // Vehicles slide: default families tree + base/member cards

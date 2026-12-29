@@ -153,7 +153,7 @@ export function mountFleetPage({
   appendEl(brand, 'span', { text: 'ZADS' });
 
   const pageLinks = appendEl(nav, 'div', { class: 'fleet-page-links' });
-  appendEl(pageLinks, 'a', { href: 'sim-full.html', text: 'Flight Simulation' });
+  appendEl(pageLinks, 'a', { href: 'simulation.html', text: 'Flight Simulation' });
   appendEl(pageLinks, 'a', {
     class: 'active', href: 'fleet.html', 'aria-current': 'page', text: 'Vehicle Control',
   });

@@ -473,7 +473,7 @@ test('S21 governance: scenery injects THREE, never imports ui, and the minimal p
   const domShellSource = readFileSync(`${here}src/ui/dom-shell.js`, 'utf8');
   assert.ok(fleetSource.includes('sim-minimal.html'), 'fleet page links to the minimal page');
   assert.ok(domShellSource.includes('sim-minimal.html'), 'control room links to the minimal page');
-  assert.ok(shellSource.includes('sim-full.html') && shellSource.includes('fleet.html'), 'minimal shell links back to both apps');
+  assert.ok(shellSource.includes('simulation.html') && shellSource.includes('fleet.html'), 'minimal shell links back to both apps');
 
   // Scenery is read-only on sim.state: it only touches groups, never bodies.
   assert.ok(!/state\.bodies/.test(scenerySource), 'scenery must not touch sim.state.bodies');

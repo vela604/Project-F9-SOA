@@ -224,7 +224,7 @@ $('#view').onchange = (e) => {
 };
 $('main').addEventListener('click', (e) => {
   const id = e.target.dataset.undo;
-  if (id) { const [g, ...p] = id.split('.'); write(id, at(HW.HARDWARE_DEFAULTS[g], p)); const m = $('#note').textContent; hardware(); $('#note').textContent = m; }
+  if (id) { const [g, ...p] = id.split('.'); write(id, at(HW.HARDWARE_DEFAULTS[g], p)); const m = $('#note').textContent; render(); $('#note').textContent = m; }
   if (e.target.id === 'reset') {
     if (e.target.dataset.sure) { HW.resetHardwareOverrides(store); render(); $('#note').textContent = 'All hardware is back to shipped values.'; }
     else { e.target.dataset.sure = 1; e.target.textContent = 'Press again to reset everything'; }

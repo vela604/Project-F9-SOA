@@ -303,6 +303,7 @@ export function mountPopovers({ root, controller, registry, layout, shell }) {
   });
   window.addEventListener('resize', () => { for (const id of open.keys()) place(id); });
   setInterval(() => {
+    if (document.hidden) return;
     for (const item of open.values()) {
       try { item.refresh?.(); } catch { /* one panel must not stop the others */ }
     }

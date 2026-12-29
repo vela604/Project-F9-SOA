@@ -405,8 +405,8 @@ try {
     hi.style.left = `${hx}px`; hi.style.top = `${hy}px`;
     if (built !== cur) {
       built = cur;
-      const item = (d, extra) => `<g style="--d:${d}s"><path pathLength="1"/>${extra}<text></text></g>`;
-      anno.innerHTML = item(0, '') + [0.25, 0.45, 0.65].map((d) => item(d, '<circle r="2.5"/><text class="t"></text>')).join('');
+      const item = (d, extra, cls = '') => `<g style="--d:${d}s"><path pathLength="1"/>${extra}<text${cls}></text></g>`;
+      anno.innerHTML = item(0, '') + [0.25, 0.45, 0.65].map((d) => item(d, '<circle r="2.5"/><text></text>', ' class="t"')).join('');
     }
     const [ruler, ...tags] = anno.children, W = anno.clientWidth;
     // height ruler on the left

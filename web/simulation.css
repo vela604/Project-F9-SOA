@@ -102,7 +102,7 @@ body.sim{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:
 .cr-rail-status-row b{font:500 11px var(--f-num);color:var(--ink);text-align:right;overflow-wrap:anywhere}
 
 /* telemetry column */
-.cr-tele-hud{position:absolute;left:max(calc(var(--rail-l) + var(--gap)),28px);top:calc(var(--bar-h) + var(--gap));z-index:20;width:var(--tele-w);max-height:calc(100% - var(--bar-h) - var(--deck-h) - 3 * var(--gap));display:flex;animation:sim-open .18s ease-out;transform-origin:top left}
+.cr-tele-hud{position:absolute;left:max(calc(var(--rail-l) + var(--gap)),12px);top:calc(var(--bar-h) + var(--gap));z-index:20;width:var(--tele-w);max-height:calc(100% - var(--bar-h) - var(--deck-h) - 3 * var(--gap));display:flex;animation:sim-open .18s ease-out;transform-origin:top left}
 .cr-tele-hud.tele-collapsed{display:none}
 .cr-tele-card{display:flex;flex-direction:column;width:100%;min-height:0;background:var(--glass);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
 .cr-tele-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
@@ -275,7 +275,7 @@ body.sim{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:
   #ui.cr-left-collapsed .cr-rail-handle.left{left:0}
   #ui:not(.cr-left-collapsed) .cr-rail-handle.left{left:calc(8px + min(220px,74vw))}
   #ui:not(.cr-right-collapsed) .cr-rail-handle.right{right:calc(8px + min(220px,74vw))}
-  .cr-tele-hud{left:8px;width:196px;max-height:42%;z-index:34}
+  .cr-tele-hud{width:196px;max-height:42%;z-index:34}
   .sim-stage{--gap:8px}
   .cr-pilot-cluster{bottom:6px}
   .cr-pilot-body{flex-wrap:nowrap;justify-content:safe center;max-width:calc(100% - 16px);max-height:44vh;overflow-x:auto;scroll-snap-type:x proximity;margin-bottom:env(safe-area-inset-bottom,0px)}
@@ -295,4 +295,15 @@ body.sim{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:
 }
 @media(max-height:620px) and (min-width:900px){
   .cr-instruments .cr-att-canvas,.cr-instruments .cr-basal-canvas{width:86px;height:86px}
+}
+
+/* phones and narrow windows: open corner cards start below the centred compass row */
+@media(max-width:899px){
+  #ui .cr-tele-hud,#ui .cr-instruments{top:calc(var(--bar-h) + 66px)}
+  #ui .cr-instruments{max-height:calc(100% - var(--bar-h) - 74px);overflow-y:auto}
+}
+/* short laptops: open rails fit between the mission bar and the Flight Deck */
+@media(min-width:900px) and (max-height:859px){
+  .cr-left-rail,.cr-right-rail,.cr-rail-handle{top:calc(var(--bar-h) + (100% - var(--bar-h) - var(--deck-h) - 20px) / 2)}
+  .cr-left-rail,.cr-right-rail{max-height:calc(100% - var(--bar-h) - var(--deck-h) - 36px)}
 }

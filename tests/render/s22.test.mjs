@@ -481,7 +481,7 @@ test('S22 M1 end-to-end: fleet handoff launches, quicksave/quickload is bit-iden
 
   const result = store.saveLaunchHandoff('f9-leo-starlink');
   assert.equal(result.key, 'f9soa.launch.v1');
-  assert.equal(result.url, 'sim-full.html?launch=1');
+  assert.equal(result.url, 'simulation.html?launch=1');
   const handoff = loadLaunchHandoff(storage);
   assert.equal(handoff.missionId, 'f9-leo-starlink');
 
