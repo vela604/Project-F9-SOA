@@ -416,10 +416,16 @@ export function createVolumetricFx({
       const bodyX = thruster.position.y;
       const bodyY = thruster.position.z;
       const bodyZ = thruster.position.x + stationZ;
+      // thruster.direction is the force on the vehicle, so the gas leaves the opposite way. A radial
+      // jet that would point into the hull is drawn from the diametrically opposite port instead,
+      // which has the same line of action.
+      const force = thruster.direction;
+      const inward = -(force.y * bodyX + force.z * bodyY) < -0.5 * Math.hypot(bodyX, bodyY);
+      const side = inward ? -1.02 : 1.02; // just proud of the skin
       puffs.push({
         // Cluster local frame: +X downstream, exit plane at x = 0.
-        position: [record.aftZ - bodyZ, bodyY, bodyX],
-        direction: [-thruster.direction.x, thruster.direction.z, thruster.direction.y],
+        position: [record.aftZ - bodyZ, bodyY * side, bodyX * side],
+        direction: [force.x, -force.z, -force.y],
         startTick: tick,
       });
     }

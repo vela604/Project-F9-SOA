@@ -33,7 +33,7 @@ const TRAIL_RESET_JUMP_M = 100000;
 const RIBBON_TRAIL_ANGULAR_W = 0.0023;
 const RIBBON_ORBIT_ANGULAR_W = 0.0020;
 const RIBBON_MIN_HALF_W_LOCAL = 0.14;
-const RIBBON_MIN_HALF_W_PLANET = 2500;
+const RIBBON_OTHER_TRAIL_SCALE = 0.38; // bodies not under command draw thinner
 const ORBIT_DASH_PITCH_RAD = 0.018;
 const ORBIT_DASH_DUTY = 0.58;
 
@@ -127,6 +127,8 @@ export function createPlanetView({
   let orbitsEnabled = true;
   let localOrbitOverride = false;
   let trailsEnabled = true;
+  let trajectoryFrame = null; // null: Earth-fixed in local view, inertial in planet view
+  const isEarthFrame = () => (trajectoryFrame ?? (viewMode === 'local' ? 'earth' : 'inertial')) === 'earth';
   const orbitsByBody = new Map();
   const trails = new Map();
   const orbitLines = new Map();
@@ -436,8 +438,14 @@ export function createPlanetView({
     return entry;
   }
 
+  function setTrajectoryFrame(frame) {
+    trajectoryFrame = frame === 'earth' || frame === 'inertial' ? frame : null;
+    return trajectoryFrame;
+  }
+
   function sampleLocalPredictedArc(elements, body) {
-    if (viewMode !== 'local') {
+    const earth = isEarthFrame();
+    if (viewMode !== 'local' && !earth) {
       return sampleOsculatingOrbit(elements, {
         samples: orbitSamples,
         maxRadiusM: Math.max(elements.ra !== Infinity ? elements.ra * 1.2 : 0, 8e7),
@@ -478,7 +486,7 @@ export function createPlanetView({
           _eciScratch[2] = x * P[2] + y * Q[2];
           const dt = ((E - e * Math.sin(E)) - M0) / nMean;
           const pt = new Float64Array(3);
-          rotateZ(pt, _eciScratch, -EARTH.omega * dt);
+          rotateZ(pt, _eciScratch, earth ? -EARTH.omega * dt : 0);
           points.push(pt);
         }
         return { points };
@@ -491,11 +499,13 @@ export function createPlanetView({
         const E = E0 + TWO_PI * (i / steps) ** 2;
         const x = a * (Math.cos(E) - e);
         const y = b * Math.sin(E);
-        points.push(Float64Array.of(
+        const pt = Float64Array.of(
           x * P[0] + y * Q[0],
           x * P[1] + y * Q[1],
           x * P[2] + y * Q[2],
-        ));
+        );
+        if (earth) rotateZ(pt, pt, -EARTH.omega * ((E - e * Math.sin(E)) - M0) / nMean);
+        points.push(pt);
       }
       return { points };
     }
@@ -543,13 +553,13 @@ export function createPlanetView({
     entry.geometry.computeBoundingSphere?.();
     entry.line.visible = true;
     const ribbonVertices = updateRibbon(entry.ribbon, entry.positions, points.length, camPos, {
-      dashed: viewMode === 'local',
+      dashed: true,
       angularWidth: RIBBON_ORBIT_ANGULAR_W,
-      minHalfWidth: viewMode === 'planet' ? RIBBON_MIN_HALF_W_PLANET : RIBBON_MIN_HALF_W_LOCAL,
+      minHalfWidth: RIBBON_MIN_HALF_W_LOCAL, // screen-constant at every zoom
       visible: true,
     });
     // In local view the solid 1 px fallback line would fill the gaps of the dashed ribbon.
-    if (viewMode === 'local' && ribbonVertices > 0) entry.geometry.setDrawRange?.(0, 0);
+    if (ribbonVertices > 0) entry.geometry.setDrawRange?.(0, 0);
     return points.length;
   }
 
@@ -653,6 +663,8 @@ export function createPlanetView({
         entry.samples.length = 0;
         entry.ecefSamples.length = 0;
       } else if (lastEci) {
+        // At rest on the ground only Earth's spin moves the body: keep those out of the history.
+        if (movedEcef < LOCAL_TRAIL_TICK_MIN_MOVE_M) continue;
         if (viewMode === 'local') {
           const tickDue = tick - (entry.lastTick ?? 0) >= LOCAL_TRAIL_EVERY_TICKS && movedEcef >= LOCAL_TRAIL_TICK_MIN_MOVE_M;
           if (movedEcef < LOCAL_TRAIL_MIN_MOVE_M && !tickDue) continue;
@@ -675,7 +687,7 @@ export function createPlanetView({
     return { bodies: sim.state.bodies.size, samples: appended };
   }
 
-  function updateTrail(bodyId, origin, body = null, thetaNow = 0, camPos = _camPos) {
+  function updateTrail(bodyId, origin, body = null, thetaNow = 0, camPos = _camPos, commandedId = null) {
     const entry = ensureTrail(bodyId, body);
     const baseCount = entry.samples.length;
     if (baseCount === 0) {
@@ -683,7 +695,7 @@ export function createPlanetView({
       entry.ribbon.mesh.visible = false;
       return 0;
     }
-    const useLocalEcef = viewMode === 'local' && entry.ecefSamples.length === baseCount;
+    const useLocalEcef = isEarthFrame() && entry.ecefSamples.length === baseCount;
     // Append live current position so the trail meets the vehicle seamlessly with zero gap.
     let appendTip = false;
     if (body?.r) {
@@ -726,8 +738,8 @@ export function createPlanetView({
     entry.line.visible = trailsEnabled;
     updateRibbon(entry.ribbon, entry.positions, count, camPos, {
       dashed: false,
-      angularWidth: RIBBON_TRAIL_ANGULAR_W,
-      minHalfWidth: viewMode === 'planet' ? RIBBON_MIN_HALF_W_PLANET : RIBBON_MIN_HALF_W_LOCAL,
+      angularWidth: RIBBON_TRAIL_ANGULAR_W * (commandedId && bodyId !== commandedId ? RIBBON_OTHER_TRAIL_SCALE : 1),
+      minHalfWidth: RIBBON_MIN_HALF_W_LOCAL, // screen-constant at every zoom
       visible: trailsEnabled,
     });
     return count;
@@ -788,13 +800,19 @@ export function createPlanetView({
     const focusId = focusBody?.id ?? null;
     const computeAll = viewMode === 'planet' || showOrbitInLocal || localOrbitOverride;
 
+    // The predicted trajectory belongs to the vehicle under command, wherever the camera looks.
+    const commandedId = sim.state.bodies.has(options.commandedId) ? options.commandedId : focusId;
     let orbitKinds = 0;
     for (const body of sim.state.bodies.values()) {
       const isFocus = body.id === focusId;
       if (!computeAll && !isFocus) continue;
       const elements = computeOsculatingOrbit(body.r, body.v);
       orbitsByBody.set(body.id, elements);
-      updateOrbitLine(body.id, focusId, elements, origin, body, _camPos);
+      if (body.id === commandedId) updateOrbitLine(body.id, focusId, elements, origin, body, _camPos);
+      else {
+        const other = orbitLines.get(body.id);
+        if (other) other.line.visible = other.ribbon.mesh.visible = false;
+      }
       if (elements.valid) orbitKinds += 1;
     }
 
@@ -823,7 +841,7 @@ export function createPlanetView({
         trails.delete(bodyId);
         continue;
       }
-      updateTrail(bodyId, origin, sim.state.bodies.get(bodyId) ?? null, thetaNow, _camPos);
+      updateTrail(bodyId, origin, sim.state.bodies.get(bodyId) ?? null, thetaNow, _camPos, commandedId);
     }
     updateVelocity(focusBody, origin, cameraDistance);
     return getStats();
@@ -912,6 +930,7 @@ export function createPlanetView({
     setOrbitVisible,
     setTrailsVisible,
     setViewMode,
+    setTrajectoryFrame,
     update,
     recordSample,
     clearTrails,

@@ -329,16 +329,23 @@ export function buildRcsPuffVert() {
 #include <logdepthbuf_pars_vertex>
 in float aStartS;
 uniform float uTimeS, uPuffRadius;
-out float vFade, vRim;
+out float vFade, vRim, vT;
+out vec2 vAround;
 void main() {
-  float age = uTimeS - aStartS;
-  float live = step(0.0, age) * step(age, 0.1);
-  float k = clamp(age / 0.1, 0.0, 1.0);
-  vec3 p = (position * (0.4 + 1.6 * k) * uPuffRadius + vec3(k * 6.0 * uPuffRadius, 0.0, 0.0)) * live;
+  // age stays near zero while the valve is open; after it closes the gas drifts off and thins.
+  float age = max(uTimeS - aStartS, 0.0);
+  float live = step(age, 0.3);
+  float t = clamp(position.x * 0.5 + 0.5, 0.0, 1.0);
+  float ring = length(position.yz);
+  vec2 radial = ring > 1e-4 ? position.yz / ring : vec2(0.0);
+  float width = uPuffRadius * mix(0.3, 3.4, t) * (1.0 - smoothstep(0.82, 1.0, t)) * (1.0 + 3.0 * age);
+  vec3 p = vec3(t * 19.0 * uPuffRadius + age * 22.0, radial * width) * live;
   vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
-  vec3 nv = normalize(normalMatrix * mat3(instanceMatrix) * normal);
+  vec3 nv = normalize(normalMatrix * mat3(instanceMatrix) * vec3(0.0, radial + vec2(1e-5)));
   vRim = abs(dot(nv, normalize(-mv.xyz + vec3(1e-6))));
-  vFade = (1.0 - k) * live;
+  vFade = (1.0 - age / 0.3) * live;
+  vT = t;
+  vAround = radial;
   gl_Position = projectionMatrix * mv;
   #include <logdepthbuf_vertex>
 }
@@ -349,14 +356,21 @@ export function buildRcsPuffFrag() {
   return `
 #include <logdepthbuf_pars_fragment>
 uniform vec3 uAtmoT;
+uniform float uTimeS;
 ${DISPLAY_GLSL}
-in float vFade, vRim;
+in float vFade, vRim, vT;
+in vec2 vAround;
 out vec4 outColor;
 void main() {
   #include <logdepthbuf_fragment>
   if (vFade <= 0.0) discard;
-  float a = vFade * pow(clamp(vRim, 0.0, 1.0), 2.0);
-  vec3 straight = vec3(0.75, 0.78, 0.82) * uAtmoT;
+  // Clumps of condensed gas racing away from the nozzle.
+  float flow = vT * 26.0 - uTimeS * 55.0;
+  float clump = 0.72 + 0.28 * sin(flow + vAround.x * 3.1) * sin(flow * 0.53 + vAround.y * 4.7);
+  float body = pow(1.0 - vT, 1.25) * pow(clamp(vRim, 0.0, 1.0), 1.4) * clump;
+  float core = (1.0 - smoothstep(0.0, 0.22, vT)) * 0.5;
+  float a = clamp((body + core) * vFade, 0.0, 0.92);
+  vec3 straight = mix(vec3(0.82, 0.86, 0.92), vec3(1.0), core) * uAtmoT;
   outColor = vec4((uOutputSrgb > 0.5 ? toDisplay(straight) : straight) * a, a);
 }
 `;

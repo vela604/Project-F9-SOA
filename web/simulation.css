@@ -282,12 +282,10 @@ body.sim{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:
   .cr-pilot-body>.cr-deck-station{flex:0 0 auto;scroll-snap-align:center}
   .cr-instruments{right:8px;z-index:34}
   .cr-inst-body{gap:5px;padding:6px}
-  .sim-pod-head b{font-size:9.5px}
-  .cr-att-canvas,.cr-basal-canvas{width:76px;height:76px;border-width:3px}
+  .cr-att-canvas,.cr-basal-canvas{width:72px;height:72px;border-width:3px}
   .zads-compass-window{width:min(180px,42vw)}
   .sim-paused{top:auto;bottom:calc(var(--deck-h) + 14px);width:max-content}
   .sim-pops{z-index:36}
-  .sim-pop{left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));max-height:52%;transform-origin:bottom center}
   .sim-pop::before{display:none}
   .sim-pop .cr-panel-head{cursor:default}
   .sim-pop .sim-pin{display:none}
@@ -307,3 +305,38 @@ body.sim{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:
   .cr-left-rail,.cr-right-rail,.cr-rail-handle{top:calc(var(--bar-h) + (100% - var(--bar-h) - var(--deck-h) - 20px) / 2)}
   .cr-left-rail,.cr-right-rail{max-height:calc(100% - var(--bar-h) - var(--deck-h) - 36px)}
 }
+
+/* flight instruments: one dark avionics stack, matching the compass */
+#ui .cr-instruments .cr-inst-body{width:168px;gap:0;padding:0;overflow:hidden;background:var(--screen);border:1px solid var(--screen-line);border-radius:14px;color:var(--screen-ink)}
+#ui .sim-pod-head{padding:6px 6px 6px 10px;border-bottom:1px solid var(--screen-line);color:var(--screen-ink);font-size:10px}
+#ui .sim-pod-head .sim-hide{color:var(--screen-soft);background:transparent;border:0}
+#ui .cr-att-wrap,#ui .cr-basal-wrap{gap:6px;padding:7px 8px 8px}
+#ui .cr-basal-wrap{border-top:1px solid var(--screen-line)}
+.sim-gauge-name{align-self:flex-start;font-size:10px;color:var(--screen-soft)}
+#ui .cr-att-canvas,#ui .cr-basal-canvas{border:1px solid var(--screen-line);box-shadow:0 0 0 3px #ffffff0d}
+.sim-gauge-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px;width:100%;margin:0}
+.sim-gauge-grid div{padding:2px 5px;border-radius:6px;background:#ffffff0f}
+.sim-gauge-grid dt{font-size:9px;color:var(--screen-soft)}
+.sim-gauge-grid dd{margin:0;font:600 11.5px var(--f-num);color:var(--screen-ink);text-align:right}
+@media(max-width:899px){#ui .cr-instruments .cr-inst-body{width:122px}}
+
+/* compact panel cards */
+.sim-pop .cr-panel-body{gap:8px;padding:9px 10px 10px}
+.sim-pop .ui-section{gap:6px}
+.sim-pop .ui-strip{display:flex;flex-wrap:wrap;gap:5px}
+#ui .sim-pop .ui-strip>.ui-button{flex:1 1 28%;width:auto}
+.sim-pop [data-panel="telemetry"] .ui-section{display:grid;grid-template-columns:1fr 1fr;column-gap:12px;row-gap:2px}
+.sim-pop [data-panel="telemetry"] .ui-section-title{grid-column:1/-1}
+.sim-pop [data-panel="telemetry"] .ui-readout{flex-direction:column;align-items:flex-start;gap:0;min-width:0}
+
+/* grip bar: drag to float a panel */
+.sim-grip{flex:none;display:grid;place-items:center;width:100%;height:18px;cursor:grab;touch-action:none;user-select:none}
+.sim-grip::before{content:'';width:42px;height:5px;border-radius:3px;background:var(--edge)}
+.sim-grip:active{cursor:grabbing}
+.cr-left-rail>.sim-grip,.cr-right-rail>.sim-grip{position:sticky;top:-11px;z-index:2;margin:-8px 0 -4px}
+.cr-tele-card>.sim-grip{margin-bottom:-4px}
+.sim-pop>.cr-panel>.sim-grip{margin-bottom:-3px}
+#ui .cr-inst-body>.sim-grip::before{background:var(--screen-line)}
+#ui .sim-pop [data-panel="time"] .ui-section:has(>.ui-button){display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.sim-pop [data-panel="time"] .ui-section>.ui-section-title{grid-column:1/-1}
+#ui .sim-pop [data-panel="time"] .ui-section>.ui-button{width:auto;min-width:0;padding-inline:4px}

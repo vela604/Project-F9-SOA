@@ -24,7 +24,7 @@ export const CLUSTER_RING_LAYOUTS = Object.freeze({
 
 const MAX_ENGINES = 33;
 const MAX_PUFFS = 16;
-const PUFF_LIFE_S = 0.1;
+const PUFF_LIFE_S = 0.3;
 const clamp01 = (x) => (x > 0 ? (x < 1 ? x : 1) : 0);
 
 function nozzlesOf(rings) {
@@ -153,10 +153,10 @@ export function createPlumeCluster(THREE, {
   }
   buildMesh();
 
-  const puffGeometry = new THREE.SphereGeometry(1, 8, 6);
+  const puffGeometry = new THREE.SphereGeometry(1, 24, 16);
   const puffStarts = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PUFFS), 1);
   puffGeometry.setAttribute('aStartS', puffStarts);
-  const puffMaterial = shader(buildRcsPuffVert(), buildRcsPuffFrag(), THREE.OneFactor, additive());
+  const puffMaterial = shader(buildRcsPuffVert(), buildRcsPuffFrag(), THREE.OneMinusSrcAlphaFactor, additive());
   const puffs = new THREE.InstancedMesh(puffGeometry, puffMaterial, MAX_PUFFS);
   puffs.name = 'rcs-puffs';
   puffs.frustumCulled = false;
@@ -181,6 +181,7 @@ export function createPlumeCluster(THREE, {
 
   function writePuffs(list) {
     const n = Math.min(list.length, MAX_PUFFS);
+    if (n === 0) return; // keep the last jets so they can fade out
     lastPuffS = -Infinity;
     for (let i = 0; i < n; i += 1) {
       const p = list[i];

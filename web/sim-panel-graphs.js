@@ -14,7 +14,7 @@ const nameOf = (channel) => {
 };
 const subtitleOf = (id) => {
   if (id === 'altitudeM') return 'base of vehicle · ';
-  if (id === 'speedMps') return `${frameName()} frame · `;
+  if (id === 'speedMps') return `${frameName()} · `;
   return '';
 };
 

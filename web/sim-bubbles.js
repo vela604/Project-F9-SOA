@@ -58,19 +58,29 @@ export function mountBubbles({ root, controller, layout }) {
   title.textContent = 'Instruments';
   head.append(title, instHide);
   body.prepend(head);
-  const caption = (selector, name) => {
+  // Each dial sits above its own small grid of readings.
+  const readings = (selector, name, labels) => {
     const wrap = q(selector);
-    const line = document.createElement('div');
-    line.className = 'sim-dial-caption';
-    const label = document.createElement('span');
-    label.textContent = name;
-    const value = document.createElement('b');
-    line.append(label, value);
-    wrap.append(line);
-    return value;
+    const heading = document.createElement('span');
+    heading.className = 'sim-gauge-name';
+    heading.textContent = name;
+    const grid = document.createElement('dl');
+    grid.className = 'sim-gauge-grid';
+    const values = labels.map((label) => {
+      const cell = document.createElement('div');
+      const key = document.createElement('dt');
+      key.textContent = label;
+      const value = document.createElement('dd');
+      cell.append(key, value);
+      grid.append(cell);
+      return value;
+    });
+    wrap.prepend(heading);
+    wrap.append(grid);
+    return values;
   };
-  const attitude = caption('.cr-att-wrap', 'Tilt');
-  const engines = caption('.cr-basal-wrap', 'Engines');
+  const attitude = readings('.cr-att-wrap', 'Attitude', ['Pitch', 'Heading', 'Tilt', 'Roll']);
+  const engines = readings('.cr-basal-wrap', 'Propulsion', ['Engines', 'Throttle']);
   root.append(instBubble);
 
   const setPod = (open) => {
@@ -93,12 +103,13 @@ export function mountBubbles({ root, controller, layout }) {
   const refresh = () => {
     if (pod.classList.contains('sim-inst-min')) return;
     try {
-      const tilt = controller.getExtendedTelemetry().tiltFromVerticalDeg;
+      const ext = controller.getExtendedTelemetry();
       const basal = controller.getEngineBasalSnapshot();
-      const tiltText = Number.isFinite(tilt) ? `${tilt.toFixed(1)}°` : '—';
-      const engineText = basal.totalCount ? `${basal.ignitedCount} / ${basal.totalCount}` : 'none';
-      if (attitude.textContent !== tiltText) attitude.textContent = tiltText;
-      if (engines.textContent !== engineText) engines.textContent = engineText;
+      const deg = (value) => (Number.isFinite(value) ? `${value.toFixed(1)}°` : '—');
+      const texts = [ext.pitchDeg, ext.headingDeg, ext.tiltFromVerticalDeg, ext.rollDeg].map(deg);
+      texts.push(basal.totalCount ? `${basal.ignitedCount}/${basal.totalCount}` : 'none',
+        Number.isFinite(ext.throttleAvg) ? `${Math.round(ext.throttleAvg * 100)}%` : '—');
+      [...attitude, ...engines].forEach((node, i) => { if (node.textContent !== texts[i]) node.textContent = texts[i]; });
     } catch { /* a readout must never stop the page */ }
   };
   setInterval(() => { if (document.hidden) return; refresh(); }, REFRESH_MS);

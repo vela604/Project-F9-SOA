@@ -19,6 +19,9 @@ import { mountBubbles } from './sim-bubbles.js';
 import { mountPopovers } from './sim-popovers.js';
 import { mountFinPad } from './sim-finpad.js';
 import { polishPanel } from './sim-polish.js';
+import { isEarthFixed, onSpeedFrame } from './sim-honest.js';
+import { mountTerms } from './sim-terms.js';
+import { mountFloating } from './sim-float.js';
 import { createSimAudio } from './sim-audio.js';
 import { bindShortcuts } from './sim-shortcuts.js';
 import { engineClusterPanel } from './sim-panel-engines.js';
@@ -126,6 +129,9 @@ async function boot() {
   engine.sync(controller.sim, controller.session);
   // Predicted trajectory on in local view; set before the shell mounts so its chip reads active.
   controller.setOrbitVisible(true);
+  const applyFrame = () => engine.planetView.setTrajectoryFrame(isEarthFixed() ? 'earth' : 'inertial');
+  onSpeedFrame(applyFrame);
+  applyFrame();
 
   const shell = mountControlRoom({ root, controller, registry, layoutManager: layout, canvas });
   mountHonestHud({ root, controller });
@@ -136,6 +142,8 @@ async function boot() {
   mountFinPad({ root, controller });
   const audio = createSimAudio({ controller, engine, host: root.querySelector('.cr-transport'), flash: shell.flash });
   bindShortcuts({ root, controller, layout, shell, audio });
+  mountTerms(root);
+  mountFloating(root);
   if (handoffProblem) shell.flash(handoffProblem);
 
   const resize = () => {

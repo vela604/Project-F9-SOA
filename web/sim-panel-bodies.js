@@ -9,7 +9,7 @@ const num = (value, suffix) => (Number.isFinite(value)
 
 export const honestBodiesPanel = {
   id: 'bodies',
-  title: 'Bodies',
+  title: 'Vehicles',
   icon: '',
   category: 'telemetry',
   defaultDock: 'right',
@@ -28,13 +28,13 @@ export const honestBodiesPanel = {
         const node = el(container, 'article', { class: `ui-body-card${card.isActive ? ' active' : ''}` });
         const head = el(container, 'div', { class: 'ui-body-head' });
         head.append(el(container, 'span', { class: 'ui-role', text: card.role }), el(container, 'b', { text: card.id }));
-        if (card.id === controlledId) head.append(badge(container, 'CTRL', 'accent'));
+        if (card.id === controlledId) head.append(badge(container, 'CMD', 'accent'));
         node.append(head);
         const values = {};
         for (const label of ['Altitude', 'Speed', 'Vertical', 'Mass', 'Tank fill', 'Contact', 'Orbit']) {
           const line = el(container, 'div', { class: 'ui-readout' });
           values[label] = el(container, 'b', { text: '—' });
-          line.append(el(container, 'span', { text: label }), values[label]);
+          line.append(el(container, 'span', { text: { Vertical: 'Vertical speed', 'Tank fill': 'Propellant', Orbit: 'Trajectory' }[label] ?? label }), values[label]);
           node.append(line);
         }
         const follow = card.role === 'STAGE 1' || card.role === 'BOOSTER' ? 'booster-follow' : 'chase';
@@ -43,8 +43,8 @@ export const honestBodiesPanel = {
         }, 'ui-button ui-small');
         const actions = el(container, 'div', { class: 'ui-strip' });
         actions.append(
-          act('Control', () => controller.takeControl(card.id)),
-          act('Focus', () => controller.setFocusBody(card.id)),
+          act('Command', () => controller.takeControl(card.id)),
+          act('Track', () => controller.setFocusBody(card.id)),
           act('Follow', () => controller.followBody(card.id, follow)),
           act('Onboard', () => controller.followBody(card.id, 'onboard')),
         );

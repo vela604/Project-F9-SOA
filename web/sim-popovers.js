@@ -4,13 +4,16 @@
 // request the shell makes through the layout manager is picked up and opened here instead.
 
 const PANELS = Object.freeze([
-  ['command-deck', 'Command'], ['fueling', 'Propellant'], ['environment', 'Weather'], ['graphs', 'Graphs'],
-  ['bodies', 'Bodies'], ['timeline', 'Log'], ['time', 'Time'], ['camera-view', 'Camera'],
+  ['command-deck', 'Flight Control'], ['fueling', 'Propellant'], ['environment', 'Weather'], ['graphs', 'Plots'],
+  ['bodies', 'Vehicles'], ['timeline', 'Events'], ['time', 'Time'], ['camera-view', 'Camera'],
   ['glossary', 'Glossary'], ['engine-cluster', 'Engines'], ['spectator', 'Viewpoints'],
-  ['telemetry', 'Readouts'], ['flight-data', 'Data'], ['cheat', 'Sandbox'],
+  ['telemetry', 'Telemetry'], ['flight-data', 'Flight Data'], ['cheat', 'Sim Tools'],
 ]);
 const NAMES = new Map(PANELS);
-const WIDTHS = Object.freeze({ graphs: 460, glossary: 340, bodies: 330 });
+const WIDTHS = Object.freeze({
+  graphs: 360, glossary: 340, bodies: 330, telemetry: 340, fueling: 320, 'command-deck': 320,
+  time: 280, 'camera-view': 280, environment: 280, 'flight-data': 300, 'engine-cluster': 260,
+});
 const DEFAULT_WIDTH = 304;
 const OPEN_DELAY_MS = 60;
 const CLOSE_DELAY_MS = 220;
@@ -52,6 +55,9 @@ export function mountPopovers({ root, controller, registry, layout, shell }) {
     paint();
   }
   const closeAll = () => { for (const id of [...open.keys()]) close(id); };
+  const closeUnmoved = () => {
+    for (const [id, item] of [...open]) if (!item.node.dataset.floated) close(id);
+  };
   const closePeeks = (except) => {
     for (const [id, item] of [...open]) if (id !== except && !item.pinned) close(id);
   };
@@ -72,7 +78,16 @@ export function mountPopovers({ root, controller, registry, layout, shell }) {
     if (!item || item.moved) return;
     const { node } = item;
     node.style.left = node.style.top = node.style.width = node.style.maxHeight = '';
-    if (isPhone()) return;
+    if (isPhone()) {
+      // A card hanging from the mission bar, only as wide and tall as its content needs.
+      const width = Math.min(WIDTHS[id] ?? DEFAULT_WIDTH, root.clientWidth - 2 * EDGE);
+      const top = q('.cr-topbar').offsetHeight + EDGE;
+      Object.assign(node.style, {
+        width: `${width}px`, left: `${(root.clientWidth - width) / 2}px`,
+        top: `${top}px`, maxHeight: `${root.clientHeight - top - EDGE}px`,
+      });
+      return;
+    }
     const bounds = root.getBoundingClientRect();
     const anchor = buttons.get(id).getBoundingClientRect();
     const width = Math.min(WIDTHS[id] ?? DEFAULT_WIDTH, bounds.width - 2 * EDGE);
@@ -166,7 +181,7 @@ export function mountPopovers({ root, controller, registry, layout, shell }) {
       if (pinned) setPinned(id, true);
       return open.get(id);
     }
-    if (isPhone()) closeAll();
+    if (isPhone()) closeUnmoved();
     else closePeeks(id);
 
     const node = document.createElement('div');
@@ -246,7 +261,7 @@ export function mountPopovers({ root, controller, registry, layout, shell }) {
     button.textContent = name;
     button.setAttribute('aria-haspopup', 'dialog');
     button.addEventListener('pointerenter', (event) => {
-      if (event.pointerType !== 'mouse' || !hover.matches || isPhone()) return;
+      if (event.pointerType !== 'mouse' || !hover.matches) return;
       clearTimeout(openTimer);
       clearTimeout(closeTimer);
       openTimer = setTimeout(() => show(id), OPEN_DELAY_MS);
@@ -295,6 +310,11 @@ export function mountPopovers({ root, controller, registry, layout, shell }) {
   });
   q('.cr-right-rail .cr-rail-danger')?.addEventListener('click', () => { closeAll(); discard = true; }, true);
   q('.cr-right-rail select[aria-label="Workspace preset"]')?.addEventListener('change', closeAll);
+
+  // Narrow screens: tapping outside the card and the mission bar dismisses it.
+  document.addEventListener('pointerdown', (event) => {
+    if (isPhone() && !layer.contains(event.target) && !event.target.closest('.cr-topbar')) closeUnmoved();
+  }, true);
 
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || !open.size) return;

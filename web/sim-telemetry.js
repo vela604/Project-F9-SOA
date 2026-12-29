@@ -8,7 +8,7 @@ function frameButton(doc) {
   const node = doc.createElement('button');
   node.type = 'button';
   node.className = 'sim-frame';
-  node.title = 'Speed frame. Earth-fixed reads zero on the pad; inertial includes Earth rotation.';
+  node.title = 'Frame of reference for speeds, flight path and trajectory. Tap to switch.';
   const paint = () => {
     node.textContent = frameName();
     node.setAttribute('aria-pressed', String(!isEarthFixed()));
@@ -55,14 +55,14 @@ export function mountHonestHud({ root, controller }) {
 
 export const readoutsPanel = {
   id: 'telemetry',
-  title: 'Readouts',
+  title: 'Telemetry',
   icon: '',
   category: 'telemetry',
   defaultDock: 'right',
   defaultOrder: 65,
   render(container, ctx) {
     const { controller } = ctx;
-    container.append(button(container, 'Switch speed frame', toggleSpeedFrame, 'ui-button ui-small'));
+    container.append(button(container, 'Switch frame of reference', toggleSpeedFrame, 'ui-button ui-small'));
     const frame = el(container, 'p', { class: 'ui-muted' });
     container.append(frame);
     const groups = new Map();
@@ -81,7 +81,7 @@ export const readoutsPanel = {
     const refresh = () => {
       const telemetry = controller.getExtendedTelemetry();
       const earthFixed = isEarthFixed();
-      frame.textContent = `Speeds shown: ${frameName()} frame. Altitude is measured at the vehicle base.`;
+      frame.textContent = `Shown in ${frameName()}. Altitude is measured at the vehicle base.`;
       for (const row of rows) row.value.textContent = row.format(telemetry, earthFixed);
     };
     refresh();
