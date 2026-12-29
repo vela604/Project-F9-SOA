@@ -15,9 +15,10 @@ import { el } from '../src/ui/panels/dom.js';
 import { createSimAudioSourceAdapter, extractListenerEcef } from '../src/ui/audio/source-adapter.js';
 import { createRocketAudioEngine } from '../src/ui/audio/engine.js';
 import { readExtendedTelemetry, readEngineBasalSnapshot, getBodiesSummary } from '../src/ui/telemetry-store.js';
-import { drawHud, hudLayout, ARC_SPAN_S, UNITS } from './sim-pro-hud.js';
+import { drawHud, hudLayout, mmss, ARC_SPAN_S, UNITS } from './sim-pro-hud.js';
 import { createPopovers, decorate } from './sim-pro-chrome.js';
 import { createReportDialog, flightEvents } from './sim-pro-report.js';
+import { createReplayRecorder, primedSim, snapshotTrails, restoreTrails } from './sim-pro-replay.js';
 
 const VIEWPOINTS_STORAGE_KEY = 'f9soa.viewpoints.v1';
 const SCENARIO_LABELS = Object.freeze({
@@ -69,6 +70,15 @@ const SITE_LINKS = Object.freeze([
   ['zads-fleet.html', 'Vehicle Control'], ['zads-bases.html', 'Ground Control'], ['components.html', 'Components'],
 ]);
 const QUALITY_ORDER = ['low', 'medium', 'high', 'ultra'];
+const REPLAY_SPEEDS = [0.25, 0.5, 1, 2];
+const REPLAY_PRESETS = [[10, '10 s'], [30, '30 s'], [60, '60 s'], [120, '2 min']];
+const QUICK_REPLAY_S = 15;
+const COMMAND_LOCKED = 'Return to live to command the rocket';
+/** mm:ss.s, rounded once so 59.96 s reads 01:00.0. */
+const clock = (s) => {
+  const tenths = Math.round(Math.abs(s) * 10);
+  return `${mmss(Math.floor(tenths / 10))}.${tenths % 10}`;
+};
 /** Extra screens are extra WebGL contexts: cap them so four can run without exhausting the GPU. */
 function paneQuality(index, count, wanted, mobile) {
   if (index === 0) return wanted;
@@ -78,7 +88,7 @@ function paneQuality(index, count, wanted, mobile) {
 const roleLabel = (role) => String(role || 'body').toLowerCase().replace(/^./, (c) => c.toUpperCase());
 const CAMERA_LABELS = { cinematic: 'Cinematic', chase: 'Chase', pad: 'Pad', onboard: 'Onboard', 'booster-follow': 'Booster follow', droneship: 'Droneship', orbit: 'Orbit' };
 
-function mountShell({ root, controller, engine, initialMissionTitle, audio = null, audioState, makeEngine, sites = null, isMobile = false }) {
+function mountShell({ root, controller, engine, initialMissionTitle, audio = null, audioState, makeEngine, sites = null, isMobile = false, recorder }) {
   const doc = root.ownerDocument;
   root.className = 'sp-root';
   root.replaceChildren();
@@ -106,6 +116,10 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
   };
 
   const dock = add(root, 'header', { class: 'pp-dock' });
+  const bar = add(root, 'section', { class: 'pp-replay', 'aria-label': 'Replay controls' });
+  bar.hidden = true;
+  /** Null while live; otherwise the clip being watched. */
+  let replay = null;
   const grid = add(root, 'main', { class: 'pp-grid' });
   const popovers = createPopovers(root);
   const group = (name, label) => add(dock, 'div', { class: `pp-group pp-group-${name}`, role: 'group', 'aria-label': label });
@@ -128,7 +142,8 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
 
   const flight = group('flight', 'Flight controls');
   const mainBtn = button(flight, '', () => {
-    if (controller.getUiState().clampsEngaged) { controller.ignite({ throttle: 1 }); controller.releaseClamps(); controller.play(); } else controller.togglePause();
+    if (replay) togglePlay();
+    else if (controller.getUiState().clampsEngaged) { controller.ignite({ throttle: 1 }); controller.releaseClamps(); controller.play(); } else controller.togglePause();
   }, 'Launch / pause (Space)');
   mainBtn.classList.add('pp-primary');
   const resetBtn = button(flight, '', () => load(controller.getUiState().vehicleId), 'Reset on pad (R)');
@@ -189,8 +204,180 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
   const warpSel = picker(time, 'Time warp', [['1', '1×'], ['2', '2×'], ['5', '5×'], ['10', '10×']], (v) => controller.setTimeScale(Number(v)));
   const ffSel = picker(time, 'Skip ahead', [['', 'Skip ahead'], ['30', '+30 s'], ['120', '+2 min'], ['600', '+10 min']], (v) => {
     ffSel.value = '';
-    if (v) controller.runFastForward({ seconds: Number(v), autoPlanetView: false }).catch((e) => status(e.message));
+    if (!v || replay) return;
+    // The recorder follows the skip chunk by chunk, so skipped flight can be replayed too.
+    const onProgress = () => recorder.capture(controller.sim, controller.session, controller.feed);
+    controller.runFastForward({ seconds: Number(v), autoPlanetView: false, onProgress }).then(onProgress).catch((e) => status(e.message));
   });
+  const replayBtn = add(time, 'button', { class: 'pp-btn', type: 'button', title: 'Replay previous flight (P: last 15 s)' });
+  decorate(replayBtn, 'replay', 'Replay');
+  const replayMenu = popovers.attach(replayBtn, 'Replay previous', () => refreshReplayMenu());
+  replayMenu.classList.add('pp-replay-menu');
+  add(replayMenu, 'b', { text: 'Last seconds' });
+  const chips = add(replayMenu, 'div', { class: 'pp-row' });
+  const presetButtons = REPLAY_PRESETS.map(([seconds, label]) => button(chips, label, () => replayLast(seconds), `Replay the last ${label}`));
+  const custom = add(replayMenu, 'div', { class: 'pp-row' });
+  const customInput = add(custom, 'input', { type: 'number', min: '2', max: '300', step: '1', inputmode: 'numeric', 'aria-label': 'Seconds to replay' });
+  customInput.value = '20';
+  add(custom, 'span', { class: 'soft', text: 'seconds' });
+  const watchCustom = () => replayLast(Math.min(300, Math.max(2, Number(customInput.value) || 20)));
+  const watchBtn = button(custom, 'Watch', watchCustom, 'Replay that many seconds');
+  customInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); guard(watchCustom)(); } });
+  const replayHint = add(replayMenu, 'p', { class: 'soft' });
+  add(replayMenu, 'b', { text: 'Events and phases' });
+  const clipList = add(replayMenu, 'div', { class: 'pp-clips' });
+  const clipNote = add(replayMenu, 'p', { class: 'soft' });
+
+  const launchTimeS = () => (controller.getEvents?.() ?? []).find((e) => e.type === 'liftoff')?.timeS ?? null;
+  const flightStamp = (timeS, launch) => `T${timeS < launch - 0.05 ? '−' : '+'}${mmss(Math.abs(timeS - launch))}`;
+  function refreshReplayMenu() {
+    const ready = Boolean(recorder.lastSeconds(1));
+    const skipping = Boolean(controller.getUiState().fastForwarding);
+    for (const b of [...presetButtons, watchBtn]) b.disabled = !ready || skipping;
+    customInput.disabled = !ready || skipping;
+    const range = recorder.range();
+    replayHint.textContent = skipping ? 'Wait for the skip to finish.'
+      : (ready ? `${Math.floor(range.durationS)} s recorded (up to 5 min is kept).` : 'Launch and fly a few seconds to record replay.');
+    const clips = recorder.getClips(controller.getEvents?.() ?? []);
+    const launch = launchTimeS() ?? range?.startS ?? 0;
+    const signature = JSON.stringify([skipping, clips.map((c) => [c.id, flightStamp(c.startTimeS, launch), flightStamp(c.endTimeS, launch)])]);
+    if (clipList.dataset.sig !== signature) {
+      clipList.dataset.sig = signature;
+      clipList.replaceChildren();
+      for (const c of clips) {
+        const b = button(clipList, '', () => enterReplay(c.startTimeS, c.endTimeS, c.label), `Replay ${c.label}`);
+        b.classList.add('pp-clip');
+        b.disabled = skipping;
+        add(b, 'span', { text: c.label });
+        add(b, 'span', { class: 'num', text: `${flightStamp(c.startTimeS, launch)} – ${flightStamp(c.endTimeS, launch)}` });
+      }
+    }
+    clipNote.textContent = clips.length ? '' : 'No events recorded yet. Flight events will be listed here.';
+    clipNote.hidden = Boolean(clips.length);
+  }
+
+  const barInfo = add(bar, 'div', { class: 'pp-replay-info' });
+  add(barInfo, 'span', { class: 'pp-replay-badge', text: 'REPLAY' });
+  const barLabel = add(barInfo, 'b');
+  const barTime = add(barInfo, 'span', { class: 'num' });
+  const barControls = add(bar, 'div', { class: 'pp-replay-controls' });
+  const playBtn = button(barControls, '', () => togglePlay(), 'Play or pause the replay (Space)');
+  const restartBtn = button(barControls, '', () => { seek(replay.startS); replay.playing = true; }, 'Restart the clip');
+  decorate(restartBtn, 'reset');
+  restartBtn.setAttribute('aria-label', 'Restart the clip');
+  const loopBtn = button(barControls, 'Loop', () => { replay.loop = !replay.loop; }, 'Loop the clip');
+  const speeds = add(barControls, 'div', { class: 'pp-group pp-seg', role: 'group', 'aria-label': 'Replay speed' });
+  const speedButtons = REPLAY_SPEEDS.map((speed) => button(speeds, `${speed}×`, () => { replay.speed = speed; },
+    speed > 1 ? `${speed}× replay (sound is silent above 1×)` : `${speed}× replay`));
+  const range = add(bar, 'input', { type: 'range', class: 'pp-replay-range', step: 'any', 'aria-label': 'Replay position' });
+  const liveReturn = button(bar, 'Return to Live', () => exitReplay(), 'Return to the live flight (Esc)');
+  liveReturn.classList.add('pp-primary', 'pp-replay-return');
+  range.addEventListener('pointerdown', () => { if (replay) replay.scrubbing = true; });
+  for (const type of ['pointerup', 'pointercancel', 'change', 'blur']) range.addEventListener(type, () => { if (replay) replay.scrubbing = false; });
+  range.addEventListener('input', () => seek(Number(range.value)));
+  range.addEventListener('keydown', (e) => {
+    const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -5, PageUp: 5 }[e.key];
+    if (step && replay) { e.preventDefault(); seek(replay.cursorS + step); }
+  });
+
+  function refreshBar() {
+    if (!replay) return;
+    const launch = replay.launchS;
+    const stamp = (s) => (launch === null ? clock(s - replay.startS) : `T${s < launch - 0.05 ? '−' : '+'}${clock(s - launch)}`);
+    const time = `${stamp(replay.cursorS)} / ${launch === null ? clock(replay.endS - replay.startS) : stamp(replay.endS)}`;
+    if (barTime.textContent !== time) barTime.textContent = time;
+    barLabel.textContent = replay.label;
+    decorate(playBtn, replay.playing ? 'pause' : 'play', replay.playing ? 'Pause' : 'Play');
+    loopBtn.setAttribute('aria-pressed', String(replay.loop));
+    speedButtons.forEach((b, i) => b.setAttribute('aria-pressed', String(REPLAY_SPEEDS[i] === replay.speed)));
+    range.value = String(replay.cursorS);
+    range.setAttribute('aria-valuetext', time);
+  }
+
+  /** Move the playhead. The next rendered frame rebuilds trails and effects from there. */
+  function seek(timeS) {
+    if (!replay) return;
+    replay.cursorS = Math.min(replay.endS, Math.max(replay.startS, timeS));
+    replay.frame = recorder.buildReplayFrame(replay.cursorS);
+    replay.jumped = true;
+    refreshBar();
+  }
+  function togglePlay() {
+    if (!replay) return;
+    if (!replay.playing && replay.cursorS >= replay.endS - 1e-3) seek(replay.startS);
+    replay.playing = !replay.playing;
+    refreshBar();
+  }
+  function enterReplay(startS, endS, label) {
+    if (controller.getUiState().fastForwarding) { status('Wait for the skip to finish'); return; }
+    popovers.close();
+    if (!replay) {
+      refresh(); // one last live frame, so the flight record is complete
+      controller.pause();
+      for (const p of panes) p.resetScrub();
+      replay = { speed: 1, loop: true, saved: snapshotTrails(panes) };
+      bar.hidden = false;
+    }
+    Object.assign(replay, { startS, endS, label, cursorS: startS, playing: true, scrubbing: false, launchS: launchTimeS() });
+    range.min = String(startS);
+    range.max = String(endS);
+    seek(startS);
+    refresh();
+  }
+  function replayLast(seconds) {
+    const clip = recorder.lastSeconds(seconds);
+    if (!clip) { status('Not enough flight recorded yet'); return; }
+    enterReplay(clip.startS, clip.endS, `Last ${Math.round(clip.endS - clip.startS)} s`);
+  }
+  function closeReplayUi() {
+    replay = null;
+    bar.hidden = true;
+    for (const p of panes) { p.focus = ''; p.resetScrub(); }
+  }
+  /** Back to the paused live flight, with each screen's own trail as it was. */
+  function exitReplay() {
+    if (!replay) return;
+    const { saved } = replay;
+    closeReplayUi();
+    refresh();
+    // Prime first: restoring afterwards keeps the earlier tick from touching the live trails.
+    const early = primedSim(controller.sim);
+    for (const p of panes.slice(0, count)) p.engine.sync(early, controller.session, { dtS: 0 });
+    restoreTrails(panes, saved, controller.sim);
+    for (const p of panes.slice(0, count)) p.engine.sync(controller.sim, controller.session, { dtS: 0 });
+    status('Back to live. Press Resume to fly on.');
+  }
+  /** Advance the playhead by wall time and return what this frame should draw, or null when live. */
+  function replayStep(dt) {
+    if (!replay) return null;
+    if (replay.playing && !replay.scrubbing) {
+      let next = replay.cursorS + dt * replay.speed;
+      if (next >= replay.endS) {
+        // Hold the last instant for one frame, then loop.
+        if (replay.loop && replay.cursorS >= replay.endS) { next = replay.startS; replay.jumped = true; }
+        else { next = replay.endS; replay.playing = replay.loop; }
+      }
+      replay.cursorS = next;
+      replay.frame = recorder.buildReplayFrame(next);
+    }
+    const ids = [...replay.frame.sim.state.bodies.keys()].join();
+    const changed = ids !== replay.ids;
+    replay.ids = ids;
+    const jumped = replay.jumped;
+    replay.jumped = false;
+    if (jumped) for (const p of panes) p.focus = '';
+    if (jumped || changed || !replay.playing) refresh();
+    refreshBar();
+    return { ...replay.frame, playing: replay.playing && !replay.scrubbing, speed: replay.speed, jumped };
+  }
+  /** After a jump: settle one-shot effects and redraw each screen's trail up to the playhead. */
+  function primeReplay(frame) {
+    const early = primedSim(frame.sim);
+    for (const p of panes.slice(0, count)) {
+      p.engine.sync(early, frame.session, { dtS: 0 });
+      recorder.seedTrails(p.engine.planetView, frame.timeS);
+    }
+  }
 
   const setup = group('setup', 'Frame and picture');
   let frame = 'earth';
@@ -326,7 +513,8 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
 
   function paint(p) {
     if (!p.last) return;
-    drawHud(p.hud, { ...p.last, offset: Math.max(-p.last.t, p.offset) });
+    const badgeInset = root.classList.contains('pp-clean') ? 56 : 0; // clear of the restore button
+    drawHud(p.hud, { ...p.last, badgeInset, offset: p.last.replay ? 0 : Math.max(-p.last.t, p.offset) });
     p.liveBtn.hidden = !(p.pinned && p.offset < 0);
     p.strip.setAttribute('aria-valuenow', String(Math.round(Math.max(0, p.last.t + p.offset))));
   }
@@ -416,6 +604,10 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
       p.box.querySelector('select[title="View"]').value = p.view;
     }
     count = n;
+    if (replay) {
+      snapshotTrails(panes, replay.saved); // a screen opened mid-replay has an empty live trail
+      replay.jumped = true;
+    }
     grid.dataset.n = String(n);
     panes.forEach((p, i) => { p.box.hidden = i >= n; });
     applyQuality();
@@ -427,6 +619,8 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
 
   function load(vehicleId) {
     const vid = vehicleId === 'fh' ? 'fh' : 'f9b5';
+    if (replay) closeReplayUi();
+    recorder.reset();
     controller.loadScenario('pad-ready', { vehicleId: vid });
     missionTitle = `${vehicleDisplayName(vid)} · Pad Ready`;
     legsDown = false;
@@ -472,19 +666,22 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
     return bodyId;
   }
 
-  /** What the screens are showing right now. */
-  function liveFrame() {
+  /** What the screens are showing right now: the live flight, or the replayed instant. */
+  function shownFrame() {
     const state = controller.getUiState();
-    const { sim, session, feed } = controller;
-    const events = controller.getEvents?.() ?? [];
+    const past = replay?.frame ?? null;
+    const { sim, session, feed } = past ?? controller;
+    const events = past ? past.events : controller.getEvents?.() ?? [];
     const liftoff = events.find((e) => e.type === 'liftoff');
-    const timeS = controller.getTelemetryLatest?.()?.timeS ?? state.timeS ?? 0;
+    const timeS = past ? past.timeS : controller.getTelemetryLatest?.()?.timeS ?? state.timeS ?? 0;
+    const clamped = past ? Boolean(session.activeBody?.constraint) : state.clampsEngaged;
     return {
-      sim, session, feed, state, events, liftoff, timeS,
+      sim, session, feed, state, events, liftoff, timeS, replay: Boolean(past),
       cards: getBodiesSummary(sim, session, feed),
       siteTargets: state.siteTargets ?? [],
       rocketId: session.activeBodyId,
-      onPad: !liftoff && state.clampsEngaged,
+      onPad: !liftoff && clamped,
+      crashed: past ? Boolean(session.contactStatus(session.activeBodyId)?.crashLogged) : state.crashed,
     };
   }
 
@@ -500,24 +697,25 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
 
   function refresh() {
     if (doc.hidden) return;
-    const shown = liveFrame();
+    const shown = shownFrame();
     const { state, events, liftoff, onPad } = shown;
     const flying = Boolean(liftoff);
     const t = flying ? Math.max(0, shown.timeS - liftoff.timeS) : 0;
     const marks = flightEvents(events);
-    const phase = state.crashed ? 'Vehicle lost' : (onPad ? 'Standing by' : (marks.at(-1)?.label ?? 'Ignition'));
+    const phase = shown.crashed ? 'Vehicle lost' : (onPad ? 'Standing by' : (marks.at(-1)?.label ?? 'Ignition'));
     const cache = new Map();
     const read = (id) => cache.get(id) ?? cache.set(id, readBody(shown, id)).get(id);
-    track(shown, read(shown.rocketId).ext);
+    if (!shown.replay) track(shown, read(shown.rocketId).ext);
     panes.slice(0, count).forEach((p, i) => {
       const { ext, engines } = read(applyPane(p, shown));
       const data = [['Apogee', km(ext.apogeeM)], ['Perigee', ext.perigeeM < 0 ? 'Below ground' : km(ext.perigeeM)], ['Downrange', km(ext.downrangeM)], ['G-force', num(ext.accelG, 2, ' g')], ['Dynamic pressure', num(ext.dynamicPressurePa / 1000, 1, ' kPa')], ['TWR', num(ext.twrLive, 2, '')]];
       p.last = {
-        t, flying, marks, phase, unit, showEngines: p.eng, more: p.data ? data : [], engines,
+        t, flying, marks, phase, unit, replay: shown.replay, showEngines: p.eng, more: p.data ? data : [], engines,
         frameTag: frame === 'earth' ? 'EF' : 'ECI', topInset: p.tools.offsetHeight, siteName: p.siteName,
         speed: (frame === 'earth' ? ext.speedRelativeMps : ext.speedInertialMps) ?? 0,
         altitude: ext.baseAltitudeM ?? 0, fuel: ext.tankFillFraction ?? 0, fuelKg: ext.propellantKg ?? 0,
       };
+      p.strip.hidden = shown.replay;
       placeScrubber(p);
       paint(p);
       const on = soundPane === i;
@@ -525,8 +723,15 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
       p.soundBtn.setAttribute('aria-pressed', String(on));
       p.soundBtn.setAttribute('aria-label', on ? 'Sound on. Turn off' : 'Play sound from this screen');
     });
-    const action = state.clampsEngaged && !flying ? 'Launch' : (state.paused ? 'Resume' : 'Pause');
+    const liveAction = state.clampsEngaged && !flying ? 'Launch' : (state.paused ? 'Resume' : 'Pause');
+    const action = shown.replay ? (replay.playing ? 'Pause' : 'Play') : liveAction;
     decorate(mainBtn, action === 'Pause' ? 'pause' : 'play', action);
+    mainBtn.title = shown.replay ? 'Play or pause the replay (Space)' : 'Launch / pause (Space)';
+    for (const [control, title] of [[seqBtn, 'Trigger flight events by hand'], [ffSel, 'Skip ahead'], [warpSel, 'Time warp']]) {
+      control.disabled = shown.replay;
+      control.title = shown.replay ? COMMAND_LOCKED : title;
+    }
+    if (!replayMenu.hidden) refreshReplayMenu();
     cueTitle.textContent = missionTitle;
     cuePhase.textContent = phase;
     refreshSequence(state);
@@ -540,17 +745,27 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
     ' ': () => mainBtn.click(), r: () => resetBtn.click(), e: () => frameBtn.click(), d: () => debriefBtn.click(),
     f: () => toggleFullscreen(), h: () => setClean(!root.classList.contains('pp-clean')), '?': () => helpBtn.click(),
     u: () => { const all = Object.keys(UNITS); unit = all[(all.indexOf(unit) + 1) % all.length]; refresh(); },
+    p: () => replayLast(QUICK_REPLAY_S),
     1: () => setLayout(1), 2: () => setLayout(2), 3: () => setLayout(3), 4: () => setLayout(4),
   };
   function onKeydown(event) {
-    if (event.key === 'Escape' && popovers.close()) return;
+    if (event.key === 'Escape') {
+      if (popovers.close()) return;
+      if (replay && !dialog.isOpen) { event.preventDefault(); exitReplay(); }
+      return;
+    }
     if (event.ctrlKey || event.metaKey || event.altKey || dialog.isOpen) return;
     const tag = event.target?.tagName;
-    if (/SELECT|INPUT|TEXTAREA/.test(tag)) return;
+    // The replay slider is an input, but the page shortcuts still apply while it has focus.
+    if (event.target !== range && /SELECT|INPUT|TEXTAREA/.test(tag)) return;
     // Space and Enter already activate a focused button or link.
     if (/BUTTON|^A$/.test(tag) && (event.key === ' ' || event.key === 'Enter')) return;
-    const run = keys[event.key.toLowerCase()];
-    if (run) { event.preventDefault(); run(); }
+    const key = event.key.toLowerCase();
+    // Shift+R must be read before plain R, which resets the flight.
+    const run = event.shiftKey && key === 'r' ? keys.p : keys[key];
+    if (!run) return;
+    event.preventDefault();
+    if (!event.repeat) run();
   }
   doc.addEventListener('keydown', onKeydown);
   const timer = globalThis.setInterval(refresh, 80);
@@ -560,6 +775,8 @@ function mountShell({ root, controller, engine, initialMissionTitle, audio = nul
   return {
     refresh,
     status,
+    replayStep,
+    primeReplay,
     listener: () => (panes[soundPane] ?? panes[0]).engine,
     listenerBodyId: () => (panes[soundPane] ?? panes[0]).bodyId,
     syncPanes(sim, session, options) { for (const p of panes.slice(1, count)) p.engine.sync(sim, session, options); },
@@ -657,6 +874,7 @@ async function boot() {
   const audioState = { userMuted: true };
   audio.setMuted(true);
   const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? { matches: false };
+  const recorder = createReplayRecorder();
 
   const shell = mountShell({
     root,
@@ -668,6 +886,7 @@ async function boot() {
     makeEngine,
     sites,
     isMobile,
+    recorder,
   });
 
   if (launchNotice) shell.status(launchNotice);
@@ -714,30 +933,37 @@ async function boot() {
     const dt = Math.min(0.25, Math.max(0, (now - lastFrameMs) / 1000));
     lastFrameMs = now;
     try {
-      controller.advanceFrame(dt, { sync: false });
-      audio.record(audioAdapter.extract(controller.sim, controller.session));
-      const timeS = controller.sim.state.tick / SIM_HZ;
-      const bodyId = shell.listenerBodyId() ?? controller.session.activeBodyId;
+      const past = shell.replayStep(dt);
+      if (!past) {
+        controller.advanceFrame(dt, { sync: false });
+        recorder.capture(controller.sim, controller.session, controller.feed);
+      }
+      const { sim, session } = past ?? controller;
+      const warp = past ? past.speed : controller.timeScale;
+      audio.record(audioAdapter.extract(sim, session));
+      const timeS = sim.state.tick / SIM_HZ;
+      const bodyId = shell.listenerBodyId() ?? session.activeBodyId;
       const listener = extractListenerEcef(
         { ...shell.listener().getAudioListenerState(), bodyId },
-        controller.sim,
+        sim,
       ) ?? {};
       const sound = audio.update({
         simTimeS: timeS,
         ...listener,
         onboardBodyId: listener.onboardBodyId ?? bodyId,
         cinematicFx: engine.quality?.preset ?? 'medium',
-        warp: controller.timeScale,
-        paused: controller.paused,
+        warp,
+        paused: past ? !past.playing : controller.paused,
         userMuted: audioState.userMuted,
       });
       const options = {
-        dtS: dt, timeS, timeScale: controller.timeScale,
-        interpAccS: controller.getRenderAlphaS?.() ?? 0,
+        dtS: dt, timeS, timeScale: warp,
+        interpAccS: past ? 0 : controller.getRenderAlphaS?.() ?? 0,
         acousticShakeLevel: sound.shakeLevel, reducedMotion: reducedMotion.matches,
       };
-      engine.sync(controller.sim, controller.session, options);
-      shell.syncPanes(controller.sim, controller.session, options);
+      if (past?.jumped) shell.primeReplay(past);
+      engine.sync(sim, session, options);
+      shell.syncPanes(sim, session, options);
     } catch (error) {
       try { controller.pause(); } catch { /* already stopped */ }
       window.f9ShowError?.(error);

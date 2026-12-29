@@ -33,6 +33,42 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--mist);
 .pp-menu a[aria-current] { color: var(--accent); font-weight: 600; box-shadow: inset 2px 0 var(--accent); }
 .pp-pop p.soft { padding: 2px 2px 0; }
 
+.pp-replay-menu { width: 300px; gap: 8px; }
+.pp-replay-menu > b { padding: 2px 2px 0; font-size: 12px; }
+.pp-replay-menu p { margin: 0; font-size: 11.5px; }
+.pp-row { display: flex; align-items: center; gap: 6px; }
+.pp-row > .pp-btn { flex: 1; }
+.sp-root .pp-row input { width: 76px; height: 32px; margin: 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--raise); color: var(--ink); font: 500 13px var(--f-num); }
+.sp-root .pp-row input:disabled { opacity: .4; }
+.pp-row .soft { flex: 1; font-size: 12px; }
+.sp-root .pp-row > input ~ .pp-btn { flex: none; min-width: 72px; }
+.pp-clips { display: flex; flex-direction: column; gap: 4px; }
+.sp-root .pp-btn.pp-clip { flex: none; justify-content: space-between; gap: 12px; width: 100%; }
+.pp-clip .num { color: var(--soft); font-size: 11px; }
+
+.pp-replay { display: grid; grid-template: "info controls range return" auto / auto auto minmax(120px, 1fr) auto; align-items: center; gap: 6px 12px; margin: 6px 6px 0; padding: 7px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--raise); box-shadow: var(--shadow); }
+.pp-replay-info { grid-area: info; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; white-space: nowrap; }
+.pp-replay-info b { overflow: hidden; max-width: 140px; text-overflow: ellipsis; }
+.pp-replay-info .num { min-width: 20ch; color: var(--soft); font: 500 11.5px var(--f-num); font-variant-numeric: tabular-nums; }
+.pp-replay-badge { padding: 3px 9px; border-radius: 20px; background: #b06008; color: #fff; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; }
+.pp-replay-controls { grid-area: controls; display: flex; align-items: center; gap: 4px; }
+.pp-replay-controls .pp-group { margin-left: 4px; padding: 0; border: 0; }
+.sp-root .pp-replay-controls > .pp-btn:first-child { min-width: 84px; }
+.sp-root input.pp-replay-range { grid-area: range; width: 100%; height: 24px; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; accent-color: var(--accent); cursor: pointer; }
+.sp-root .pp-btn.pp-replay-return { grid-area: return; }
+.sp-root.pp-clean .pp-replay { display: none; }
+@media (max-width: 1000px) {
+  .pp-replay { grid-template: "info return" auto "controls controls" auto "range range" auto / minmax(0, 1fr) auto; }
+}
+@media (max-width: 700px) {
+  .pp-replay { margin: 4px 4px 0; padding: 6px 8px; gap: 4px 8px; }
+  .pp-replay-info { flex-wrap: wrap; row-gap: 2px; }
+  .pp-replay-info b { max-width: 120px; }
+  .pp-replay-info .num { flex-basis: 100%; }
+  .sp-root .pp-replay-controls > .pp-btn:first-child { min-width: 76px; }
+  .sp-root .pp-replay-controls .pp-btn { padding: 0 8px; }
+}
+
 .pp-grid { flex: 1; min-height: 0; display: grid; gap: 6px; padding: 6px; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .pp-grid[data-n="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pp-grid[data-n="3"], .pp-grid[data-n="4"] { grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); }

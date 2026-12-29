@@ -141,10 +141,10 @@ export function drawHud(canvas, d) {
 
   // Timeline arc.
   const R = (half * half + rise * rise) / (2 * rise), cy = apex + R, th = Math.asin(half / R), up = -Math.PI / 2;
-  const view = d.t + d.offset;
+  const view = d.replay ? d.t : d.t + d.offset;
   arc(W / 2, cy, R, up - th, up, '#f4f6fb', 2);
   arc(W / 2, cy, R, up, up + th, 'rgba(244,246,251,.34)', 1.5);
-  const past = d.offset < -0.25 ? d.marks.filter((m) => m.t <= view + 0.25).at(-1) : null;
+  const past = !d.replay && d.offset < -0.25 ? d.marks.filter((m) => m.t <= view + 0.25).at(-1) : null;
   let edge = -Infinity;
   for (const m of d.marks) {
     const a = ((m.t - view) * (half / ARC_SPAN_S)) / R;
@@ -157,13 +157,13 @@ export function drawHud(canvas, d) {
   }
   c.fillStyle = '#8fb0ff'; c.fillRect(W / 2 - 1, apex - 8, 2, 16);
   if (!tiny) {
-    const head = past ? `${past.label} at T+${mmss(Math.max(0, past.t))}` : (d.offset < -0.25 ? 'Looking back. Gauges stay live.' : d.phase);
+    const head = past ? `${past.label} at T+${mmss(Math.max(0, past.t))}` : (!d.replay && d.offset < -0.25 ? 'Looking back. Gauges stay live.' : d.phase);
     text(head, W / 2, apex - 13, 12, '#fff', SANS, half * 2);
   }
   const clockSize = tiny ? 13 : clamp(H / 24, 17, 28);
   text(`T${d.flying ? '+' : '−'}${mmss(Math.max(0, view))}`, W / 2, H - (tiny ? 7 : 16), clockSize, '#fff', MONO);
 
-  if (d.replay) pill('REPLAY', W - 8, top + 4, 'rgba(176,96,8,.92)', tiny ? 9 : 11);
+  if (d.replay) pill('REPLAY', W - 8 - (d.badgeInset ?? 0), top + 4, 'rgba(176,96,8,.92)', tiny ? 9 : 11);
   if (d.siteName) pill(`Viewing ${d.siteName}. Gauges: rocket`, W - 8, top + (d.replay ? 28 : 4), 'rgba(34,52,92,.86)', tiny ? 9 : 11);
 
   // Data column: stacked when there is room, one line per value when there is not.
