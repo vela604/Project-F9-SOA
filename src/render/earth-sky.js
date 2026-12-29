@@ -553,6 +553,14 @@ export function createEarthSky({
   const ambient = new THREE.AmbientLight(0xdce8f8, 0.22);
   ambient.name = 'ambient-fill';
   scene.add(ambient);
+  const nightFill = typeof THREE.HemisphereLight === 'function'
+    ? new THREE.HemisphereLight(0x4a6694, 0x161d29, 0)
+    : null;
+  if (nightFill) {
+    nightFill.name = 'night-ambient-fill';
+    nightFill.visible = false;
+    scene.add(nightFill);
+  }
 
   // Sun and moon discs.
   const sun = new THREE.Mesh(
@@ -1330,6 +1338,12 @@ export function createEarthSky({
     const sunLit = altitude < HORIZON_FADE_ALTITUDE_M
       ? Math.min(eclipseLit, horizonLit)
       : eclipseLit;
+    if (nightFill) {
+      const nightAmt = hillaireActive ? clamp01((0.35 - dayFactor) / 0.35) : 0;
+      nightFill.position.set(_up[0], _up[1], _up[2]);
+      nightFill.intensity = planetMode ? (0.18 * nightAmt) : (0.58 * nightAmt);
+      nightFill.visible = nightAmt > 0.01;
+    }
     if (!hillaireActive) {
       sunLight.intensity = SUN_LIGHT_INTENSITY * sunLit;
       hemisphere.position.set(_up[0], _up[1], _up[2]);
@@ -1403,6 +1417,7 @@ export function createEarthSky({
     scene.remove?.(sunLight);
     scene.remove?.(hemisphere);
     scene.remove?.(ambient);
+    if (nightFill) scene.remove?.(nightFill);
     scene.fog = null;
     bg?.dispose?.();
     shadows?.dispose?.();

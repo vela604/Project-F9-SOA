@@ -23,7 +23,7 @@ vec3 karis() {
   float total = 0.0;
   for (int i = 0; i < 5; i++) {
     vec2 o = i == 4 ? vec2(0.0) : vec2(i < 2 ? -1.0 : 1.0, mod(float(i), 2.0) < 0.5 ? -1.0 : 1.0);
-    vec3 c = min(tap(o.x, o.y), vec3(64.0));
+    vec3 c = min(tap(o.x, o.y), vec3(16.0));
     float w = 1.0 / (1.0 + luma(c));
     sum += c * w;
     total += w;
@@ -48,7 +48,7 @@ void main() {
     vec4 f = 0.25 * (texture(tFx, vUv + uTexel * vec2(-1.0)) + texture(tFx, vUv + uTexel * vec2(1.0, -1.0))
       + texture(tFx, vUv + uTexel * vec2(-1.0, 1.0)) + texture(tFx, vUv + uTexel));
     c *= 1.0 - clamp(f.a, 0.0, 1.0);
-    glow = bright(min(max(f.rgb, vec3(0.0)), vec3(64.0)), 0.7 * uThreshold) * uFxGlow;
+    glow = bright(min(max(f.rgb, vec3(0.0)), vec3(16.0)), 0.7 * uThreshold) * uFxGlow;
   }
   outColor = vec4(bright(c, uThreshold) + glow, 1.0);
 }
@@ -80,14 +80,19 @@ vec3 aces(vec3 c) {
 }
 void main() {
   vec2 uv = vUv;
+  vec4 fxRaw = uHasFx > 0.5 ? texture(tFx, vUv) : vec4(0.0);
   if (uHaze > 0.0) {
-    vec2 d = (uv - uHazeCenter) * vec2(uAspect, 1.0);
-    float fall = 1.0 - smoothstep(0.02, 0.25, length(d));
-    uv += vec2(sin(uv.y * 160.0 + uTimeS * 23.0), cos(uv.x * 140.0 + uTimeS * 19.0)) * uHaze * fall * 0.004;
+    vec2 d = (vUv - uHazeCenter) * vec2(uAspect, 1.0);
+    float fall = 1.0 - smoothstep(0.01, 0.14, length(d));
+    float plumeMask = uHasFx > 0.5
+      ? smoothstep(0.01, 0.22, clamp(fxRaw.a + length(fxRaw.rgb) * 0.45, 0.0, 1.0))
+      : 1.0;
+    uv += vec2(sin(vUv.y * 190.0 + uTimeS * 25.0), cos(vUv.x * 165.0 + uTimeS * 21.0))
+      * uHaze * fall * plumeMask * 0.0014;
   }
   vec3 c = texture(tSrc, uv).rgb;
   if (uHasFx > 0.5) {
-    vec4 fx = texture(tFx, uv);
+    vec4 fx = uHaze > 0.0 ? texture(tFx, uv) : fxRaw;
     c = c * (1.0 - clamp(fx.a, 0.0, 1.0)) + fx.rgb;
   }
   c += uBloom * texture(tBloom, uv).rgb;

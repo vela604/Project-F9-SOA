@@ -42,7 +42,7 @@ vec3 earthFixed(vec3 v) {
   s = swap(s, '1.0 - 0.7 * cloudAlpha', '1.0 - 0.7 * uCloudShadow * cloudAlpha');
   s = swap(s, 'float a2 = 0.02;', `float rough = textureGrad(uRoughnessMap, uv, gx, gy).g;
     float a2 = mix(0.02, max(rough * rough * rough * rough, 0.002), uHasRoughMap);`);
-  s = swap(s, '* 1.35;', '* 1.35 * uCityGain;');
+  s = swap(s, '* 1.35;', '* (0.04 + 0.50 * smoothstep(2000.0, 30000.0, uCamH)) * uCityGain;');
   s = s.replaceAll('uWaveOriginM', 'uWaveOffset');
   return s.replace(/\buTransTex\b/g, 'uTrans').replace(/\buMsTex\b/g, 'uMS')
     .replace(/\buIrrTex\b/g, 'uIrradiance').replace(/\buSkyTex\b/g, 'uSkyView')

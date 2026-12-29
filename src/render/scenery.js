@@ -271,7 +271,7 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     let light = null;
     if (typeof THREE.SpotLight === 'function') {
       try {
-        light = new THREE.SpotLight(color, 0, distance, 0.82, 0.55, 1.4);
+        light = new THREE.SpotLight(color, 0, distance, 1.05, 0.72, 1.4);
         light.position.set(x, y + 0.05, z);
         if (light.target) {
           light.target.position.set(aimX, aimY, aimZ);
@@ -298,7 +298,7 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
       castShadow: Boolean(castShadow),
       bulbMat,
       haloMat,
-      haloBaseOpacity: 0.2,
+      haloBaseOpacity: 0.1,
       bulb,
       halo,
       housing,
@@ -313,12 +313,12 @@ export function createSceneryManager({ THREE, scene = null, sites = null, option
     for (const fixture of entry.lights ?? []) {
       if (!fixture) continue;
       if (active) activeCount += 1;
-      if (fixture.bulbMat) fixture.bulbMat.emissiveIntensity = 0.08 + 3.2 * nightFactor;
+      if (fixture.bulbMat) fixture.bulbMat.emissiveIntensity = 0.08 + 3.05 * nightFactor;
       if (fixture.haloMat) {
         fixture.haloMat.opacity = fixture.haloBaseOpacity * Math.min(1, 0.15 + nightFactor);
       }
       if (fixture.light) {
-        fixture.light.intensity = active ? fixture.baseIntensity * nightFactor : 0;
+        fixture.light.intensity = active ? fixture.baseIntensity * 0.11 * nightFactor : 0;
         if ('castShadow' in fixture.light) {
           const shadowFixture = Boolean(
             allowShadow && active && shadowsEnabled && fixture.castShadow && nightFactor > 0.15 && !shadowUsed,

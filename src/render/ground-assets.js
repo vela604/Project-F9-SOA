@@ -306,7 +306,7 @@ export function buildStrongbackPadAsset(site, ctx) {
     const { x, z } = masts[k];
     floodlights.push(floodlight(group, {
       x: x * 0.98, y: 32.5, z: z * 0.98,
-      aimX: 0, aimY: mountTopY + 12, aimZ: 0,
+      aimX: 0, aimY: mountTopY + 26, aimZ: 0,
       color: 0xfff1d6, intensity: 560, distance: 165, angle: 0.8,
       castShadow: k < 2, bulbRadius: 0.56,
     }));
@@ -516,7 +516,7 @@ export function buildHeavyStrongbackPadAsset(site, ctx) {
     const [x, z] = lightSpots[k];
     floodlights.push(floodlight(group, {
       x, y: 30, z,
-      aimX: 0, aimY: mountTopY + 12, aimZ: 0,
+      aimX: 0, aimY: mountTopY + 26, aimZ: 0,
       color: 0xfff1d6, intensity: 560, distance: 170, angle: 0.8,
       castShadow: k < 2, bulbRadius: 0.56,
     }));

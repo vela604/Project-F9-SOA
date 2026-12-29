@@ -524,13 +524,19 @@ export function createRenderEngine({
         firingThrust = Math.max(0, clusterState.maxThrottle);
       }
     }
-    const projected = focusBodyId ? projectBodyToScreen(sim, focusBodyId) : null;
+    const plumeOrigin = (volumetricFx && focusBodyId)
+      ? volumetricFx.clusters?.get?.(focusBodyId)?.plumeOriginRender ?? null
+      : null;
+    const projected = plumeOrigin
+      ? projectRenderPosToScreen(plumeOrigin, focusBodyId)
+      : (focusBodyId ? projectBodyToScreen(sim, focusBodyId) : null);
     if (projected) {
+      const screenX = projected.onScreen ? projected.nx : projected.edgeNx;
       const screenY = projected.onScreen ? projected.ny : projected.edgeNy;
-      lastHeatHazeCenter[0] = projected.onScreen ? projected.nx : projected.edgeNx;
-      lastHeatHazeCenter[1] = 1 - screenY;
+      lastHeatHazeCenter[0] = Math.max(0, Math.min(1, screenX));
+      lastHeatHazeCenter[1] = Math.max(0, Math.min(1, 1 - screenY));
       lastHeatHazeStrength = (projected.onScreen && firingThrust > 0.01)
-        ? 0.35 * Math.min(1, firingThrust)
+        ? 0.16 * Math.min(1, firingThrust)
         : 0;
     } else {
       lastHeatHazeCenter[0] = 0.5;
@@ -704,14 +710,11 @@ export function createRenderEngine({
     return ((deg % 360) + 360) % 360;
   }
 
-  function projectBodyToScreen(sim, bodyId) {
-    if (!sim?.state?.bodies || !bodyId) return null;
-    const body = sim.state.bodies.get(bodyId);
-    if (!body?.r) return null;
-    origin.eciToRenderPos(_projPos, body.r);
-    const dx = _projPos[0] - camera.position.x;
-    const dy = _projPos[1] - camera.position.y;
-    const dz = _projPos[2] - camera.position.z;
+  function projectRenderPosToScreen(renderPos, bodyId = null) {
+    if (!renderPos) return null;
+    const dx = renderPos[0] - camera.position.x;
+    const dy = renderPos[1] - camera.position.y;
+    const dz = renderPos[2] - camera.position.z;
     const distanceM = Math.hypot(dx, dy, dz);
     readCameraBasis(_camRight, _camUp, _camFwd);
     const viewX = dx * _camRight[0] + dy * _camRight[1] + dz * _camRight[2];
@@ -748,7 +751,7 @@ export function createRenderEngine({
     const edgeNy = Math.max(minY, Math.min(maxY, 0.5 + dirY * sEdge));
     const angleRad = Math.atan2(dirY, dirX);
     return {
-      bodyId: body.id,
+      bodyId,
       onScreen,
       inFront,
       nx,
@@ -759,6 +762,16 @@ export function createRenderEngine({
       distanceM,
     };
   }
+
+  function projectBodyToScreen(sim, bodyId) {
+    if (!sim?.state?.bodies || !bodyId) return null;
+    const body = sim.state.bodies.get(bodyId);
+    if (!body?.r) return null;
+    origin.eciToRenderPos(_projPos, body.r);
+    return projectRenderPosToScreen(_projPos, body.id);
+  }
+
+
 
   function dispose() {
     if (canvas?.removeEventListener) {

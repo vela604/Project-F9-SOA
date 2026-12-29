@@ -12,6 +12,7 @@
  * namespace by injection (zero top-level `three` import).
  */
 
+import { EARTH } from '../config/constants.js';
 import * as quat from '../math/quat.js';
 import { VIEW_MODES } from './cameras.js';
 import { computeOsculatingOrbit, sampleOsculatingOrbit } from './orbit-math.js';
@@ -21,12 +22,29 @@ export { VIEW_MODES };
 const ORBIT_SAMPLES = 360;
 const MARKER_RADIUS = 1;
 
+const TWO_PI = Math.PI * 2;
+const LOCAL_ARC_SAMPLES = 180;
+const LOCAL_TRAIL_MIN_MOVE_M = 15;
+const LOCAL_TRAIL_TICK_MIN_MOVE_M = 1.5;
+const LOCAL_TRAIL_EVERY_TICKS = 24;
+const TRAIL_RESET_JUMP_M = 100000;
+
 const COLOR_FOCUS = 0x38d9a9;
 const COLOR_BLIP_FOCUS = 0x35d6ff;
 const COLOR_BLIP_BOOSTER = 0xffa94d;
 const COLOR_BLIP_FAIRING = 0x94a3b8;
 const COLOR_BOOSTER = 0xffa94d;
 const COLOR_FAIRING = 0x868e96;
+const BODY_TRAIL_PALETTE = Object.freeze([
+  0x22d3ee, // primary / stack (electric cyan)
+  0xff922b, // booster / stage 1 (launch amber-orange)
+  0xf06595, // side booster L (vivid coral-magenta)
+  0x69db7c, // side booster R (bright emerald)
+  0xa5b4fc, // fairing A (soft lavender)
+  0xfacc15, // fairing B / payload (solar gold)
+  0x38bdf8, // upper stage (sky blue)
+  0xc084fc, // extra body (violet)
+]);
 const COLOR_APOAPSIS = 0x4dabf7;
 const COLOR_PERIAPSIS = 0x51cf66;
 const COLOR_ATMOSPHERE = 0xff922b;
@@ -70,10 +88,13 @@ export function createPlanetView({
 
   let viewMode = 'local';
   let orbitsEnabled = true;
+  let localOrbitOverride = false;
   let trailsEnabled = true;
   const orbitsByBody = new Map();
   const trails = new Map();
   const orbitLines = new Map();
+  const bodyColors = new Map();
+  const lineMaterialByColor = new Map();
 
   const orbitGroup = new THREE.Group();
   orbitGroup.name = 'planet-orbit-lines';
@@ -134,18 +155,58 @@ export function createPlanetView({
     return 'booster';
   }
 
+  function colorForBody(bodyId, body = null) {
+    if (bodyColors.has(bodyId)) return bodyColors.get(bodyId);
+    const id = String(bodyId ?? '');
+    const role = String(body?.role ?? '');
+    let chosen = null;
+    if (bodyColors.size === 0) {
+      chosen = BODY_TRAIL_PALETTE[0];
+    } else if (/fairing/i.test(id)) {
+      chosen = /b|2|right|starboard/i.test(id) ? BODY_TRAIL_PALETTE[5] : BODY_TRAIL_PALETTE[4];
+    } else if (/sl[-_]?b|left|port/i.test(id)) {
+      chosen = BODY_TRAIL_PALETTE[2];
+    } else if (/sr[-_]?b|right|starboard/i.test(id)) {
+      chosen = BODY_TRAIL_PALETTE[3];
+    } else if (role === 'upper' || /s2|upper/i.test(id)) {
+      chosen = BODY_TRAIL_PALETTE[6];
+    } else if (role === 'booster' || /s1|booster|core/i.test(id)) {
+      chosen = BODY_TRAIL_PALETTE[1];
+    }
+    const used = new Set(bodyColors.values());
+    if (chosen === null || used.has(chosen)) {
+      chosen = BODY_TRAIL_PALETTE.find((c) => !used.has(c))
+        ?? BODY_TRAIL_PALETTE[bodyColors.size % BODY_TRAIL_PALETTE.length];
+    }
+    bodyColors.set(bodyId, chosen);
+    return chosen;
+  }
+
+  function materialForColor(hex) {
+    let mat = lineMaterialByColor.get(hex);
+    if (!mat) {
+      mat = new THREE.LineBasicMaterial({ color: hex });
+      lineMaterialByColor.set(hex, mat);
+    }
+    return mat;
+  }
+
   function applyVisibility() {
-    const showOrbit = viewMode === 'planet' || showOrbitInLocal;
+    const showOrbit = viewMode === 'planet' || showOrbitInLocal || localOrbitOverride;
     orbitGroup.visible = showOrbit && orbitsEnabled;
     markerGroup.visible = viewMode === 'planet';
-    trailGroup.visible = viewMode === 'planet' && trailsEnabled;
+    trailGroup.visible = trailsEnabled;
     bodyMarkerGroup.visible = viewMode === 'planet';
     velocityGroup.visible = viewMode === 'planet' && Boolean(velocityArrow);
+    for (const entry of trails.values()) {
+      entry.line.visible = trailsEnabled && entry.samples.length >= 2;
+    }
   }
   applyVisibility();
 
   function setOrbitVisible(visible) {
     orbitsEnabled = Boolean(visible);
+    localOrbitOverride = orbitsEnabled;
     applyVisibility();
     return orbitsEnabled;
   }
@@ -173,6 +234,7 @@ export function createPlanetView({
     geometry.setAttribute('position', attr);
     const line = new THREE.Line(geometry, orbitMaterials[roleFor(bodyId, focusId)]);
     line.name = `orbit-${bodyId}`;
+    line.frustumCulled = false;
     line.visible = false;
     orbitGroup.add(line);
     entry = { line, geometry, positions, attr, capacity };
@@ -180,17 +242,48 @@ export function createPlanetView({
     return entry;
   }
 
-  function updateOrbitLine(bodyId, focusId, elements, origin) {
+  function sampleLocalPredictedArc(elements) {
+    // Sub-orbital local view: sample dense forward pure-gravity osculating arc from current
+    // position to predicted ground impact (ignoring air drag), instead of wasting vertices
+    // inside Earth's interior.
+    if (
+      viewMode === 'local'
+      && elements.kind === 'elliptic'
+      && elements.rp < EARTH.a
+      && elements.groundIntersections
+      && elements.eciAtTrueAnomaly
+    ) {
+      const nuAsc = Math.abs(elements.groundIntersections.ascending.nu);
+      const nuDesc = TWO_PI - nuAsc;
+      const nuNow = ((elements.trueAnomalyRad % TWO_PI) + TWO_PI) % TWO_PI;
+      if (nuNow >= nuDesc - 1e-6) return { points: [] };
+      const span = nuDesc - nuNow;
+      // Skip tiny degenerate pad-rest micro-arcs (< 0.001 rad ~ 6 km chord at apoapsis <= pad).
+      if (elements.ra - EARTH.a < 25 || span < 1e-5) return { points: [] };
+      const points = [];
+      const steps = Math.min(LOCAL_ARC_SAMPLES, orbitSamples);
+      for (let i = 0; i <= steps; i += 1) {
+        const nu = nuNow + (span * i) / steps;
+        points.push(elements.eciAtTrueAnomaly(nu));
+      }
+      return { points };
+    }
+    return sampleOsculatingOrbit(elements, {
+      samples: orbitSamples,
+      maxRadiusM: Math.max(elements.ra !== Infinity ? elements.ra * 1.2 : 0, 8e7),
+    });
+  }
+
+  function updateOrbitLine(bodyId, focusId, elements, origin, body = null) {
     const entry = ensureOrbitLine(bodyId, focusId);
-    entry.line.material = orbitMaterials[roleFor(bodyId, focusId)];
+    entry.line.material = viewMode === 'local'
+      ? materialForColor(colorForBody(bodyId, body))
+      : orbitMaterials[roleFor(bodyId, focusId)];
     if (!elements?.valid || elements.kind === 'radial') {
       entry.line.visible = false;
       return 0;
     }
-    const { points } = sampleOsculatingOrbit(elements, {
-      samples: orbitSamples,
-      maxRadiusM: Math.max(elements.ra !== Infinity ? elements.ra * 1.2 : 0, 8e7),
-    });
+    const { points } = sampleLocalPredictedArc(elements);
     if (points.length < 2) {
       entry.line.visible = false;
       return 0;
@@ -269,7 +362,7 @@ export function createPlanetView({
     return bodyMarkers.size;
   }
 
-  function ensureTrail(bodyId) {
+  function ensureTrail(bodyId, body = null) {
     let entry = trails.get(bodyId);
     if (entry) return entry;
     const capacity = Math.max(maxTrailPoints, 400);
@@ -277,8 +370,10 @@ export function createPlanetView({
     const positions = new Float32Array(capacity * 3);
     const attr = new THREE.Float32BufferAttribute(positions, 3);
     geometry.setAttribute('position', attr);
-    const line = new THREE.Line(geometry, orbitMaterials[isFairing(bodyId) ? 'fairing' : 'booster']);
+    const mat = materialForColor(colorForBody(bodyId, body));
+    const line = new THREE.Line(geometry, mat);
     line.name = `trail-${bodyId}`;
+    line.frustumCulled = false;
     line.visible = false;
     trailGroup.add(line);
     entry = { samples: [], lastTick: null, lastPos: null, line, geometry, positions, attr, capacity };
@@ -292,12 +387,26 @@ export function createPlanetView({
     const tick = Number.isFinite(sim.state.tick) ? sim.state.tick : 0;
     let appended = 0;
     for (const body of sim.state.bodies.values()) {
-      const entry = ensureTrail(body.id);
+      const entry = ensureTrail(body.id, body);
+      // Reset stale trail cleanly on scenario rewind or teleport jump.
+      if (entry.lastTick !== null && tick < entry.lastTick) {
+        entry.samples.length = 0;
+        entry.lastTick = null;
+      }
       const last = entry.samples[entry.samples.length - 1] ?? null;
       const moved = last
         ? Math.hypot(body.r[0] - last[0], body.r[1] - last[1], body.r[2] - last[2])
         : Infinity;
-      if (last && tick - (entry.lastTick ?? 0) < trailSampleEveryTicks && moved < trailMinMoveM) continue;
+      if (last && moved > TRAIL_RESET_JUMP_M && tick - (entry.lastTick ?? 0) <= 2) {
+        entry.samples.length = 0;
+      } else if (last) {
+        if (viewMode === 'local') {
+          const tickDue = tick - (entry.lastTick ?? 0) >= LOCAL_TRAIL_EVERY_TICKS && moved >= LOCAL_TRAIL_TICK_MIN_MOVE_M;
+          if (moved < LOCAL_TRAIL_MIN_MOVE_M && !tickDue) continue;
+        } else {
+          if (tick - (entry.lastTick ?? 0) < trailSampleEveryTicks && moved < trailMinMoveM) continue;
+        }
+      }
       entry.samples.push(Float64Array.from(body.r));
       entry.lastTick = tick;
       if (entry.samples.length > maxTrailPoints) entry.samples.splice(0, entry.samples.length - maxTrailPoints);
@@ -306,8 +415,8 @@ export function createPlanetView({
     return { bodies: sim.state.bodies.size, samples: appended };
   }
 
-  function updateTrail(bodyId, origin) {
-    const entry = ensureTrail(bodyId);
+  function updateTrail(bodyId, origin, body = null) {
+    const entry = ensureTrail(bodyId, body);
     if (entry.samples.length < 2) {
       entry.line.visible = false;
       return 0;
@@ -329,7 +438,7 @@ export function createPlanetView({
     entry.attr.count = count;
     entry.geometry.setDrawRange?.(0, count);
     entry.geometry.computeBoundingSphere?.();
-    entry.line.visible = viewMode === 'planet';
+    entry.line.visible = trailsEnabled;
     return count;
   }
 
@@ -366,7 +475,7 @@ export function createPlanetView({
     if (!sim?.state?.bodies || !origin) return getStats();
     if (options.record !== false) recordSample(sim);
     const focusId = focusBody?.id ?? null;
-    const computeAll = viewMode === 'planet' || showOrbitInLocal;
+    const computeAll = viewMode === 'planet' || showOrbitInLocal || localOrbitOverride;
 
     let orbitKinds = 0;
     for (const body of sim.state.bodies.values()) {
@@ -374,7 +483,7 @@ export function createPlanetView({
       if (!computeAll && !isFocus) continue;
       const elements = computeOsculatingOrbit(body.r, body.v);
       orbitsByBody.set(body.id, elements);
-      updateOrbitLine(body.id, focusId, elements, origin);
+      updateOrbitLine(body.id, focusId, elements, origin, body);
       if (elements.valid) orbitKinds += 1;
     }
 
@@ -399,7 +508,7 @@ export function createPlanetView({
         trails.delete(bodyId);
         continue;
       }
-      updateTrail(bodyId, origin);
+      updateTrail(bodyId, origin, sim.state.bodies.get(bodyId) ?? null);
     }
     updateVelocity(focusBody, origin, cameraDistance);
     return getStats();
@@ -446,6 +555,9 @@ export function createPlanetView({
     markerGeometry.dispose?.();
     for (const material of markerMaterials.values()) material.dispose?.();
     for (const material of Object.values(orbitMaterials)) material.dispose?.();
+    for (const material of lineMaterialByColor.values()) material.dispose?.();
+    lineMaterialByColor.clear();
+    bodyColors.clear();
     for (const group of [bodyMarkerGroup]) group.clear?.();
     bodyMarkerGeometry.dispose?.();
     for (const material of Object.values(bodyMarkerMaterials)) material.dispose?.();
