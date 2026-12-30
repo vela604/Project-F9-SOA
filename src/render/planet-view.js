@@ -36,6 +36,8 @@ const RIBBON_MIN_HALF_W_LOCAL = 0.14;
 const RIBBON_OTHER_TRAIL_SCALE = 0.38; // bodies not under command draw thinner
 const ORBIT_DASH_PITCH_RAD = 0.018;
 const ORBIT_DASH_DUTY = 0.58;
+const REFERENCE_FOV_DEG = 45;
+const REFERENCE_HALF_TAN = Math.tan((REFERENCE_FOV_DEG * Math.PI) / 360);
 
 const COLOR_FOCUS = 0x38d9a9;
 const COLOR_BLIP_FOCUS = 0x35d6ff;
@@ -288,6 +290,7 @@ export function createPlanetView({
     dashed = false,
     angularWidth = RIBBON_TRAIL_ANGULAR_W,
     minHalfWidth = RIBBON_MIN_HALF_W_LOCAL,
+    dashPitchRad = ORBIT_DASH_PITCH_RAD,
     visible = true,
   } = {}) {
     if (!visible || pointCount < 2) {
@@ -332,7 +335,7 @@ export function createPlanetView({
       if (!(dist > 1e-3)) continue;
 
       if (dashed) {
-        const ds = segLen / Math.max(1, dist * ORBIT_DASH_PITCH_RAD);
+        const ds = segLen / Math.max(0.25, dist * dashPitchRad);
         const midPhase = cumPhase + 0.5 * ds;
         cumPhase += ds;
         if (ds >= 1) {
@@ -516,7 +519,7 @@ export function createPlanetView({
     });
   }
 
-  function updateOrbitLine(bodyId, focusId, elements, origin, body = null, camPos = _camPos) {
+  function updateOrbitLine(bodyId, focusId, elements, origin, body = null, camPos = _camPos, fovScale = 1) {
     const entry = ensureOrbitLine(bodyId, focusId);
     const role = roleFor(bodyId, focusId);
     const hex = viewMode === 'local'
@@ -554,8 +557,9 @@ export function createPlanetView({
     entry.line.visible = true;
     const ribbonVertices = updateRibbon(entry.ribbon, entry.positions, points.length, camPos, {
       dashed: true,
-      angularWidth: RIBBON_ORBIT_ANGULAR_W,
-      minHalfWidth: RIBBON_MIN_HALF_W_LOCAL, // screen-constant at every zoom
+      angularWidth: RIBBON_ORBIT_ANGULAR_W * fovScale,
+      minHalfWidth: RIBBON_MIN_HALF_W_LOCAL * fovScale, // screen-constant at every zoom & FOV
+      dashPitchRad: ORBIT_DASH_PITCH_RAD * fovScale,
       visible: true,
     });
     // In local view the solid 1 px fallback line would fill the gaps of the dashed ribbon.
@@ -687,7 +691,7 @@ export function createPlanetView({
     return { bodies: sim.state.bodies.size, samples: appended };
   }
 
-  function updateTrail(bodyId, origin, body = null, thetaNow = 0, camPos = _camPos, commandedId = null) {
+  function updateTrail(bodyId, origin, body = null, thetaNow = 0, camPos = _camPos, commandedId = null, fovScale = 1) {
     const entry = ensureTrail(bodyId, body);
     const baseCount = entry.samples.length;
     if (baseCount === 0) {
@@ -738,8 +742,8 @@ export function createPlanetView({
     entry.line.visible = trailsEnabled;
     updateRibbon(entry.ribbon, entry.positions, count, camPos, {
       dashed: false,
-      angularWidth: RIBBON_TRAIL_ANGULAR_W * (commandedId && bodyId !== commandedId ? RIBBON_OTHER_TRAIL_SCALE : 1),
-      minHalfWidth: RIBBON_MIN_HALF_W_LOCAL, // screen-constant at every zoom
+      angularWidth: RIBBON_TRAIL_ANGULAR_W * fovScale * (commandedId && bodyId !== commandedId ? RIBBON_OTHER_TRAIL_SCALE : 1),
+      minHalfWidth: RIBBON_MIN_HALF_W_LOCAL * fovScale, // screen-constant at every zoom & FOV
       visible: trailsEnabled,
     });
     return count;
@@ -794,6 +798,9 @@ export function createPlanetView({
       _camPos[2] = d;
     }
 
+    const fovDeg = Number.isFinite(options.camera?.fov) && options.camera.fov > 0.5 ? options.camera.fov : REFERENCE_FOV_DEG;
+    const fovScale = Math.tan((fovDeg * Math.PI) / 360) / REFERENCE_HALF_TAN;
+
     // A new vehicle starts the palette again, so its stack gets the primary colour.
     if (bodyColors.size && ![...bodyColors.keys()].some((id) => sim.state.bodies.has(id))) bodyColors.clear();
     if (options.record !== false) recordSample(sim);
@@ -808,7 +815,7 @@ export function createPlanetView({
       if (!computeAll && !isFocus) continue;
       const elements = computeOsculatingOrbit(body.r, body.v);
       orbitsByBody.set(body.id, elements);
-      if (body.id === commandedId) updateOrbitLine(body.id, focusId, elements, origin, body, _camPos);
+      if (body.id === commandedId) updateOrbitLine(body.id, focusId, elements, origin, body, _camPos, fovScale);
       else {
         const other = orbitLines.get(body.id);
         if (other) other.line.visible = other.ribbon.mesh.visible = false;
@@ -841,7 +848,7 @@ export function createPlanetView({
         trails.delete(bodyId);
         continue;
       }
-      updateTrail(bodyId, origin, sim.state.bodies.get(bodyId) ?? null, thetaNow, _camPos, commandedId);
+      updateTrail(bodyId, origin, sim.state.bodies.get(bodyId) ?? null, thetaNow, _camPos, commandedId, fovScale);
     }
     updateVelocity(focusBody, origin, cameraDistance);
     return getStats();

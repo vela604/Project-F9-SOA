@@ -1,6 +1,6 @@
 // ZADS Vehicle Control workbench. All numbers come from data/ and the src/ engine.
 import {
-  createFleetStore, LAUNCH_HANDOFF_KEY, buildMissionHandoff, setStackPayload,
+  createFleetStore, LAUNCH_HANDOFF_KEY, buildMissionHandoff, missionVehicleDef, setStackPayload,
   orbitApsides, linkTargetOrbit, describeTargetOrbit, MAX_ECCENTRICITY,
 } from '../src/ui/fleet/mission-store.js';
 import { evaluateVehicleStack } from '../src/ui/fleet/stack-editor.js';
@@ -567,7 +567,7 @@ function missionPanel() {
   const site = (types) => Object.values(sites).filter((s) => types.includes(s.type)).map((s) => [s.id, s.name]);
   let check = '';
   try {
-    const def = missionData(m);
+    const def = missionVehicleDef(store, m);
     const { result } = evaluate(def, def.stack);
     check = result.ok ? kv([['Liftoff mass', tonnes(result.summary.burns.find((b) => b.thrustSlN !== undefined)?.startMassKg)], ['Thrust / weight', num(result.summary.twrSl, 2)], ['Ideal Δv', `${num(result.summary.totalDvVacMps)} m/s`]]) : `<p class="warn">${esc(result.errors[0])}</p>`;
   } catch (error) { check = `<p class="warn">${esc(error.message)}</p>`; }
