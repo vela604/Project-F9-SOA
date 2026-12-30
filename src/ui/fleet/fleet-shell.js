@@ -9,6 +9,7 @@
 import { el } from '../panels/dom.js';
 import { buildSchemaFields, validatePartParams, previewPartMass } from './part-editor.js';
 import { listStackTree, mutateStack, injectPayloadIntoVehicle, evaluateVehicleStack } from './stack-editor.js';
+import { orbitApsides, linkTargetOrbit, describeTargetOrbit } from './mission-store.js';
 import { createFamilyStore, MEMBER_ROLES, ROLE_LABELS } from './families.js';
 import { createHangarStage } from '../../render/hangar-stage.js';
 import { getComponentsByCategory, commitComponentFieldUpdates, resetHardwareOverrides } from '../components/registry.js';
@@ -1764,6 +1765,222 @@ export function mountFleetPage({
       scenarioIn.value = spec.scenarioId ?? 'pad-ready';
       form.append(scenarioIn);
 
+      let targetOrbit = spec.targetOrbit ?? { altitudeKm: 250, inclinationDeg: 28.5, eccentricity: 0 };
+      const orbitInput = (label, key) => {
+        appendEl(form, 'label', { text: label });
+        const input = appendEl(form, 'input', { type: 'number', step: 'any' });
+        input.dataset.orbit = key;
+        form.append(input);
+        return input;
+      };
+      const altIn = orbitInput('Target Altitude (km)', 'altitudeKm');
+      const apsideIn = orbitInput('Second Apside (km)', 'secondApsideKm');
+
+      appendEl(form, 'label', { text: 'Inclination (°)' });
+      const incIn = appendEl(form, 'input', { type: 'number', step: 'any', value: String(targetOrbit.inclinationDeg ?? 28.5) });
+      form.append(incIn);
+
+      const eccIn = orbitInput('Eccentricity', 'eccentricity');
+      const orbitHint = appendEl(form, 'small', { class: 'fleet-orbit-hint' });
+      orbitHint.style.gridColumn = '1 / -1';
+      const orbitInputs = [altIn, apsideIn, eccIn];
+      const showOrbit = (typed = null) => {
+        const a = orbitApsides(targetOrbit);
+        const values = { altitudeKm: a.h1, secondApsideKm: Math.round(a.h2 * 10) / 10, eccentricity: a.e };
+        for (const input of orbitInputs) if (input !== typed) input.value = String(values[input.dataset.orbit]);
+        orbitHint.textContent = describeTargetOrbit(targetOrbit);
+      };
+      // Each keystroke links from the last committed orbit, so half-typed numbers do not stick.
+      let committed = targetOrbit;
+      for (const input of orbitInputs) {
+        input.addEventListener('input', () => {
+          const v = Number(input.value);
+          if (input.value.trim() === '' || !Number.isFinite(v) || v < 0) return;
+          targetOrbit = linkTargetOrbit(committed, input.dataset.orbit, v);
+          showOrbit(input);
+        });
+        input.addEventListener('change', () => { committed = targetOrbit; showOrbit(); });
+      }
+      showOrbit();
+
+      const formActions = appendEl(form, 'div', { class: 'fleet-form-actions' });
+      const saveBtn = appendEl(formActions, 'button', {
+        class: 'ui-button ui-small ui-primary', type: 'button', text: 'Save Payload',
+      });
+      const delBtn = appendEl(formActions, 'button', {
+        class: 'ui-button ui-small ui-danger', type: 'button', text: 'Delete',
+      });
+
+      saveBtn.addEventListener('click', () => {
+        try {
+          store.savePayload({
+            id: selectedPayloadId,
+            name: nameIn.value || selectedPayloadId,
+            massKg: Number(massIn.value) || 0,
+            radiusM: Number(radiusIn.value) || 0,
+            lengthM: Number(lengthIn.value) || 0,
+            description: descIn.value,
+          });
+          flash('payload saved', 'accent');
+          renderSlide('payloads');
+        } catch (error) {
+          flash(`save failed: ${error.message}`, 'danger');
+        }
+      });
+
+      delBtn.addEventListener('click', () => {
+        store.deletePayload(selectedPayloadId);
+        selectedPayloadId = null;
+        flash('payload deleted', 'danger');
+        renderSlide('payloads');
+      });
+    } else {
+      appendEl(right, 'div', { class: 'fleet-muted', text: 'select a payload to edit, or click New Payload' });
+    }
+  }
+
+  /* ── Slide 4: Missions ─────────────────────────────────────────── */
+
+  function renderMissionsSlide() {
+    const box = appendEl(slideContainer, 'div', { class: 'fleet-panel fleet-missions' });
+
+    const head = appendEl(box, 'div', { class: 'fleet-panel-head' });
+    appendEl(head, 'b', { text: 'Missions' });
+
+    const body = appendEl(box, 'div', { class: 'fleet-panel-body' });
+
+    const left = appendEl(body, 'div', { class: 'fleet-col fleet-col-mission-list' });
+    const right = appendEl(body, 'div', { class: 'fleet-col fleet-col-mission-form' });
+
+    appendEl(left, 'b', { text: 'Missions' });
+    const listWrap = appendEl(left, 'div', { class: 'fleet-mission-list' });
+    for (const [id, spec] of store.listMissions()) {
+      const row = appendEl(listWrap, 'div', { class: `fleet-mission-row${selectedMissionId === id ? ' selected' : ''}` });
+      appendEl(row, 'b', { text: spec.name ?? id });
+      appendEl(row, 'span', { class: 'fleet-muted', text: ` · ${spec.vehicleId} → ${spec.siteId}` });
+      row.addEventListener('click', () => {
+        selectedMissionId = id;
+        renderSlide('missions');
+      });
+    }
+
+    const newBtn = appendEl(left, 'button', {
+      class: 'ui-button ui-small ui-primary', type: 'button', text: 'New Mission',
+    });
+    newBtn.addEventListener('click', () => {
+      const existing = store.listMissions();
+      const stamp = Date.now().toString(36);
+      let id = `custom-mission-${stamp}`;
+      let suffix = 1;
+      while (existing.has(id)) {
+        id = `custom-mission-${stamp}-${suffix}`;
+        suffix += 1;
+      }
+      const vehicles = store.listVehicles();
+      const vehicleId = selectedVehicleId && vehicles.has(selectedVehicleId)
+        ? selectedVehicleId
+        : (vehicles.has('f9b5') ? 'f9b5' : vehicles.keys().next().value);
+      if (!vehicleId) {
+        flash('no vehicle available for mission', 'danger');
+        return;
+      }
+      const payloadId = selectedPayloadId && store.listPayloads().has(selectedPayloadId) ? selectedPayloadId : null;
+      try {
+        store.saveMission({
+          id,
+          name: 'New Mission',
+          vehicleId,
+          payloadId,
+          siteId: 'launch-f9-fl',
+          recoverySiteId: 'droneship-atlantic',
+          scenarioId: 'pad-ready',
+          targetOrbit: { altitudeKm: 250, inclinationDeg: 28.5, eccentricity: 0 },
+        });
+        selectedMissionId = id;
+        flash('mission created — edit fields live', 'accent');
+        renderSlide('missions');
+      } catch (error) {
+        flash(`create failed: ${error.message}`, 'danger');
+      }
+    });
+
+    if (selectedMissionId) {
+      const spec = store.getMission(selectedMissionId);
+      const form = appendEl(right, 'div', { class: 'fleet-form' });
+
+      const vehicleOpts = [...store.listVehicles().keys()];
+      const payloadOpts = [...store.listPayloads().keys()];
+
+      appendEl(form, 'label', { text: 'Name' });
+      const nameIn = appendEl(form, 'input', { type: 'text', value: spec.name ?? '' });
+      form.append(nameIn);
+
+      appendEl(form, 'label', { text: 'Vehicle Stack' });
+      const vehicleIn = appendEl(form, 'select');
+      for (const vid of vehicleOpts) {
+        appendEl(vehicleIn, 'option', { value: vid, text: vid, selected: vid === spec.vehicleId });
+      }
+      form.append(vehicleIn);
+
+      appendEl(form, 'label', { text: 'Payload' });
+      const payloadIn = appendEl(form, 'select');
+      appendEl(payloadIn, 'option', { value: '', text: '(none)' });
+      for (const pid of payloadOpts) {
+        appendEl(payloadIn, 'option', { value: pid, text: pid, selected: pid === spec.payloadId });
+      }
+      form.append(payloadIn);
+
+      appendEl(form, 'label', { text: 'Launch Site' });
+      const siteIn = appendEl(form, 'select');
+      const siteList = sites?.sites ?? [];
+      const launchTypes = new Set(['launchPad', 'tower', 'base']);
+      const launchSiteOpts = [];
+      for (const s of siteList) {
+        if (!s || !launchTypes.has(s.type)) continue;
+        launchSiteOpts.push({ value: s.id, text: `${s.name} (${s.id})` });
+      }
+      for (const opt of launchSiteOpts) appendEl(siteIn, 'option', opt);
+      if (spec.siteId && !launchSiteOpts.some((opt) => opt.value === spec.siteId)) {
+        appendEl(siteIn, 'option', { value: spec.siteId, text: spec.siteId });
+      }
+      siteIn.value = spec.siteId ?? '';
+      form.append(siteIn);
+
+      appendEl(form, 'label', { text: 'Recovery Site' });
+      const recIn = appendEl(form, 'select');
+      appendEl(recIn, 'option', { value: '', text: 'None (Expendable)' });
+      const recSiteOpts = [];
+      for (const s of siteList) {
+        if (!s) continue;
+        if (s.type === 'landingZone') {
+          recSiteOpts.push({ value: s.id, text: `LZ · ${s.name}` });
+        } else if (s.type === 'droneship') {
+          recSiteOpts.push({
+            value: s.id,
+            text: `ASDS · ${s.name}${s.positionMode === 'dynamic' ? ' [Dynamic Ocean]' : ''}`,
+          });
+        } else if (
+          (s.type === 'launchPad' || s.type === 'tower')
+          && (s.parts?.includes('catchArms') || s.parts?.includes('catchTower') || s.padStyle === 'mechazilla')
+        ) {
+          recSiteOpts.push({ value: s.id, text: `Tower Catch · ${s.name}` });
+        }
+      }
+      for (const opt of recSiteOpts) appendEl(recIn, 'option', opt);
+      if (spec.recoverySiteId && !recSiteOpts.some((opt) => opt.value === spec.recoverySiteId)) {
+        appendEl(recIn, 'option', { value: spec.recoverySiteId, text: spec.recoverySiteId });
+      }
+      recIn.value = spec.recoverySiteId ?? '';
+      form.append(recIn);
+
+      appendEl(form, 'label', { text: 'Starting Scenario' });
+      const scenarioIn = appendEl(form, 'select');
+      for (const sid of ['pad-ready', 'landing-approach', 'orbit', 'apogee', 'entry-interface', 'mid-ascent', 'staging-gate']) {
+        appendEl(scenarioIn, 'option', { value: sid, text: sid });
+      }
+      scenarioIn.value = spec.scenarioId ?? 'pad-ready';
+      form.append(scenarioIn);
+
       appendEl(form, 'label', { text: 'Target Altitude (km)' });
       const altIn = appendEl(form, 'input', { type: 'number', step: 'any', value: String((spec.targetOrbit ?? {}).altitudeKm ?? 250) });
       form.append(altIn);
@@ -1795,9 +2012,8 @@ export function mountFleetPage({
             recoverySiteId: recIn.value || null,
             scenarioId: scenarioIn.value,
             targetOrbit: {
-              altitudeKm: Number(altIn.value) || 250,
+              ...linkTargetOrbit(targetOrbit, 'altitudeKm', Number(altIn.value) || 250),
               inclinationDeg: Number(incIn.value) || 28.5,
-              eccentricity: Number(eccIn.value) || 0,
             },
           });
           flash('mission saved', 'accent');

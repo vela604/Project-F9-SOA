@@ -1,5 +1,5 @@
 // Flight debrief and controls guide for Simulation Pro. No DOM work at import time.
-import { formatAltitude, formatSpeed, mmss } from './sim-pro-hud.js';
+import { formatAltitude, formatSpeed, hms } from './sim-pro-hud.js';
 
 const EVENT_STYLE = Object.freeze({
   liftoff: ['Liftoff', 'flight'], 'max-q': ['Max-Q', 'flight'], meco: ['MECO', 'flight'], apogee: ['Apogee', 'flight'],
@@ -36,7 +36,7 @@ const orbitText = (m) => (Number.isFinite(m) ? `${(m / 1000).toFixed(1)} km` : '
 export function debriefRows(r) {
   const earth = r.frame === 'earth';
   return [
-    ['Flight duration', `T+${mmss(r.durationS)}`],
+    ['Flight duration', `T+${hms(r.durationS)}`],
     ['Peak base altitude', altText(r.peakAltitudeM)],
     [`Peak speed (${earth ? 'Earth' : 'inertial'} frame)`, speedText(earth ? r.peakSpeedEarthMps : r.peakSpeedInertialMps, r.unit)],
     ['Apogee × perigee, live', `${orbitText(r.apogeeM)} × ${r.perigeeM < 0 ? 'below ground' : orbitText(r.perigeeM)}`],
@@ -55,7 +55,7 @@ export function debriefText(r) {
     ...debriefRows(r).map(([a, b]) => `${a}: ${b}`),
     '',
     'Event log',
-    ...(r.events.length ? r.events.map((e) => `T+${mmss(Math.max(0, e.t))}  ${e.label}`) : ['No flight events yet']),
+    ...(r.events.length ? r.events.map((e) => `T+${hms(Math.max(0, e.t))}  ${e.label}`) : ['No flight events yet']),
   ].join('\n');
 }
 
@@ -151,7 +151,7 @@ export function createReportDialog(root, { getReport, status }) {
       const log = node(body, 'ol', 'pp-log');
       for (const e of report.events) {
         const item = node(log, 'li');
-        node(item, 'span', 'num', `T+${mmss(Math.max(0, e.t))}`);
+        node(item, 'span', 'num', `T+${hms(Math.max(0, e.t))}`);
         node(item, 'span', 'pp-chip', e.label).dataset.kind = e.kind;
       }
     },

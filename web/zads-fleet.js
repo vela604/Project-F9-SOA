@@ -1,5 +1,8 @@
 // ZADS Vehicle Control workbench. All numbers come from data/ and the src/ engine.
-import { createFleetStore, LAUNCH_HANDOFF_KEY } from '../src/ui/fleet/mission-store.js';
+import {
+  createFleetStore, LAUNCH_HANDOFF_KEY, buildMissionHandoff, setStackPayload,
+  orbitApsides, linkTargetOrbit, describeTargetOrbit, MAX_ECCENTRICITY,
+} from '../src/ui/fleet/mission-store.js';
 import { evaluateVehicleStack } from '../src/ui/fleet/stack-editor.js';
 import { expandItems } from '../src/vehicle/stack-builder.js';
 import { listEngineLayouts, getEngineLayout } from '../src/parts/engine-layouts.js';
@@ -36,6 +39,7 @@ const state = { vehicle: 'f9b5', tab: 'stack', view: 'profile', part: null, payl
 let current = null; // { def, flat, data, result, parts }
 let gl = null, glToken = 0;
 let handlers = [];
+let orbitEditor = null; // the mission panel's live target orbit
 
 /* ───────── model ───────── */
 
@@ -77,13 +81,7 @@ function prune(list, drop) {
 }
 
 function setPayload(flat, payloadId) {
-  if (!payloadId) return;
-  const p = store.getPayload(payloadId);
-  const spec = { kind: 'payload', shape: 'cylinder', massKg: p.massKg, radiusM: p.radiusM, lengthM: p.lengthM };
-  let target = null;
-  walk(flat, (item) => { if (item.part?.body?.kind === 'payload') target = item; });
-  if (target) { target.name = p.name; Object.assign(target.part.body, spec); }
-  else if (/fairing/i.test(JSON.stringify(flat))) flat.push({ id: 'payload', name: p.name, stage: 'payload', part: { body: spec } });
+  if (payloadId) setStackPayload(flat, store.getPayload(payloadId));
 }
 
 /** Evaluate a flat stack against the current structure catalogue without saving it. */
@@ -508,29 +506,39 @@ function stackPanel() {
 
 /* ───────── Mission level ───────── */
 
-function missionData(mission) {
-  const def = store.getVehicle(mission.vehicleId);
-  const flat = deepExpand(def.stack);
-  setPayload(flat, mission.payloadId);
-  if (mission.hardware === 'expendable') {
-    const legs = new Set([...store.listStructures().values()].filter((d) => d.geometry?.type === 'legSet').map((d) => d.id));
-    prune(flat, (i) => i.part?.body?.kind === 'gridfin' || legs.has(i.part?.structure));
-  }
-  return { ...def, stack: flat };
-}
-
-/** Write the sim handoff from a scratch store so mission overrides never touch the saved vehicle. */
+/** Write the sim handoff; mission overrides never touch the saved vehicle. */
 function fly(mission) {
   try {
-    const scratch = createFleetStore({ baseData, storage });
-    scratch.importFleetJson(store.exportFleetJson());
-    scratch.saveVehicle(missionData(mission));
-    scratch.saveMission({ ...mission, payloadId: null });
-    const { handoff, url } = scratch.saveLaunchHandoff(mission.id);
-    const text = JSON.stringify({ ...handoff, payloadId: mission.payloadId ?? null });
-    localStorage.setItem(LAUNCH_HANDOFF_KEY, text);
-    location.href = url;
+    const handoff = buildMissionHandoff(store, mission.id, { baseData });
+    localStorage.setItem(LAUNCH_HANDOFF_KEY, JSON.stringify(handoff));
+    location.href = 'simulation.html?launch=1';
   } catch (error) { toast(`Cannot fly: ${error.message}`, true); }
+}
+
+/* Target orbit: two apsides and an eccentricity, linked while typing and saved on commit. */
+
+const ORBIT_FIELDS = [
+  ['altitudeKm', 'Target altitude (km)', 0],
+  ['secondApsideKm', 'Second apside (km)', 0],
+  ['eccentricity', 'Eccentricity', 0, MAX_ECCENTRICITY],
+];
+const orbitValues = (orbit) => {
+  const a = orbitApsides(orbit);
+  return { altitudeKm: a.h1, secondApsideKm: Math.round(a.h2 * 10) / 10, eccentricity: a.e };
+};
+
+function orbitFields(orbit) {
+  const values = orbitValues(orbit);
+  return `${ORBIT_FIELDS.map(([key, label, min, max]) => `<div class="z-field"><label for="orbit-${key}">${label}${max ? `<small>${min} to ${max}</small>` : ''}</label><input id="orbit-${key}" data-orbit="${key}" type="number" step="any" inputmode="decimal" value="${values[key]}"></div>`).join('')}
+    <p class="soft" id="orbit-hint" aria-live="polite">${esc(describeTargetOrbit(orbit))}</p>`;
+}
+
+/** The typed value as a linked orbit, or null while it is not a usable number yet. */
+function typedOrbit(input, orbit) {
+  const [key, , min, max] = ORBIT_FIELDS.find((f) => f[0] === input.dataset.orbit);
+  const v = Number(input.value);
+  if (input.value.trim() === '' || !Number.isFinite(v) || v < min || (max !== undefined && v > max)) return null;
+  return linkTargetOrbit(orbit, key, v);
 }
 
 function missionPanel() {
@@ -554,7 +562,8 @@ function missionPanel() {
     if ('payloadId' in patch) state.payload = patch.payloadId;
     persist(); render();
   };
-  const orbit = (k, v) => save({ targetOrbit: { ...m.targetOrbit, [k]: v } });
+  const orbit = (k, v) => save({ targetOrbit: linkTargetOrbit(m.targetOrbit, k, v) });
+  orbitEditor = { target: m.targetOrbit, save: (next) => save({ targetOrbit: next }) };
   const site = (types) => Object.values(sites).filter((s) => types.includes(s.type)).map((s) => [s.id, s.name]);
   let check = '';
   try {
@@ -571,9 +580,8 @@ function missionPanel() {
     ${field('Start point', m.scenarioId, (v) => save({ scenarioId: v }), { options: SCENARIOS.map((s) => [s, human(s.replace(/-/g, ' '))]) })}
     <h3>Flight record</h3><p class="soft">Stored with the mission. The current simulation does not yet steer to these.</p>
     ${field('Recovery site', m.recoverySiteId ?? '', (v) => save({ recoverySiteId: v || null }), { options: [['', 'None'], ...site(['landingZone', 'droneship'])] })}
-    ${field('Target altitude (km)', m.targetOrbit?.altitudeKm, (v) => orbit('altitudeKm', v), { min: 0 })}
+    ${orbitFields(m.targetOrbit)}
     ${field('Inclination (deg)', m.targetOrbit?.inclinationDeg, (v) => orbit('inclinationDeg', v), { min: 0, max: 180 })}
-    ${field('Eccentricity', m.targetOrbit?.eccentricity, (v) => orbit('eccentricity', v), { min: 0, max: 0.99 })}
     <h3>With these settings</h3>${check}
     <div class="z-row">${button('Fly this mission', () => fly(m), 'solid')}${button('Delete mission', () => {
     if (!confirm(`Delete ${m.name}?`)) return;
@@ -695,7 +703,23 @@ export async function boot() {
     const el = e.target.closest('[data-h]');
     if (el && !/^(INPUT|SELECT)$/.test(el.tagName)) handlers[el.dataset.h]?.(el);
   });
+  document.addEventListener('input', (e) => {
+    if (!e.target.dataset?.orbit || !orbitEditor) return;
+    const next = typedOrbit(e.target, orbitEditor.target);
+    if (!next) return;
+    const values = orbitValues(next);
+    for (const input of document.querySelectorAll('[data-orbit]')) {
+      if (input !== e.target) input.value = String(values[input.dataset.orbit]);
+    }
+    $('#orbit-hint').textContent = describeTargetOrbit(next);
+  });
   document.addEventListener('change', (e) => {
+    if (e.target.dataset?.orbit && orbitEditor) {
+      const next = typedOrbit(e.target, orbitEditor.target);
+      if (next) return orbitEditor.save(next);
+      toast(`${e.target.labels[0].firstChild.textContent}: enter a valid number`, true);
+      return render();
+    }
     if (e.target.id === 'import') {
       const [file] = e.target.files;
       file?.text().then((text) => {

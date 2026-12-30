@@ -15,6 +15,8 @@ import {
 } from './stack-editor.js';
 import { createScenario } from '../../sim/scenarios.js';
 import { createMissionController } from '../../ui/controller.js';
+import { expandItems } from '../../vehicle/stack-builder.js';
+import { EARTH } from '../../config/constants.js';
 
 export const FLEET_VERSION = 1;
 export const LAUNCH_HANDOFF_KEY = 'f9soa.launch.v1';
@@ -91,6 +93,130 @@ const SCENARIO_IDS = Object.freeze([
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const freezeMap = (map) => Object.freeze(new Map(map));
+
+/* ──────── target orbit: two apsides <-> eccentricity ──────── */
+
+const R0_KM = EARTH.a / 1000;
+export const MAX_ECCENTRICITY = 0.99;
+/** A primary altitude above this is read as an apogee (GTO and higher). */
+const APOGEE_PRIMARY_KM = 5000;
+const round = (v, digits) => Math.round(v * 10 ** digits) / 10 ** digits;
+const finite = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+
+/** Eccentricity of the orbit through two apsis altitudes, in either order. */
+export function eccentricityFromApsides(h1Km, h2Km) {
+  const r1 = R0_KM + h1Km;
+  const r2 = R0_KM + h2Km;
+  return Math.abs(r1 - r2) / (r1 + r2);
+}
+
+/**
+ * The other apsis for a primary altitude and eccentricity. The primary is the apogee when the
+ * other apsis was already below it or it is very high, otherwise the perigee. Never negative.
+ */
+export function secondApsideFromEccentricity(h1Km, e, previousH2Km = null) {
+  const r1 = R0_KM + h1Km;
+  const primaryIsApogee = h1Km > APOGEE_PRIMARY_KM || (previousH2Km !== null && previousH2Km < h1Km);
+  const r2 = primaryIsApogee ? (r1 * (1 - e)) / (1 + e) : (r1 * (1 + e)) / (1 - e);
+  return Math.max(0, r2 - R0_KM);
+}
+
+/** Read any mission's targetOrbit, including older ones without a second apsis. */
+export function orbitApsides(targetOrbit) {
+  const h1 = Math.max(0, finite(targetOrbit?.altitudeKm, 250));
+  const e = Math.min(MAX_ECCENTRICITY, Math.max(0, finite(targetOrbit?.eccentricity, 0)));
+  const h2 = Math.max(0, finite(targetOrbit?.secondApsideKm, e === 0 ? h1 : secondApsideFromEccentricity(h1, e)));
+  return { h1, h2, e, lowKm: Math.min(h1, h2), highKm: Math.max(h1, h2), circular: Math.abs(h1 - h2) < 0.5 };
+}
+
+/** A new targetOrbit after one field changes, with the other fields kept consistent. */
+export function linkTargetOrbit(targetOrbit, key, value) {
+  const was = orbitApsides(targetOrbit);
+  let { h1, h2 } = was;
+  let e;
+  if (key === 'altitudeKm') {
+    h1 = Math.max(0, value);
+    if (was.circular) h2 = h1;
+  } else if (key === 'secondApsideKm') {
+    h2 = Math.max(0, value);
+  } else if (key === 'eccentricity') {
+    e = Math.min(MAX_ECCENTRICITY, Math.max(0, value));
+    h2 = round(secondApsideFromEccentricity(h1, e, was.h2), 1);
+    if (e === 0) h2 = h1;
+  }
+  const actual = eccentricityFromApsides(h1, h2);
+  // Keep what was typed unless the altitudes cannot express it (perigee would be underground).
+  if (e === undefined || Math.abs(actual - e) > 1e-4) {
+    e = Math.min(MAX_ECCENTRICITY, round(actual, 5));
+    if (actual > MAX_ECCENTRICITY) h2 = round(secondApsideFromEccentricity(h1, e, h2), 1);
+  }
+  const next = { ...targetOrbit, altitudeKm: h1, secondApsideKm: h2, eccentricity: e };
+  if (key === 'inclinationDeg') next.inclinationDeg = value;
+  return next;
+}
+
+/** "250 × 250 km circular" or "202 × 35,786 km". */
+export function describeTargetOrbit(targetOrbit) {
+  const { lowKm, highKm, circular } = orbitApsides(targetOrbit);
+  const km = (v) => Math.round(v).toLocaleString('en-US');
+  return `${km(lowKm)} × ${km(highKm)} km${circular ? ' circular' : ''}`;
+}
+
+/* ──────── mission vehicle: the exact stack a mission flies ──────── */
+
+/** Put a payload spec into an expanded stack (replaces the reference payload, or rides a fairing). */
+export function setStackPayload(flat, payload) {
+  const spec = { kind: 'payload', shape: 'cylinder', massKg: payload.massKg, radiusM: payload.radiusM, lengthM: payload.lengthM };
+  let target = null;
+  const walk = (list) => {
+    for (const item of list) {
+      if (item.part?.body?.kind === 'payload') target = item;
+      for (const a of item.attachments ?? []) walk(a.stack);
+    }
+  };
+  walk(flat);
+  if (target) { target.name = payload.name; Object.assign(target.part.body, spec); }
+  else if (/fairing/i.test(JSON.stringify(flat))) flat.push({ id: 'payload', name: payload.name, stage: 'payload', part: { body: spec } });
+}
+
+/** The mission's vehicle with its payload fitted and, if expendable, recovery hardware removed. */
+export function missionVehicleDef(store, mission) {
+  const def = store.getVehicle(mission.vehicleId);
+  const templates = store.getTemplates();
+  const expand = (list) => expandItems(JSON.parse(JSON.stringify(list)), templates).map((item) => (item.attachments
+    ? { ...item, attachments: item.attachments.map((a) => ({ ...a, stack: expand(a.stack) })) }
+    : item));
+  const flat = expand(def.stack);
+  if (mission.payloadId) setStackPayload(flat, store.getPayload(mission.payloadId));
+  if (mission.hardware === 'expendable') {
+    const legs = new Set([...store.listStructures().values()].filter((d) => d.geometry?.type === 'legSet').map((d) => d.id));
+    const drop = (i) => i.part?.body?.kind === 'gridfin' || legs.has(i.part?.structure);
+    const prune = (list) => {
+      for (const item of list) {
+        if (!item.attachments) continue;
+        item.attachments = item.attachments
+          .map((a) => ({ ...a, stack: a.stack.filter((i) => !drop(i)) }))
+          .filter((a) => a.stack.length);
+        for (const a of item.attachments) prune(a.stack);
+      }
+    };
+    prune(flat);
+  }
+  return { ...def, stack: flat };
+}
+
+/**
+ * A launch handoff for one mission, built in a scratch store so mission overrides never touch
+ * the saved vehicle. Writes nothing.
+ */
+export function buildMissionHandoff(store, missionId, { baseData, sites = null } = {}) {
+  const mission = store.getMission(missionId);
+  const scratch = createFleetStore({ baseData, sites });
+  scratch.importFleetJson(store.exportFleetJson());
+  scratch.saveVehicle(missionVehicleDef(store, mission));
+  scratch.saveMission({ ...mission, payloadId: null });
+  return Object.freeze({ ...scratch.buildLaunchHandoff(missionId), payloadId: mission.payloadId ?? null });
+}
 
 /**
  * Create a fleet store seeded with default payloads and missions over `baseData` and `sites`.

@@ -1,6 +1,10 @@
 // Per-screen instrument overlay: gauges, engine layout with throttle arc, time arc.
+import { EARTH } from '../src/config/constants.js';
+
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const mmss = (s) => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+/** Mission clock, HH:MM:SS. */
+export const hms = (s) => `${String(Math.floor(s / 3600)).padStart(2, '0')}:${mmss(Math.floor(s % 3600))}`;
 const MONO = "'IBM Plex Mono', monospace";
 const SANS = "'IBM Plex Sans', sans-serif";
 export const UNITS = { 'km/h': 3.6, 'm/s': 1, mph: 2.23694, kn: 1.94384 };
@@ -18,6 +22,22 @@ export function formatAltitude(m) {
 export function formatSpeed(mps, unit) {
   const v = Math.max(0, Number.isFinite(mps) ? mps : 0) * (UNITS[unit] ?? 1);
   return v < 10 ? v.toFixed(1) : grouped(v);
+}
+
+/**
+ * How far the flight is towards its target orbit, in energy per kilogram. Speed fills with kinetic
+ * energy against the vis-viva value at the target perigee; altitude fills with the potential energy
+ * gained above the surface against the gain at the target's semi-major axis.
+ */
+export function orbitEnergy(speedMps, altitudeM, { lowKm = 250, highKm = 250 } = {}) {
+  const mu = EARTH.GM, R0 = EARTH.a;
+  const rp = R0 + Math.max(0, lowKm) * 1000;
+  const a = (rp + R0 + Math.max(0, highKm) * 1000) / 2;
+  const kinetic = 0.5 * speedMps ** 2;
+  const kineticTarget = 0.5 * mu * (2 / rp - 1 / a);
+  const gain = mu * (1 / R0 - 1 / (R0 + Math.max(0, altitudeM)));
+  const gainTarget = mu * (1 / R0 - 1 / Math.max(a, R0 + 1000));
+  return { speed: clamp(kinetic / kineticTarget || 0, 0, 1), altitude: clamp(gain / gainTarget || 0, 0, 1) };
 }
 
 /** Geometry shared by the canvas and the DOM scrub strip laid over the arc. */
@@ -95,10 +115,11 @@ export function drawHud(canvas, d) {
     text(unit, x, gy + r * (small ? 0.46 : 0.48), Math.max(8, r * 0.19), '#c4cde0', SANS, r * 1.2);
   };
 
-  gauge(gx[0], d.speed / 7800, formatSpeed(d.speed, d.unit), d.unit, 'Speed');
+  const energy = orbitEnergy(d.speed, d.altitude, d.target);
+  gauge(gx[0], energy.speed, formatSpeed(d.speed, d.unit), d.unit, 'Speed');
   if (d.frameTag) text(d.frameTag, gx[0], gy + r * 0.78, Math.max(7.5, r * 0.16), '#9db8ff', MONO);
   const [altValue, altUnit] = formatAltitude(d.altitude);
-  gauge(gx[1], Math.sqrt(Math.max(0, d.altitude) / 200000), altValue, altUnit, 'Altitude');
+  gauge(gx[1], energy.altitude, altValue, altUnit, 'Altitude');
   gauge(gx[3], d.fuel, `${Math.round(d.fuel * 100)}%`, `${(d.fuelKg / 1000).toFixed(1)} t`, 'Fuel', d.fuel < 0.1 ? '#f0b45a' : '#8fb0ff');
 
   if (d.showEngines) {
@@ -129,14 +150,13 @@ export function drawHud(canvas, d) {
       const spread = r * (many ? 0.18 : 0.44);
       for (const e of set) {
         const px = ox + ((e.nx - mx) / reach) * (set.length > 1 ? spread : 0);
-        const py = gy - r * 0.08 - ((e.ny - my) / reach) * (set.length > 1 ? spread : 0);
+        const py = gy - ((e.ny - my) / reach) * (set.length > 1 ? spread : 0);
         const size = Math.max(1, r * (many ? 0.047 : (set.length > 1 ? 0.11 : 0.27)));
         disc(px, py, size, 'rgba(255,255,255,.1)');
         if (e.ignited) disc(px, py, size, `rgba(255,236,196,${clamp(0.25 + e.brightness * 0.75, 0, 1)})`);
         arc(px, py, size, 0, Math.PI * 2, 'rgba(235,240,250,.65)', 1);
       }
     });
-    if (d.engines.length) text(`${lit.length}/${d.engines.length} · ${Math.round(throttle * 100)}%`, x, gy + r * 0.72, Math.max(7.5, r * 0.18), '#fff', MONO, r * 1.4);
   }
 
   // Timeline arc.
@@ -157,19 +177,21 @@ export function drawHud(canvas, d) {
   }
   c.fillStyle = '#8fb0ff'; c.fillRect(W / 2 - 1, apex - 8, 2, 16);
   if (!tiny) {
-    const head = past ? `${past.label} at T+${mmss(Math.max(0, past.t))}` : (!d.replay && d.offset < -0.25 ? 'Looking back. Gauges stay live.' : d.phase);
+    const head = past ? `${past.label} at T+${hms(Math.max(0, past.t))}` : (!d.replay && d.offset < -0.25 ? 'Looking back. Gauges stay live.' : d.phase);
     text(head, W / 2, apex - 13, 12, '#fff', SANS, half * 2);
   }
   const clockSize = tiny ? 13 : clamp(H / 24, 17, 28);
-  text(`T${d.flying ? '+' : '−'}${mmss(Math.max(0, view))}`, W / 2, H - (tiny ? 7 : 16), clockSize, '#fff', MONO);
+  text(`T${d.flying ? '+' : '−'}${hms(Math.max(0, view))}`, W / 2, H - (tiny ? 7 : 16), clockSize, '#fff', MONO);
 
   if (d.replay) pill('REPLAY', W - 8 - (d.badgeInset ?? 0), top + 4, 'rgba(176,96,8,.92)', tiny ? 9 : 11);
   if (d.siteName) pill(`Viewing ${d.siteName}. Gauges: rocket`, W - 8, top + (d.replay ? 28 : 4), 'rgba(34,52,92,.86)', tiny ? 9 : 11);
 
-  // Data column: stacked when there is room, one line per value when there is not.
+  // Telemetry column, floating straight on the scene: a dark halo keeps it legible over day sky
+  // and space alike. Stacked when there is room, one line per value when there is not.
   if (d.more.length) {
     const first = top + 8;
-    const room = gy - r - 10 - first;
+    const hint = d.targetLabel ? 14 : 0;
+    const room = gy - r - 10 - first - hint;
     const stacked = d.more.length * 32 <= room;
     const step = stacked ? 32 : 15;
     const perColumn = Math.max(1, Math.floor(room / step));
@@ -177,20 +199,38 @@ export function drawHud(canvas, d) {
     const columns = Math.min(Math.ceil(d.more.length / perColumn), Math.max(1, Math.floor((W - 16) / columnW)));
     const shown = d.more.slice(0, columns * perColumn);
     if (room >= step && shown.length) {
-      c.beginPath(); c.roundRect(8, first, columns * columnW, Math.min(perColumn, shown.length) * step + 8, 10);
-      c.fillStyle = 'rgba(12,18,34,.56)'; c.fill();
+      const float = (v, x, y, size, color, face, maxWidth) => {
+        let px = size;
+        c.font = `600 ${px}px ${face}`;
+        const measured = c.measureText(v).width;
+        if (maxWidth && measured > maxWidth) { px = Math.max(7, (px * maxWidth) / measured); c.font = `600 ${px}px ${face}`; }
+        c.lineJoin = 'round'; c.lineWidth = 2.5; c.strokeStyle = 'rgba(4,8,20,.42)';
+        c.strokeText(v, x, y);
+        c.shadowColor = 'rgba(4,8,20,.9)'; c.shadowBlur = 8;
+        c.fillStyle = color; c.fillText(v, x, y);
+        c.shadowBlur = 2; c.shadowOffsetY = 1; c.fillText(v, x, y);
+        c.shadowBlur = 0; c.shadowOffsetY = 0;
+      };
+      const rows = Math.min(perColumn, shown.length);
       c.textAlign = 'left';
+      c.shadowColor = 'rgba(4,8,20,.8)'; c.shadowBlur = 3;
+      for (let k = 0; k < columns; k += 1) {
+        c.fillStyle = '#8fb0ff';
+        c.fillRect(9 + k * columnW, first + 4, 1.5, Math.min(perColumn, shown.length - k * perColumn) * step - 4);
+      }
+      c.shadowBlur = 0;
       shown.forEach(([label, value], i) => {
         const x = 16 + Math.floor(i / perColumn) * columnW;
         const y = first + (i % perColumn) * step;
         if (stacked) {
-          text(label, x, y + 14, 10, '#c4cde0', SANS, columnW - 12);
-          text(value, x, y + 29, 13, '#fff', MONO, columnW - 12);
+          float(label, x, y + 13, 10, '#e4eaf8', SANS, columnW - 12);
+          float(value, x, y + 28, 13, '#fff', MONO, columnW - 12);
         } else {
-          text(label, x, y + 14, 9.5, '#c4cde0', SANS, columnW * 0.52);
-          text(value, x + columnW * 0.55, y + 14, 10, '#fff', MONO, columnW * 0.4);
+          float(label, x, y + 12, 9.5, '#e4eaf8', SANS, columnW * 0.52);
+          float(value, x + columnW * 0.55, y + 12, 10, '#fff', MONO, columnW * 0.4);
         }
       });
+      if (d.targetLabel) float(`Arcs: energy to ${d.targetLabel}`, 9, first + rows * step + 12, 9.5, '#cfdcff', SANS, W - 18);
     }
   }
 }
