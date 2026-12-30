@@ -18,6 +18,7 @@
  * A-frame, fairing clamshell split, Starship flap oscillating deflection) and camera reset.
  */
 
+import { raoRadius } from './nozzle-profile.js';
 import { buildLegShell } from './leg-model.js';
 import { realisticModel } from './realistic-models.js';
 import { SIM_HZ } from '../config/constants.js';
@@ -487,7 +488,7 @@ export function createComponentStage({
     const pts = [];
     for (let i = 0; i <= steps; i += 1) {
       const t = i / steps;
-      const r = rThroat + (exitRadius - rThroat) * Math.pow(1 - t, 0.62);
+      const r = raoRadius(rThroat, exitRadius, length, (1 - t) * length);
       pts.push([Math.max(0.005, r), t * length]);
     }
     return pts;
@@ -621,7 +622,7 @@ export function createComponentStage({
     }
 
     // Default / ringWithCenter: Octaweb 8+1.
-    buildOctawebCluster(group, 0, 1.52, 0.46, 1.08, mats, { baseY: 0.55 });
+    buildOctawebCluster(group, 0, 1.52, 0.46, 0.98, mats, { baseY: 0.55 });
     for (let k = 0; k < 4; k += 1) {
       const a = (Math.PI * 2 * k) / 4 + Math.PI / 4;
       box(group, 0.28, 0.16, 0.62, mats.orange, Math.cos(a) * 1.38, 0.14, Math.sin(a) * 1.38, 'octaweb-holddown-lug', { y: -a });
@@ -980,7 +981,7 @@ export function createComponentStage({
     cyl(group, hullR + 0.015, hullR + 0.015, 0.08, 40, carbonEdge, 0, octawebTop - 0.06, 0, 'leg-octaweb-upper-rim');
     cyl(group, hullR - 0.08, hullR - 0.08, 0.12, 40, steelDark, 0, octawebBottom - 0.02, 0, 'leg-octaweb-bulkhead');
     const addMerlinHint = (x, z) => {
-      cyl(group, 0.21, 0.35, 0.75, 14, darkMetal, x, octawebBottom - 0.385, z, 'merlin-1d-exit-nozzle-hint');
+      addNozzleBell(group, x, octawebBottom - 0.76, z, 0.36, 0.75, darkMetal, null, 'merlin-1d-exit-nozzle-hint');
       cyl(group, 0.29, 0.29, 0.05, 14, cavityMat, x, octawebBottom - 0.735, z, 'merlin-1d-nozzle-interior');
     };
     addMerlinHint(0, 0);
@@ -993,7 +994,7 @@ export function createComponentStage({
     const anchorX = hullR + 0.05;
     const anchorLocalY = cowlingLen * LANDING_LEG_SPEC.pistonHullFraction;
     const attachLocalY = cowlingLen * LANDING_LEG_SPEC.pistonLegTipFraction;
-    const stowedAngle = -0.05;
+    const stowedAngle = -0.006;
     const deployedAngle = -(Math.PI - 0.90);
     const legs = [];
 
@@ -1035,6 +1036,11 @@ export function createComponentStage({
       });
       for (const geometry of shellGeometries) trackGeo(geometry);
       const footpad = shellBuild.footpad;
+
+      const reach = hullR - Math.sqrt(hullR ** 2 - 1.02 ** 2) + 0.1;
+      for (const side of [-1, 1]) {
+        box(azimuth, reach, 0.24, 0.22, steelDark, hullR + 0.02 - reach / 2, 0, side * 1.02, 'leg-hinge-bracket');
+      }
 
       // Leg spine piston attachment bracket.
       box(hinge, 0.34, 0.30, 0.46, steelDark, 0.0, attachLocalY, 0, 'leg-piston-leg-bracket');

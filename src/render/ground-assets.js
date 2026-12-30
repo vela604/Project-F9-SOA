@@ -205,12 +205,12 @@ export function buildStrongbackPadAsset(site, ctx) {
   const apron = cyl(group, 42, 42, 0.5, 56, palette.apronTex, 0, -0.25, 0, 'launch-apron');
 
   // Flame trench + concrete retaining walls.
-  const flameTrench = box(group, 8.5, 0.5, 24, palette.trench, 0, -0.22, 16, 'flame-trench');
-  box(group, 1.2, 1.4, 22, palette.concreteDark, -4.8, 0.5, 15, 'flame-trench-wall');
-  box(group, 1.2, 1.4, 22, palette.concreteDark, 4.8, 0.5, 15, 'flame-trench-wall');
+  const flameTrench = box(group, 8.5, 0.5, 24, palette.trench, 0, -0.22, 2, 'flame-trench');
+  box(group, 1.2, 1.4, 22, palette.concreteDark, -4.8, 0.5, 1, 'flame-trench-wall');
+  box(group, 1.2, 1.4, 22, palette.concreteDark, 4.8, 0.5, 1, 'flame-trench-wall');
 
   // Launch pedestal with top flush at mountTopY (0 scenery, 4.5 Ground Control).
-  const pedestal = box(group, 15, 5, 15, palette.concrete, 0, mountTopY - 2.5, 0, 'launch-pedestal');
+  const pedestal = box(group, 15, 5, 15, palette.concrete, 0, mountTopY - 2.54, 0, 'launch-pedestal');
   box(group, 8.5, 0.5, 8.5, palette.steelDark, 0, mountTopY + 0.25, 0, 'mount-ring');
   box(group, 16.4, 0.5, 16.4, palette.concreteDark, 0, mountTopY - 4.75, 0, 'pedestal-plinth');
 
@@ -367,10 +367,10 @@ export function buildHeavyStrongbackPadAsset(site, ctx) {
   }
 
   // Flame trench along +Z, perpendicular to the core line (X).
-  const flameTrench = box(group, 24, 0.5, 26, palette.trench, 0, -0.22, 22, 'flame-trench');
-  box(group, 1.3, 1.5, 26, palette.concreteDark, -12.65, 0.75, 22, 'flame-trench-wall');
-  box(group, 1.3, 1.5, 26, palette.concreteDark, 12.65, 0.75, 22, 'flame-trench-wall');
-  box(group, 8.0, 0.14, 26, palette.trench, 0, 0.06, 22, 'flame-trench-channel');
+  const flameTrench = box(group, 24, 0.5, 26, palette.trench, 0, -0.22, 0, 'flame-trench');
+  box(group, 1.3, 1.5, 26, palette.concreteDark, -12.65, 0.75, 0, 'flame-trench-wall');
+  box(group, 1.3, 1.5, 26, palette.concreteDark, 12.65, 0.75, 0, 'flame-trench-wall');
+  box(group, 8.0, 0.14, 26, palette.trench, 0, 0.02, 0, 'flame-trench-channel');
 
   // Heavy Transporter/Erector strongback PARALLEL & FACE-TO-FACE behind all 3 cores:
   // centred at x = 0, z = -7.6 m; 4.4 m wide (X) x 3.4 m deep (Z) x 68 m tall.

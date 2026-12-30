@@ -1,6 +1,6 @@
 // Rao-style thrust-optimised parabola: a quadratic Bezier from the throat flare to the exit lip.
 // Visual only. x runs from the throat (0) to the exit plane (length).
-export function raoRadius(throatR, exitR, length, x, { flareDeg = 33, exitDeg = 8 } = {}) {
+export function raoRadius(throatR, exitR, length, x, { flareDeg = 38, exitDeg = 9 } = {}) {
   const mean = (exitR - throatR) / length;
   const flare = Math.max(Math.tan((flareDeg * Math.PI) / 180), mean * 1.6);
   const lip = Math.min(Math.tan((exitDeg * Math.PI) / 180), mean * 0.6);

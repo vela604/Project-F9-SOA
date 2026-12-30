@@ -18,7 +18,7 @@ export function buildLegShell({ THREE, pivot, length, hullRadius, materials, geo
   // Loft a chined section through stations [zFraction, centreY, halfWidth, depth].
   const loft = (stations, material, name, shadowCaster = false) => {
     const section = [[-1, 0.02], [-1, -0.34], [-0.64, -0.46], [-0.44, -1], [0.44, -1], [0.64, -0.46], [1, -0.34], [1, 0.02], [0.5, -0.12], [-0.5, -0.12]];
-    const rings = stations.map(([t, cy, w, d]) => section.map(([u, v]) => { const y = cy + u * w; return [v * d + hug(y), y, t * length]; }));
+    const rings = stations.map(([t, cy, w, d]) => section.map(([u, v]) => { const y = cy + u * w; return [v * d + hug(y) * Math.min(1, t / 0.2), y, t * length]; }));
     const verts = [];
     const tri = (...p) => p.forEach((q) => verts.push(...q));
     for (let i = 0; i < rings.length - 1; i += 1) {
@@ -75,8 +75,8 @@ export function buildLegShell({ THREE, pivot, length, hullRadius, materials, geo
     add(geometry, material, name).position.set(x, y, z);
   };
   for (const s of [-1, 1]) { // clevis hinges on the octaweb
-    rod(0.13, 0.34, materials.darkMetal, 'leg-hinge-boot', hug(1.02) - 0.04, s * 1.02, 0, 'y');
-    rod(0.06, 0.46, materials.metal, 'leg-hinge-pin', hug(1.02) - 0.04, s * 1.02, 0, 'y');
+    rod(0.13, 0.34, materials.darkMetal, 'leg-hinge-boot', 0, s * 1.02, 0, 'y');
+    rod(0.06, 0.46, materials.metal, 'leg-hinge-pin', 0, s * 1.02, 0, 'y');
   }
   rod(0.07, 0.56, materials.darkMetal, 'leg-strut-socket', -0.04, 0, length * 0.94, 'y');
 

@@ -296,7 +296,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       const count = isNumber(legParams.legCount) ? Math.floor(legParams.legCount) : 4;
       const legLength = isNumber(legParams.legLength) ? legParams.legLength : 7.5;
       const attachRadius = isNumber(legParams.attachRadius) ? legParams.attachRadius : 1.83;
-      const stowedTilt = isNumber(legParams.stowedTilt) ? legParams.stowedTilt : 0.05;
+      const stowedTilt = Math.min(0.006, isNumber(legParams.stowedTilt) ? legParams.stowedTilt : 0.006);
       const deployedTilt = isNumber(legParams.deployedTilt) ? legParams.deployedTilt : 0.9;
 
       // Real Falcon 9 legs hinge right at the bottom rim of the Octaweb (z_vehicle ~ 0.45 m),
@@ -321,6 +321,16 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
         const shellBuild = buildLegShell({ THREE, pivot, length: cowlingLen, hullRadius: attachRadius, materials, geometries });
         const footpad = shellBuild.footpad;
         meshCount += shellBuild.meshes;
+        const reach = attachRadius - Math.sqrt(attachRadius ** 2 - 1.02 ** 2) + 0.1;
+        for (const side of [-1, 1]) {
+          const geo = new THREE.BoxGeometry(reach, 0.22, 0.24);
+          geometries.push(geo);
+          const bracket = new THREE.Mesh(geo, materials.darkMetal);
+          bracket.name = 'leg-hinge-bracket';
+          bracket.position.set(reach / 2 - 0.02, side * 1.02, 0);
+          azimuth.add(bracket);
+          meshCount += 1;
+        }
 
         // True 2-point telescoping pneumatic/hydraulic piston anchored on the Stage 1 fuselage
         // (`azimuth` frame, NOT `pivot`) at z = upperAnchorZ and connected dynamically to the
@@ -578,7 +588,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
     // Ascending-y parabolic Rao-contour bell (outward normals + DoubleSide):
     // s = 0 -> wide exit lip at y = 0 (z = -length); s = 1 -> narrow throat at y = length (z = 0).
     const steps = Math.max(12, Math.round(radialSegments * 0.8));
-    const throatRadius = Math.max(0.02, exitRadius * (isVacuum ? 0.15 : 0.27));
+    const throatRadius = Math.max(0.02, exitRadius * (isVacuum ? 0.15 : 0.3));
     // t = 0 at the throat, 1 at the exit lip.
     const bellRadius = (t) => raoRadius(throatRadius, exitRadius, length, t * length);
     const points = [];

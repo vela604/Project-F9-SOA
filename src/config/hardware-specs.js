@@ -84,7 +84,7 @@ export const HARDWARE_DEFAULTS = deepFreeze({
     s2RadiusRatio: 0.704,
   },
   ENGINE_VISUAL_SPEC: {
-    nozzleLengthFactor: 2.4,
+    nozzleLengthFactor: 2.2,
     vacuumBellRadiusM: 0.75,
     vacuumMountLiftMaxM: 2.55,
   },
