@@ -995,7 +995,7 @@ export function createComponentStage({
     const anchorLocalY = cowlingLen * LANDING_LEG_SPEC.pistonHullFraction;
     const attachLocalY = cowlingLen * LANDING_LEG_SPEC.pistonLegTipFraction;
     const stowedAngle = -0.006;
-    const deployedAngle = -(Math.PI - 0.90);
+    const deployedAngle = -(Math.PI - LANDING_LEG_SPEC.visualDeployedTilt);
     const legs = [];
 
     for (let k = 0; k < 4; k += 1) {

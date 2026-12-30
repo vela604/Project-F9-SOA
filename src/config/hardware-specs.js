@@ -67,7 +67,8 @@ export const HARDWARE_DEFAULTS = deepFreeze({
     hingeBaseZ: 0.45,
     cowlingLengthScale: 1.14,
     minCowlingLengthM: 8.4,
-    pistonHullFraction: 0.65,
+    pistonHullFraction: 0.52,
+    visualDeployedTilt: 1.16,
     pistonLegTipFraction: 0.94,
   },
   INTERSTAGE_SPEC: {

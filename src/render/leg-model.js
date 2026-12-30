@@ -13,12 +13,10 @@ export function buildLegShell({ THREE, pivot, length, hullRadius, materials, geo
     meshes += 1;
     return mesh;
   };
-  // The skin wraps the hull, so points away from the centre line curve inboard with the tank.
-  const hug = (y) => (y * y) / (2.3 * hullRadius);
   // Loft a chined section through stations [zFraction, centreY, halfWidth, depth].
   const loft = (stations, material, name, shadowCaster = false) => {
-    const section = [[-1, 0.02], [-1, -0.34], [-0.64, -0.46], [-0.44, -1], [0.44, -1], [0.64, -0.46], [1, -0.34], [1, 0.02], [0.5, -0.12], [-0.5, -0.12]];
-    const rings = stations.map(([t, cy, w, d]) => section.map(([u, v]) => { const y = cy + u * w; return [v * d + hug(y) * Math.min(1, t / 0.2), y, t * length]; }));
+    const section = [[-1, 0], [-1, -0.34], [-0.64, -0.46], [-0.44, -1], [0.44, -1], [0.64, -0.46], [1, -0.34], [1, 0], [0.5, 0], [-0.5, 0]];
+    const rings = stations.map(([t, cy, w, d]) => section.map(([u, v]) => { const y = cy + u * w; return [v * d, y, t * length]; }));
     const verts = [];
     const tri = (...p) => p.forEach((q) => verts.push(...q));
     for (let i = 0; i < rings.length - 1; i += 1) {
@@ -36,38 +34,9 @@ export function buildLegShell({ THREE, pivot, length, hullRadius, materials, geo
   };
   // Proportions follow pad and hangar photographs: broad root, straight taper, blunt rounded tip.
   for (const s of [-1, 1]) {
-    loft([[0, s * 1.02, 0.3, 0.34], [0.1, s * 0.8, 0.45, 0.42], [0.2, s * 0.56, 0.6, 0.46]], materials.carbon, 'leg-base-arm', true);
+    loft([[0, s * 1.02, 0.3, 0.16], [0.1, s * 0.8, 0.45, 0.38], [0.2, s * 0.56, 0.6, 0.56]], materials.carbon, 'leg-base-arm', true);
   }
-  loft([[0.18, 0, 1.15, 0.46], [0.35, 0, 0.98, 0.46], [0.55, 0, 0.78, 0.42], [0.75, 0, 0.58, 0.36], [0.9, 0, 0.45, 0.31], [0.965, 0, 0.42, 0.28], [0.99, 0, 0.33, 0.23], [1, 0, 0.2, 0.15]], materials.carbon, 'leg-body', true);
-
-  // A round fitting on the outer face, axis pointing outboard, with a raised rim.
-  const fitting = (t, y, r, d, fill, name) => {
-    const x = hug(y) - d;
-    const face = new THREE.CylinderGeometry(r, r, 0.05, 28);
-    if (face.rotateZ) face.rotateZ(Math.PI / 2);
-    add(face, fill, name).position.set(x, y, t * length);
-    if (THREE.TorusGeometry) {
-      const rim = new THREE.TorusGeometry(r, 0.03, 8, 28);
-      if (rim.rotateY) rim.rotateY(Math.PI / 2);
-      add(rim, materials.darkMetal, `${name}-rim`).position.set(x - 0.02, y, t * length);
-    } else {
-      const rim = new THREE.CylinderGeometry(r + 0.03, r + 0.03, 0.05, 28);
-      if (rim.rotateZ) rim.rotateZ(Math.PI / 2);
-      add(rim, materials.darkMetal, `${name}-rim`).position.set(x - 0.02, y, t * length);
-    }
-  };
-  for (const s of [-1, 1]) { // access holes through the root web
-    fitting(0.07, s * 0.98, 0.17, 0.35, materials.darkMetal, 'leg-access-hole');
-    fitting(0.155, s * 0.7, 0.23, 0.44, materials.darkMetal, 'leg-access-hole');
-  }
-  fitting(0.27, 0, 0.27, 0.46, materials.darkMetal, 'leg-access-hole');
-  fitting(0.955, 0, 0.33, 0.3, materials.carbon, 'leg-tip-puck');
-  for (const [t, w] of [[0.42, 0.91], [0.66, 0.67]]) {
-    for (const s of [-1, 1]) { // restraint lugs on the flange edges
-      const lug = new THREE.BoxGeometry(0.14, 0.12, 0.22);
-      add(lug, materials.metal, 'leg-lug').position.set(hug(w) - 0.17, s * (w + 0.04), t * length);
-    }
-  }
+  loft([[0.18, 0, 1.15, 0.54], [0.25, 0, 1.08, 0.6], [0.35, 0, 0.98, 0.52], [0.55, 0, 0.78, 0.42], [0.75, 0, 0.58, 0.34], [0.9, 0, 0.45, 0.28], [0.965, 0, 0.42, 0.24], [0.99, 0, 0.33, 0.2], [1, 0, 0.2, 0.12]], materials.carbon, 'leg-body', true);
 
   const rod = (radius, len, material, name, x, y, z, axis = 'z') => {
     const geometry = new THREE.CylinderGeometry(radius, radius, len, 16);

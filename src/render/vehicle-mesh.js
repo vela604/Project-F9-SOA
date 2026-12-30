@@ -297,7 +297,7 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       const legLength = isNumber(legParams.legLength) ? legParams.legLength : 7.5;
       const attachRadius = isNumber(legParams.attachRadius) ? legParams.attachRadius : 1.83;
       const stowedTilt = Math.min(0.006, isNumber(legParams.stowedTilt) ? legParams.stowedTilt : 0.006);
-      const deployedTilt = isNumber(legParams.deployedTilt) ? legParams.deployedTilt : 0.9;
+      const deployedTilt = LANDING_LEG_SPEC.visualDeployedTilt;
 
       // Real Falcon 9 legs hinge right at the bottom rim of the Octaweb (z_vehicle ~ 0.45 m),
       // NOT 7.5 m up the RP-1 tank. Apply a pure visual Z-offset so physics COM stays untouched.
