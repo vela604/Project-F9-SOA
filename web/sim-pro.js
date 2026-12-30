@@ -153,58 +153,20 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
   const resetBtn = button(flight, '', () => load(), 'Restart the mission (R)');
   decorate(resetBtn, 'reset', 'Reset');
   resetBtn.setAttribute('aria-label', 'Restart the mission');
-  const seqBtn = add(flight, 'button', { class: 'pp-btn', type: 'button', title: 'Trigger flight events by hand' });
-  decorate(seqBtn, 'caret', 'Sequence');
-  seqBtn.setAttribute('aria-label', 'Flight sequence');
-  const seqPanel = popovers.attach(seqBtn, 'Flight sequence', () => refresh());
-  const partsOf = (body) => [...(body.assembly?.nodes.values() ?? [])];
-  const stagesOn = (body) => new Set(partsOf(body).map((part) => part.capabilities?.stage));
-  const bodies = () => [...controller.sim.state.bodies.values()];
-  // Commands go to whichever body really owns the hardware: after separation the controller
-  // keeps "control" of the booster while the fairing rides on the upper stage.
-  const send = (command) => {
-    controller.session.bus.enqueue({ ...command, source: 'manual' });
-    status(controller.paused ? 'Queued. It happens when the flight resumes.' : 'Command sent');
-  };
-  const nextStaging = () => {
-    for (const body of bodies()) {
-      const stages = stagesOn(body);
-      const sides = ['sr-b', 'sl-b'].filter((s) => stages.has(s));
-      if (sides.length && stages.has('core')) return { body, stages: sides, label: 'Separate side boosters' };
-      if (stages.has('s2')) {
-        const lower = ['core', 's1'].find((s) => stages.has(s));
-        if (lower) return { body, stages: [lower], label: 'Separate stage' };
-      }
-    }
-    return null;
-  };
-  const fairingBody = () => bodies().find((body) => stagesOn(body).has('s2') && partsOf(body).some((part) => part.kind === 'fairing'));
-  const legBodies = () => bodies().filter((body) => (controller.session.hardware?.get(body.id)?.legActuators.size ?? 0) > 0);
-  const sepBtn = button(seqPanel, 'Separate stage', () => {
-    const next = nextStaging();
-    if (next) for (const stageId of next.stages) send({ type: 'stage.separate', bodyId: next.body.id, stageId, impulseNs: 15000 });
+  const guideBtn = add(flight, 'button', { class: 'pp-btn pp-guide', type: 'button', title: 'Guidance' });
+  decorate(guideBtn, 'caret', 'Guidance');
+  flight.prepend(guideBtn);
+  const guidePanel = popovers.attach(guideBtn, 'Guidance');
+  let engaged = false;
+  const engageBtn = button(guidePanel, 'Engage', () => {
+    engaged = !engaged; // hook for future GNC: read `engaged` here
+    engageBtn.textContent = engaged ? 'Disengage' : 'Engage';
+    engageBtn.setAttribute('aria-pressed', String(engaged));
+    guideBtn.classList.toggle('pp-on', engaged);
+    guideNote.textContent = engaged ? 'Engaged. Auto-flight is coming soon; it does not steer yet.' : READY;
   });
-  const fairingBtn = button(seqPanel, 'Jettison fairing', () => {
-    const body = fairingBody();
-    if (body) send({ type: 'fairing.split', bodyId: body.id, impulseNs: 1500 });
-  });
-  let legsDown = false;
-  const legsBtn = button(seqPanel, 'Deploy landing legs', () => {
-    legsDown = !legsDown;
-    for (const body of legBodies()) send({ type: 'legs.deploy', bodyId: body.id, deploy: legsDown });
-  });
-  const seqHint = add(seqPanel, 'p', { class: 'soft' });
-  function refreshSequence(state) {
-    const held = state.clampsEngaged;
-    const next = nextStaging();
-    sepBtn.textContent = next?.label ?? 'Stages separated';
-    sepBtn.disabled = held || !next;
-    fairingBtn.disabled = held || !fairingBody();
-    legsBtn.textContent = legsDown ? 'Stow landing legs' : 'Deploy landing legs';
-    legsBtn.disabled = held || legBodies().length === 0;
-    seqHint.textContent = held ? 'Launch first. These stay locked while the clamps hold.' : 'Flown by hand. There is no autopilot here.';
-  }
-
+  const READY = 'Guidance module ready. Auto-flight coming soon.';
+  const guideNote = add(guidePanel, 'p', { class: 'soft', text: READY });
   const time = group('time', 'Time', footBar);
   const warp = cycle(time, 'Time warp', [[1, '1×'], [2, '2×'], [5, '5×'], [10, '10×']],
     () => controller.timeScale, (v) => controller.setTimeScale(v));
@@ -413,15 +375,20 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
   let unit = 'km/h';
   const frameBtn = button(setup, 'Earth FoR', () => { frame = frame === 'earth' ? 'inertial' : 'earth'; }, 'Frame of reference (E)');
   const units = cycle(setup, 'Speed unit', Object.keys(UNITS).map((u) => [u, u]), () => unit, (v) => { unit = v; }, 'Speed unit (U)');
-  let hour = null;
-  picker(setup, 'Pad local time', [['12', 'Pad 12:00'], ['18', 'Pad 18:00'], ['21', 'Pad 21:00'], ['6', 'Pad 06:00']], (v) => {
-    hour = Number(v);
-    for (const p of panes) p.engine.setLocalSolarHour(hour);
+  const displayBtn = add(setup, 'button', { class: 'pp-btn', type: 'button', title: 'Display settings' });
+  decorate(displayBtn, 'caret', 'Display');
+  const displayPanel = popovers.attach(displayBtn, 'Display settings');
+  let hour = '12';
+  const hourCycle = cycle(displayPanel, 'Pad local time', [['12', 'Pad 12:00'], ['18', 'Pad 18:00'], ['21', 'Pad 21:00'], ['6', 'Pad 06:00']], () => hour, (v) => {
+    hour = v;
+    for (const p of panes) p.engine.setLocalSolarHour(Number(v));
+    hourCycle.paint();
   });
   let quality = engine.quality?.preset ?? 'medium';
-  const qualityCycle = cycle(setup, 'Quality', QUALITY_ORDER.map((q) => [q, `${q[0].toUpperCase()}${q.slice(1)} quality`]), () => quality, (v) => {
+  const qualityCycle = cycle(displayPanel, 'Quality', QUALITY_ORDER.map((q) => [q, `${q[0].toUpperCase()}${q.slice(1)} quality`]), () => quality, (v) => {
     quality = v;
     applyQuality();
+    qualityCycle.paint();
   });
   function applyQuality() {
     panes.slice(0, count).forEach((p, i) => {
@@ -524,8 +491,8 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
     p.viewCycle = cycle(tools, 'View', [['local', 'Local'], ['planet', 'Planet'], ['auto', 'Auto view']],
       () => p.view, (v) => { p.view = v; }, 'View. Auto goes to Planet high above the ground');
     p.cameraSel = picker(tools, 'Camera', cameraOptions([]), (v) => { p.camera = v; }, p.camera);
-    button(tools, '−', () => p.engine.zoomBy(1.25), 'Zoom out');
-    button(tools, '+', () => p.engine.zoomBy(0.8), 'Zoom in');
+    button(tools, '−', () => p.engine.zoomBy(1.25), 'Zoom out').classList.add('pp-zoom');
+    button(tools, '+', () => p.engine.zoomBy(0.8), 'Zoom in').classList.add('pp-zoom');
     p.toggles = [['trail', 'Trail'], ['traj', 'Trajectory'], ['eng', 'Engines'], ['data', 'Telemetry']].map(([key, label]) => [key, button(tools, label, () => { p[key] = !p[key]; })]);
     p.soundBtn = button(tools, '', () => {
       if (!audio) return;
@@ -584,15 +551,16 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
       e.stopPropagation();
       e.preventDefault();
       stop();
-      drag = { x: e.clientX, offset: p.offset, moved: false };
+      drag = { x: e.clientX, y: e.clientY, offset: p.offset, moved: false };
       p.strip.setPointerCapture(e.pointerId);
     });
     p.strip.addEventListener('pointermove', (e) => {
       e.stopPropagation();
       if (!drag) return;
-      if (Math.abs(e.clientX - drag.x) > 3) drag.moved = true;
-      const half = hudLayout(p.hud.clientWidth, p.hud.clientHeight, p.tools.offsetHeight).half;
-      p.offset = limit(drag.offset - ((e.clientX - drag.x) * ARC_SPAN_S) / half);
+      const { side, half } = hudLayout(p.hud.clientWidth, p.hud.clientHeight, p.tools.offsetHeight);
+      const travel = side ? drag.y - e.clientY : e.clientX - drag.x;
+      if (Math.abs(travel) > 3) drag.moved = true;
+      p.offset = limit(drag.offset - (travel * ARC_SPAN_S) / half);
       paint(p);
     });
     const release = (e) => {
@@ -612,7 +580,7 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
       paint(p);
     });
     p.strip.addEventListener('keydown', (e) => {
-      const delta = { ArrowLeft: -5, ArrowRight: 5 }[e.key];
+      const delta = { ArrowLeft: -5, ArrowRight: 5, ArrowDown: -5, ArrowUp: 5 }[e.key];
       if (delta) { e.preventDefault(); stop(); p.offset = limit(p.offset + delta); p.pinned = p.offset < 0; paint(p); }
       if (e.key === 'End' || e.key === 'Escape') goLive();
     });
@@ -623,20 +591,23 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
   function placeScrubber(p) {
     const W = p.hud.clientWidth, H = p.hud.clientHeight;
     if (!W || !H) return;
-    const { apex, half, rise } = hudLayout(W, H, p.tools.offsetHeight);
-    const box = `${Math.round(W / 2 - half)}px ${Math.round(apex - 14)}px ${Math.round(half * 2)}px ${Math.round(rise + 26)}px`;
+    const { side, apex, half, rise, mid, apexX } = hudLayout(W, H, p.tools.offsetHeight);
+    const box = (side ? [apexX - 22, mid - half, rise + 34, half * 2] : [W / 2 - half, apex - 14, half * 2, rise + 26]).map((v) => `${Math.round(v)}px`).join(' ');
+    p.strip.classList.toggle('pp-side', side);
+    p.strip.setAttribute('aria-orientation', side ? 'vertical' : 'horizontal');
     if (p.strip.dataset.box === box) return;
     p.strip.dataset.box = box;
     const [left, topPx, width, height] = box.split(' ');
     Object.assign(p.strip.style, { left, top: topPx, width, height });
-    p.liveBtn.style.top = `${Math.max(0, apex - 50)}px`;
+    p.liveBtn.style.top = `${Math.max(0, side ? H - 62 : apex - 50)}px`;
+    p.liveBtn.style.left = side ? `${W - 44}px` : '';
   }
   // Each extra screen is its own renderer on the same simulation, created on first use.
   function setLayout(n) {
     while (panes.length < n) {
       const canvas = doc.createElement('canvas');
       const extra = makeEngine(canvas, paneQuality(panes.length, n, quality, isMobile));
-      if (hour !== null) extra.setLocalSolarHour(hour);
+      if (hour !== '12') extra.setLocalSolarHour(Number(hour));
       extra.planetView?.setTrajectoryFrame?.(frame);
       const p = addPane(extra, canvas);
       if (panes.length === 2) p.view = 'planet';
@@ -682,7 +653,6 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
     if (replay) closeReplayUi();
     recorder.reset();
     controller = next;
-    legsDown = false;
     for (const p of panes) {
       p.focus = ''; p.want = 'rocket'; p.resetScrub(); p.camera = 'chase'; p.cameraSel.value = 'chase';
       p.high = false;
@@ -795,6 +765,7 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
       const { ext, engines } = read(applyPane(p, shown));
       const data = [['Apogee', km(ext.apogeeM)], ['Perigee', ext.perigeeM < 0 ? 'Below ground' : km(ext.perigeeM)], ['Downrange', km(ext.downrangeM)], ['G-force', num(ext.accelG, 2, ' g')], ['Dynamic pressure', num(ext.dynamicPressurePa / 1000, 1, ' kPa')], ['TWR', num(ext.twrLive, 2, '')]];
       p.last = {
+        heading: p.view === 'planet' ? null : p.engine.getCameraHeadingDeg?.() ?? null,
         t, flying, marks, phase, unit, target, targetLabel, replay: shown.replay, showEngines: p.eng, more: p.data ? data : [], engines,
         frameTag: frame === 'earth' ? 'EF' : 'ECI', topInset: p.tools.offsetHeight, siteName: p.siteName,
         speed: (frame === 'earth' ? ext.speedRelativeMps : ext.speedInertialMps) ?? 0,
@@ -812,7 +783,7 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
     const action = shown.replay ? (replay.playing ? 'Pause' : 'Play') : liveAction;
     decorate(mainBtn, action === 'Pause' ? 'pause' : 'play', action);
     mainBtn.title = shown.replay ? 'Play or pause the replay (Space)' : 'Launch / pause (Space)';
-    for (const [control, title] of [[seqBtn, 'Trigger flight events by hand'], [skipBtn, 'Skip ahead'], [warp.button, 'Time warp. Click or scroll to change.']]) {
+    for (const [control, title] of [[skipBtn, 'Skip ahead'], [warp.button, 'Time warp. Click or scroll to change.']]) {
       control.disabled = shown.replay;
       control.title = shown.replay ? COMMAND_LOCKED : title;
     }
@@ -820,7 +791,6 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
     if (!skipMenu.hidden) refreshSkipMenu();
     cueTitle.textContent = flights.current.vehicleName;
     cuePhase.textContent = phase;
-    refreshSequence(state);
     units.paint();
     warp.paint();
     qualityCycle.paint();

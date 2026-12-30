@@ -114,6 +114,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--mist);
 .sp-root .pp-tools .pp-btn[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }
 
 .pp-scrub { position: absolute; z-index: 2; cursor: ew-resize; touch-action: none; border-radius: 12px; }
+.sp-root .pp-scrub.pp-side { cursor: ns-resize; }
 .sp-root .pp-live { position: absolute; left: 50%; z-index: 3; height: 24px; transform: translateX(-50%); border-color: var(--accent); border-radius: 12px; background: var(--accent); color: #fff; font-size: 11px; }
 .pp-note { position: fixed; bottom: calc(58px + env(safe-area-inset-bottom)); left: 50%; z-index: 40; transform: translateX(-50%); padding: 7px 14px; border: 1px solid var(--line); border-radius: 20px; background: var(--raise); box-shadow: var(--shadow); font-size: 12px; white-space: nowrap; pointer-events: none; }
 .pp-note:empty { display: none; }
@@ -148,46 +149,38 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--mist);
 }
 @media (max-width: 400px) { .pp-cue { display: none; } }
 
-/* A phone held sideways: the two bars become narrow side rails and the screens take the height. */
+.pp-foot-bar { justify-content: safe center; }
+.pp-foot-bar .pp-group-setup { margin-left: 0; }
+.pp-foot-bar .pp-group:last-child { padding-right: 0; }
+.sp-root .pp-pick { -webkit-touch-callout: none; user-select: none; }
+.sp-root .pp-guide.pp-on { border-color: var(--accent); color: var(--accent); }
+.sp-root .pp-tools > :is(.pp-zoom, .pp-sound) { order: 1; }
+.sp-root .pp-tools > .pp-zoom { margin-left: auto; }
+.sp-root .pp-tools > .pp-zoom ~ .pp-zoom { margin-left: 0; }
+@media (max-width: 700px) {
+  .pp-tools > * { flex: none; }
+  .sp-root .pp-tools > :is(.pp-zoom, .pp-sound) { position: sticky; z-index: 1; width: 30px; padding: 0; background: #fff; box-shadow: 0 0 0 4px #fff; }
+  .sp-root .pp-tools > .pp-sound { right: 0; }
+  .sp-root .pp-tools > .pp-zoom { right: 68px; }
+  .sp-root .pp-tools > .pp-zoom ~ .pp-zoom { right: 34px; }
+  .sp-root .pp-tools > .pp-sound span { display: none; }
+}
+@media (max-width: 500px) {
+  .sp-root .pp-bar .pp-group { padding: 0 3px; gap: 3px; }
+  .sp-root .pp-bar .pp-group:first-child { padding-left: 0; }
+  .sp-root .pp-bar .pp-btn { padding: 0 6px; font-size: 11.5px; }
+  .sp-root .pp-bar .pp-mission { max-width: 92px; }
+  .sp-root .pp-guide svg, .sp-root .pp-bar .pp-primary svg { display: none; }
+  .sp-root .pp-mark { zoom: .72; }
+  .sp-root .pp-btn[aria-label="Restart the mission"] span { display: none; }
+}
 @media (orientation: landscape) and (max-height: 540px) {
-  .sp-root { display: grid; grid-template: "top replay bottom" auto "top screens bottom" minmax(0, 1fr) / auto minmax(0, 1fr) auto; }
-  .pp-dock { grid-area: top; }
-  .pp-foot-bar { grid-area: bottom; }
-  .pp-replay { grid-area: replay; }
-  .pp-grid { grid-area: screens; }
-  .pp-bar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 5px; box-sizing: content-box; width: 82px; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
-  .pp-bar::-webkit-scrollbar { display: none; }
-  .pp-dock { padding: max(5px, env(safe-area-inset-top)) 5px 5px max(5px, env(safe-area-inset-left)); border-bottom: 0; border-right: 1px solid var(--line); }
-  .pp-foot-bar { padding: max(5px, env(safe-area-inset-top)) max(5px, env(safe-area-inset-right)) 5px 5px; border-top: 0; border-left: 1px solid var(--line); }
-  .pp-bar[data-more] { mask-image: none; }
-  .pp-bar[data-more~="end"] { mask-image: linear-gradient(#000 calc(100% - 24px), #0000); }
-  .pp-bar[data-more~="start"] { mask-image: linear-gradient(#0000, #000 24px); }
-  .pp-bar[data-more="start end"] { mask-image: linear-gradient(#0000, #000 24px, #000 calc(100% - 24px), #0000); }
-  .pp-group { flex: none; flex-direction: column; align-items: stretch; gap: 4px; margin: 0; padding: 0; border: 0; }
-  .pp-group + .pp-group { padding-top: 5px; border-top: 1px solid var(--line); }
-  .pp-foot-bar .pp-group-setup { margin-top: auto; }
-  .sp-root .pp-bar .pp-btn { width: 100%; min-width: 0; height: 30px; margin: 0; padding: 0 4px; font-size: 11px; gap: 3px; }
-  .sp-root .pp-bar .pp-btn > span, .sp-root .pp-bar .pp-cycle { overflow: hidden; text-overflow: ellipsis; }
-  .sp-root .pp-bar .pp-btn.pp-mission { height: auto; min-height: 30px; max-width: none; padding: 4px; line-height: 1.2; white-space: normal; }
-  .pp-mission > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; text-align: center; }
-  .pp-mission > svg { display: none; }
+  .sp-root .pp-dock { padding-top: max(3px, env(safe-area-inset-top)); padding-bottom: 3px; }
+  .sp-root .pp-foot-bar { padding-top: 3px; padding-bottom: max(3px, env(safe-area-inset-bottom)); }
+  .sp-root .pp-bar .pp-btn { height: 28px; }
+  .pp-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .pp-group { flex: none; }
   .pp-cue { display: none; }
-  .sp-root .pp-mark { justify-content: center; margin: 0; padding: 0; }
-  .pp-mark span { font-size: 17px; }
-  .pp-group-layout.pp-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 0; }
-  .sp-root .pp-group-layout .pp-btn { height: 26px; margin: -1px 0 0 -1px; border-radius: 0; }
-  .sp-root .pp-group-layout .pp-btn:nth-child(1) { border-radius: 8px 0 0 0; }
-  .sp-root .pp-group-layout .pp-btn:nth-child(2) { border-radius: 0 8px 0 0; }
-  .sp-root .pp-group-layout .pp-btn:nth-child(3) { border-radius: 0 0 0 8px; }
-  .sp-root .pp-group-layout .pp-btn:nth-child(4) { border-radius: 0 0 8px 0; }
-  .pp-group-view { display: grid; grid-template-columns: repeat(3, 1fr); }
-  .pp-group-view > :first-child { grid-column: 1 / -1; }
-  .pp-group-view .pp-btn span { display: none; }
-  .pp-group-view .pp-btn:first-child span { display: inline; }
-  .sp-root .pp-bar .pp-group-view .pp-btn { padding: 0; }
-  .pp-group-view svg { flex: none; }
-  .pp-tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .pp-note { bottom: 8px; }
 }
 
 .pp-dialog { margin: auto; width: min(440px, calc(100vw - 20px)); max-height: min(84vh, 84dvh); overflow: hidden; padding: 0; border: 1px solid var(--line); border-radius: var(--r); background: var(--raise); box-shadow: var(--shadow); color: var(--ink); }

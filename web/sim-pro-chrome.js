@@ -276,6 +276,37 @@ export function createSmartMenu(popovers, anchor, { name, options = [], value = 
     highlight(active + by, true);
   };
 
+  let holdTimer = 0;
+  let held = false;
+  let touching = false;
+  let from = null;
+  const under = (touch) => [...panel.children].indexOf(doc.elementFromPoint(touch.clientX, touch.clientY)?.closest('.pp-option'));
+  const endTouch = () => { globalThis.clearTimeout(holdTimer); touching = false; held = false; };
+  anchor.addEventListener('touchstart', (event) => {
+    endTouch();
+    if (anchor.disabled || event.touches.length !== 1) return;
+    touching = true;
+    from = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+    holdTimer = globalThis.setTimeout(() => { held = true; if (!isOpen()) open(true); }, 250);
+  }, { passive: true });
+  anchor.addEventListener('touchmove', (event) => {
+    const touch = event.touches[0];
+    // Moving early is a scroll, not a hold.
+    if (!held) { if (Math.hypot(touch.clientX - from.x, touch.clientY - from.y) > 8) globalThis.clearTimeout(holdTimer); return; }
+    event.preventDefault();
+    const at = under(touch);
+    if (at >= 0) highlight(at);
+  }, { passive: false });
+  anchor.addEventListener('touchend', (event) => {
+    if (held) {
+      event.preventDefault(); // no synthetic click
+      const at = under(event.changedTouches[0]);
+      if (at >= 0) take(at);
+    }
+    endTouch();
+  });
+  anchor.addEventListener('touchcancel', endTouch);
+
   anchor.addEventListener('click', () => {
     if (!isOpen()) { open(true); return; }
     const { pinned, at } = popovers.current;
@@ -284,7 +315,7 @@ export function createSmartMenu(popovers, anchor, { name, options = [], value = 
   });
   anchor.addEventListener('contextmenu', (event) => {
     event.preventDefault();
-    if (anchor.disabled) return;
+    if (anchor.disabled || touching) return;
     if (isOpen()) take(active); else open(true);
   });
   panel.addEventListener('contextmenu', (event) => { event.preventDefault(); take(active); });

@@ -43,6 +43,14 @@ export function orbitEnergy(speedMps, altitudeM, { lowKm = 250, highKm = 250 } =
 /** Geometry shared by the canvas and the DOM scrub strip laid over the arc. */
 export function hudLayout(W, H, topInset = 0) {
   const tiny = H < 270 || W < 300;
+  // A wide, short pane: gauges go to the left edge and the timeline arc stands on the right.
+  if (W >= 520 && H >= 200 && H <= 520 && W / H >= 1.7) {
+    const r = clamp((H - topInset - 28) / 4.4, 17, 46);
+    const low = H - r - 10, high = low - 2 * r - 8, left = r + 10, next = 3 * r + 18;
+    const half = Math.max(50, (H - topInset - 64) / 2), rise = clamp(half * 0.17, 8, 22);
+    return { side: true, tiny, wide: false, r, gx: [left, left, next, next], gys: [high, low, high, low], gy: high,
+      half, rise, mid: topInset + 14 + half, apexX: W - rise - 14, apex: H };
+  }
   const wide = W >= 640 && H >= 300;
   const arcH = tiny ? 36 : clamp(H * 0.17, 68, 104);
   const apex = H - arcH;
@@ -53,7 +61,7 @@ export function hudLayout(W, H, topInset = 0) {
   const gx = wide ? [r + 16, 3 * r + 28, W - 3 * r - 28, W - r - 16] : [W / 8, (3 * W) / 8, (5 * W) / 8, (7 * W) / 8];
   const half = Math.max(60, wide ? W / 2 - (4 * r + 48) : W / 2 - 12);
   const rise = clamp(half * 0.17, tiny ? 6 : 10, tiny ? 12 : 36);
-  return { tiny, wide, apex, r, gy, gx, half, rise };
+  return { side: false, tiny, wide, apex, r, gy, gys: [gy, gy, gy, gy], gx, half, rise };
 }
 
 export function drawHud(canvas, d) {
@@ -65,7 +73,7 @@ export function drawHud(canvas, d) {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.clearRect(0, 0, W, H);
   const top = d.topInset ?? 0;
-  const { tiny, wide, apex, r, gy, gx, half, rise } = hudLayout(W, H, top);
+  const { side, tiny, apex, r, gy, gys, gx, half, rise, mid, apexX } = hudLayout(W, H, top);
 
   const text = (v, x, y, size, color = '#f4f6fb', face = SANS, maxWidth = 0) => {
     let px = size;
@@ -75,7 +83,7 @@ export function drawHud(canvas, d) {
       if (measured > maxWidth) { px = Math.max(7, (px * maxWidth) / measured); c.font = `500 ${px}px ${face}`; }
     }
     c.fillStyle = color;
-    c.shadowColor = 'rgba(4,8,20,.75)'; c.shadowBlur = 4;
+    c.shadowColor = 'rgba(4,8,20,.75)'; c.shadowBlur = 2;
     c.fillText(v, x, y);
     c.shadowBlur = 0;
   };
@@ -96,7 +104,12 @@ export function drawHud(canvas, d) {
   shade.addColorStop(0, 'rgba(8,14,30,0)');
   shade.addColorStop(0.45, 'rgba(8,14,30,.24)');
   shade.addColorStop(1, 'rgba(8,14,30,.62)');
-  c.fillStyle = shade; c.fillRect(0, fadeTop, W, H - fadeTop);
+  if (!side) { c.fillStyle = shade; c.fillRect(0, fadeTop, W, H - fadeTop); }
+  else {
+    const edge = c.createLinearGradient(W - 190, 0, W, 0);
+    edge.addColorStop(0, 'rgba(8,14,30,0)'); edge.addColorStop(1, 'rgba(8,14,30,.55)');
+    c.fillStyle = edge; c.fillRect(W - 190, top, 190, H - top);
+  }
 
   const START = Math.PI * 0.75, SWEEP = Math.PI * 1.5;
   const stroke = Math.max(2.5, r * 0.07);
@@ -108,7 +121,8 @@ export function drawHud(canvas, d) {
     arc(x, y, r - stroke - 1, START, START + SWEEP, 'rgba(255,255,255,.17)', stroke);
     if (f > 0.002) arc(x, y, r - stroke - 1, START, START + SWEEP * clamp(f, 0, 1), color, stroke);
   };
-  const gauge = (x, f, value, unit, label, color = '#8fb0ff') => {
+  const gauge = (i, f, value, unit, label, color = '#8fb0ff') => {
+    const x = gx[i], gy = gys[i];
     dial(x, gy, f, color);
     if (!small) text(label, x, gy - r * 0.34, Math.max(9, r * 0.2), '#c4cde0');
     text(value, x, gy + (small ? r * 0.04 : r * 0.14), Math.max(10, r * 0.4), '#fff', MONO, r * 1.45);
@@ -116,16 +130,16 @@ export function drawHud(canvas, d) {
   };
 
   const energy = orbitEnergy(d.speed, d.altitude, d.target);
-  gauge(gx[0], energy.speed, formatSpeed(d.speed, d.unit), d.unit, 'Speed');
-  if (d.frameTag) text(d.frameTag, gx[0], gy + r * 0.78, Math.max(7.5, r * 0.16), '#9db8ff', MONO);
+  gauge(0, energy.speed, formatSpeed(d.speed, d.unit), d.unit, 'Speed');
+  if (d.frameTag) text(d.frameTag, gx[0], gys[0] + r * 0.78, Math.max(7.5, r * 0.16), '#9db8ff', MONO);
   const [altValue, altUnit] = formatAltitude(d.altitude);
-  gauge(gx[1], energy.altitude, altValue, altUnit, 'Altitude');
-  gauge(gx[3], d.fuel, `${Math.round(d.fuel * 100)}%`, `${(d.fuelKg / 1000).toFixed(1)} t`, 'Fuel', d.fuel < 0.1 ? '#f0b45a' : '#8fb0ff');
+  gauge(1, energy.altitude, altValue, altUnit, 'Altitude');
+  gauge(3, d.fuel, `${Math.round(d.fuel * 100)}%`, `${(d.fuelKg / 1000).toFixed(1)} t`, 'Fuel', d.fuel < 0.1 ? '#f0b45a' : '#8fb0ff');
 
   if (d.showEngines) {
     const lit = d.engines.filter((e) => e.ignited);
     const throttle = lit.length ? lit.reduce((s, e) => s + e.brightness, 0) / lit.length : 0;
-    const x = gx[2];
+    const x = gx[2], gy = gys[2];
     const sweep = c.createLinearGradient(x - r, gy + r, x + r, gy - r);
     sweep.addColorStop(0, '#4f7de8');
     sweep.addColorStop(1, '#fff0c9');
@@ -159,78 +173,101 @@ export function drawHud(canvas, d) {
     });
   }
 
-  // Timeline arc.
-  const R = (half * half + rise * rise) / (2 * rise), cy = apex + R, th = Math.asin(half / R), up = -Math.PI / 2;
+  // Timeline arc. On a side arc the future is at the top.
   const view = d.replay ? d.t : d.t + d.offset;
-  arc(W / 2, cy, R, up - th, up, '#f4f6fb', 2);
-  arc(W / 2, cy, R, up, up + th, 'rgba(244,246,251,.34)', 1.5);
   const past = !d.replay && d.offset < -0.25 ? d.marks.filter((m) => m.t <= view + 0.25).at(-1) : null;
-  let edge = -Infinity;
-  for (const m of d.marks) {
-    const a = ((m.t - view) * (half / ARC_SPAN_S)) / R;
-    if (Math.abs(a) > th) continue;
-    const x = W / 2 + R * Math.sin(a), y = cy - R * Math.cos(a);
-    if (m === past) arc(x, y, 8, 0, Math.PI * 2, '#8fb0ff', 2.5);
-    disc(x, y, tiny ? 3 : 4.5, m.t <= d.t ? '#fff' : '#0f1830');
-    arc(x, y, tiny ? 3 : 4.5, 0, Math.PI * 2, '#fff', 1.5);
-    if (!tiny && x - edge >= 74) { edge = x; text(m.label, x, y + 18, 10, '#dbe2f0'); }
+  const headline = past ? `${past.label} at T+${hms(Math.max(0, past.t))}` : (!d.replay && d.offset < -0.25 ? 'Looking back. Gauges stay live.' : d.phase);
+  const clock = `T${d.flying ? '+' : '−'}${hms(Math.max(0, view))}`;
+  if (side) {
+    const R = (half * half + rise * rise) / (2 * rise), cx = apexX + R, th = Math.asin(half / R), west = Math.PI;
+    arc(cx, mid, R, west - th, west, '#f4f6fb', 2);
+    arc(cx, mid, R, west, west + th, 'rgba(244,246,251,.34)', 1.5);
+    c.textAlign = 'right';
+    let edge = Infinity;
+    for (const m of d.marks) {
+      const a = ((m.t - view) * (half / ARC_SPAN_S)) / R;
+      if (Math.abs(a) > th) continue;
+      const x = cx - R * Math.cos(a), y = mid - R * Math.sin(a);
+      if (m === past) arc(x, y, 8, 0, Math.PI * 2, '#8fb0ff', 2.5);
+      disc(x, y, 4, m.t <= d.t ? '#fff' : '#0f1830');
+      arc(x, y, 4, 0, Math.PI * 2, '#fff', 1.5);
+      // Marks arrive oldest first, so each label must sit clear above the last one.
+      if (edge - y >= 16 && Math.abs(y - mid) > 14) { edge = y; text(m.label, x - 10, y + 4, 10, '#dbe2f0', SANS, 110); }
+    }
+    c.fillStyle = '#8fb0ff'; c.fillRect(apexX - 8, mid - 1, 16, 2);
+    text(headline, apexX - 14, mid + 4, 12, '#fff', SANS, 150);
+    text(clock, W - 10, H - 10, clamp(H / 18, 14, 22), '#fff', MONO);
+    c.textAlign = 'center';
+  } else {
+    const R = (half * half + rise * rise) / (2 * rise), cy = apex + R, th = Math.asin(half / R), up = -Math.PI / 2;
+    arc(W / 2, cy, R, up - th, up, '#f4f6fb', 2);
+    arc(W / 2, cy, R, up, up + th, 'rgba(244,246,251,.34)', 1.5);
+    const past = !d.replay && d.offset < -0.25 ? d.marks.filter((m) => m.t <= view + 0.25).at(-1) : null;
+    let edge = -Infinity;
+    for (const m of d.marks) {
+      const a = ((m.t - view) * (half / ARC_SPAN_S)) / R;
+      if (Math.abs(a) > th) continue;
+      const x = W / 2 + R * Math.sin(a), y = cy - R * Math.cos(a);
+      if (m === past) arc(x, y, 8, 0, Math.PI * 2, '#8fb0ff', 2.5);
+      disc(x, y, tiny ? 3 : 4.5, m.t <= d.t ? '#fff' : '#0f1830');
+      arc(x, y, tiny ? 3 : 4.5, 0, Math.PI * 2, '#fff', 1.5);
+      if (!tiny && x - edge >= 74) { edge = x; text(m.label, x, y + 18, 10, '#dbe2f0'); }
+    }
+    c.fillStyle = '#8fb0ff'; c.fillRect(W / 2 - 1, apex - 8, 2, 16);
+    if (!tiny) {
+      text(headline, W / 2, apex - 13, 12, '#fff', SANS, half * 2);
+    }
+    const clockSize = tiny ? 13 : clamp(H / 24, 17, 28);
+    text(clock, W / 2, H - (tiny ? 7 : 16), clockSize, '#fff', MONO);
   }
-  c.fillStyle = '#8fb0ff'; c.fillRect(W / 2 - 1, apex - 8, 2, 16);
-  if (!tiny) {
-    const head = past ? `${past.label} at T+${hms(Math.max(0, past.t))}` : (!d.replay && d.offset < -0.25 ? 'Looking back. Gauges stay live.' : d.phase);
-    text(head, W / 2, apex - 13, 12, '#fff', SANS, half * 2);
+
+  const hasHeading = Number.isFinite(d.heading);
+  if (d.replay) pill('REPLAY', W - (side ? 60 : 8) - (d.badgeInset ?? 0), top + (hasHeading ? 32 : 4), 'rgba(176,96,8,.92)', tiny ? 9 : 11);
+  if (d.siteName) pill(`Viewing ${d.siteName}. Gauges: rocket`, W - (side ? 60 : 8), top + (hasHeading ? 32 : 4) + (d.replay ? 24 : 0), 'rgba(34,52,92,.86)', tiny ? 9 : 11);
+
+  // Compass tape: the camera heading, the same source the 2D page uses.
+  if (hasHeading && !tiny) {
+    const cw = Math.min(200, W * 0.46), y = top + 4, mid = W / 2;
+    c.fillStyle = 'rgba(10,16,32,.5)'; c.beginPath(); c.roundRect(mid - cw / 2, y, cw, 24, 8); c.fill();
+    const names = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+    for (let a = Math.ceil((d.heading - 60) / 15) * 15; a <= d.heading + 60; a += 15) {
+      const x = mid + ((a - d.heading) / 60) * (cw / 2 - 10), name = names[((a % 360) + 360) % 360];
+      if (name) text(name, x, y + 16, 11, name === 'N' ? '#ffb4a0' : '#fff');
+      else { c.fillStyle = 'rgba(255,255,255,.45)'; c.fillRect(x, y + 9, 1, 6); }
+    }
+    c.fillStyle = '#8fb0ff'; c.fillRect(mid - 1, y + 20, 2, 7);
   }
-  const clockSize = tiny ? 13 : clamp(H / 24, 17, 28);
-  text(`T${d.flying ? '+' : '−'}${hms(Math.max(0, view))}`, W / 2, H - (tiny ? 7 : 16), clockSize, '#fff', MONO);
 
-  if (d.replay) pill('REPLAY', W - 8 - (d.badgeInset ?? 0), top + 4, 'rgba(176,96,8,.92)', tiny ? 9 : 11);
-  if (d.siteName) pill(`Viewing ${d.siteName}. Gauges: rocket`, W - 8, top + (d.replay ? 28 : 4), 'rgba(34,52,92,.86)', tiny ? 9 : 11);
-
-  // Telemetry column, floating straight on the scene: a dark halo keeps it legible over day sky
-  // and space alike. Stacked when there is room, one line per value when there is not.
-  if (d.more.length) {
-    const first = top + 8;
-    const hint = d.targetLabel ? 14 : 0;
-    const room = gy - r - 10 - first - hint;
-    const stacked = d.more.length * 32 <= room;
-    const step = stacked ? 32 : 15;
-    const perColumn = Math.max(1, Math.floor(room / step));
-    const columnW = stacked ? 104 : Math.min(150, (W - 16) / 2);
-    const columns = Math.min(Math.ceil(d.more.length / perColumn), Math.max(1, Math.floor((W - 16) / columnW)));
-    const shown = d.more.slice(0, columns * perColumn);
-    if (room >= step && shown.length) {
-      const float = (v, x, y, size, color, face, maxWidth) => {
-        let px = size;
-        c.font = `600 ${px}px ${face}`;
-        const measured = c.measureText(v).width;
-        if (maxWidth && measured > maxWidth) { px = Math.max(7, (px * maxWidth) / measured); c.font = `600 ${px}px ${face}`; }
-        c.lineJoin = 'round'; c.lineWidth = 2.5; c.strokeStyle = 'rgba(4,8,20,.42)';
-        c.strokeText(v, x, y);
-        c.shadowColor = 'rgba(4,8,20,.9)'; c.shadowBlur = 8;
-        c.fillStyle = color; c.fillText(v, x, y);
-        c.shadowBlur = 2; c.shadowOffsetY = 1; c.fillText(v, x, y);
-        c.shadowBlur = 0; c.shadowOffsetY = 0;
-      };
-      const rows = Math.min(perColumn, shown.length);
-      c.textAlign = 'left';
-      c.shadowColor = 'rgba(4,8,20,.8)'; c.shadowBlur = 3;
-      for (let k = 0; k < columns; k += 1) {
-        c.fillStyle = '#8fb0ff';
-        c.fillRect(9 + k * columnW, first + 4, 1.5, Math.min(perColumn, shown.length - k * perColumn) * step - 4);
-      }
-      c.shadowBlur = 0;
-      shown.forEach(([label, value], i) => {
-        const x = 16 + Math.floor(i / perColumn) * columnW;
-        const y = first + (i % perColumn) * step;
-        if (stacked) {
-          float(label, x, y + 13, 10, '#e4eaf8', SANS, columnW - 12);
-          float(value, x, y + 28, 13, '#fff', MONO, columnW - 12);
-        } else {
-          float(label, x, y + 12, 9.5, '#e4eaf8', SANS, columnW * 0.52);
-          float(value, x + columnW * 0.55, y + 12, 10, '#fff', MONO, columnW * 0.4);
-        }
+  // Telemetry: a label/value list when there is room, two compact columns when there is not.
+  if (d.more.length && side && W < 800) {
+    // Small side pane: two lines along the bottom keep the middle clear for the vehicle.
+    const x0 = 4 * r + 32, width = W - x0 - 126, cols = width >= 330 ? 3 : 2;
+    const cw = (width - 8) / cols, y0 = H - 40;
+    if (cw >= 90) {
+      c.fillStyle = 'rgba(10,16,32,.5)'; c.beginPath(); c.roundRect(x0, y0, width, 34, 8); c.fill();
+      d.more.slice(0, cols * 2).forEach(([label, value], i) => {
+        const x = x0 + 8 + (i % cols) * cw, y = y0 + 14 + Math.floor(i / cols) * 14;
+        c.textAlign = 'left'; text(label, x, y, 9, '#b9c4dc', SANS, cw * 0.5);
+        c.textAlign = 'right'; text(value, x + cw - 8, y, 9, '#fff', MONO, cw * 0.46);
       });
-      if (d.targetLabel) float(`Arcs: energy to ${d.targetLabel}`, 9, first + rows * step + 12, 9.5, '#cfdcff', SANS, W - 18);
+    }
+  } else if (d.more.length) {
+    const first = top + (hasHeading && !tiny ? 36 : 8);
+    const left = side ? 4 * r + 36 : 8;
+    const room = side ? H - first - 8 : gy - r - 10 - first;
+    const columns = d.more.length * 18 + 10 <= room && W >= 420 ? 1 : 2;
+    const step = columns === 1 ? 18 : 15;
+    const width = Math.min(columns === 1 ? 184 : 300, side ? W - left - 190 : W - 16);
+    const rows = Math.min(Math.ceil(d.more.length / columns), Math.floor((room - 10) / step));
+    if (rows > 0 && width >= 150) {
+      const cw = (width - 16) / columns;
+      c.fillStyle = 'rgba(10,16,32,.46)'; c.beginPath(); c.roundRect(left, first, width, rows * step + 8, 8); c.fill();
+      d.more.slice(0, rows * columns).forEach(([label, value], i) => {
+        const x = left + 8 + Math.floor(i / rows) * cw, y = first + 16 + (i % rows) * step;
+        const size = columns === 1 ? 11 : 9.5;
+        c.textAlign = 'left'; text(label, x, y, size, '#b9c4dc', SANS, cw * 0.5);
+        c.textAlign = 'right'; text(value, x + cw - 8, y, size, '#fff', MONO, cw * 0.46);
+      });
     }
   }
 }
