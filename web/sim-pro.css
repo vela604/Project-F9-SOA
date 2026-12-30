@@ -69,6 +69,21 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--mist);
   .sp-root .pp-replay-controls .pp-btn { padding: 0 8px; }
 }
 
+@media (max-width: 370px) {
+  .pp-replay-controls { flex-wrap: wrap; row-gap: 4px; }
+  .pp-replay-controls .pp-group { margin-left: 0; }
+}
+/* A phone held sideways has little height: one slim row, without the clip name. */
+@media (max-height: 500px) and (min-width: 640px) {
+  .pp-replay { grid-template: "info controls range return" auto / auto auto minmax(60px, 1fr) auto; gap: 4px 8px; margin: 4px 4px 0; padding: 4px 8px; }
+  .pp-replay-info { flex-wrap: nowrap; }
+  .pp-replay-info b, .pp-replay-badge { display: none; }
+  .pp-replay-info .num { flex-basis: auto; min-width: 0; max-width: 9ch; overflow: hidden; }
+  .sp-root .pp-replay-controls > .pp-btn:first-child { min-width: 32px; }
+  .pp-replay-controls > .pp-btn:first-child span { display: none; }
+  .sp-root .pp-replay-controls .pp-btn { min-width: 30px; padding: 0 6px; }
+}
+
 .pp-grid { flex: 1; min-height: 0; display: grid; gap: 6px; padding: 6px; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .pp-grid[data-n="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pp-grid[data-n="3"], .pp-grid[data-n="4"] { grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); }
