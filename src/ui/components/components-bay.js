@@ -15,7 +15,7 @@
  */
 
 import { loadHardwareOverrides } from '../../config/hardware-specs.js';
-import { createComponentStage, summarizeComponentRecord } from '../../render/component-stage.js';
+import { createComponentStage, summarizeComponentRecord } from '../../render/stages/component-stage.js';
 import {
   COMPONENT_CATEGORIES,
   getComponentsByCategory,

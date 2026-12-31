@@ -16,8 +16,8 @@ import { loadSitesFile } from '../../src/sim/runner-node.js';
 import { buildOne, loadVehicleData } from '../vehicle/vehicle-data.mjs';
 import { createFloatingOrigin } from '../../src/render/floating-origin.js';
 import { QUALITY_PRESETS, resolveQuality } from '../../src/render/quality.js';
-import { buildVehicleMesh, createVehicleMeshManager, updateArticulation } from '../../src/render/vehicle-mesh.js';
-import { createPlumeManager } from '../../src/render/plume.js';
+import { buildVehicleMesh, createVehicleMeshManager, updateArticulation } from '../../src/render/models/vehicle-mesh.js';
+import { createPlumeManager } from '../../src/render/plume/plume.js';
 import { createRenderEngine } from '../../src/render/scene.js';
 
 const DATA = loadVehicleData();

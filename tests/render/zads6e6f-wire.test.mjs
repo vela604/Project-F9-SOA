@@ -223,7 +223,7 @@ test('render never imports UI and flight.html wires viewpoints + retarded-time a
     }
   }
 
-  const html = readFileSync(path.join(ROOT, 'web/flight.html'), 'utf8');
+  const html = readFileSync(path.join(ROOT, 'web/legacy/flight.html'), 'utf8');
   assert.ok(html.includes('../data/viewpoints.json'), 'flight.html loads viewpoints.json');
   assert.ok(html.includes('viewpoints,'), 'viewpoints passed into createRenderEngine');
   assert.ok(html.includes('../src/ui/audio/source-adapter.js'), 'flight.html imports the audio source adapter');

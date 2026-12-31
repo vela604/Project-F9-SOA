@@ -67,7 +67,7 @@ footer{margin-top:56px;color:var(--soft);font-size:12px}
 #anno .t{fill:var(--ink);font-size:12px}
 #anno text{paint-order:stroke;stroke:var(--mist);stroke-width:3px}
 </style>
-<link rel="stylesheet" href="z2-fonts.css">
+<link rel="stylesheet" href="shared/z2-fonts.css">
 </head>
 <body class="intro">
 <canvas id="solid" aria-hidden="true"></canvas>
@@ -132,7 +132,7 @@ const loadFont = async () => { try { const f = await import('../src/ui/zads-font
 try {
   const json = async (u) => { const r = await fetch(u); if (!r.ok) throw new Error(`${r.status} ${u}`); return r.json(); };
   const [THREE, engine, vehicles, parts] = await Promise.all([
-    import('three'), import('../src/render/showcase-stage.js'),
+    import('three'), import('../src/render/stages/showcase-stage.js'),
     json('../data/vehicles/f9-vehicles.json'), json('../data/parts/f9b5-structures.json'), loadFont(),
   ]);
   const find = (o, q) => {
@@ -242,8 +242,8 @@ try {
   });
 
   // two extra displays: a landed booster, and all three vehicles side by side
-  const { buildVehicleMesh, updateArticulation } = await import('../src/render/vehicle-mesh.js');
-  const { buildDroneshipAsset } = await import('../src/render/ground-assets.js');
+  const { buildVehicleMesh, updateArticulation } = await import('../src/render/models/vehicle-mesh.js');
+  const { buildDroneshipAsset } = await import('../src/render/models/ground-assets.js');
   const { buildVehicle } = await import('../src/vehicle/stack-builder.js');
   const meshesIn = (g) => { const list = []; g.traverseVisible((o) => o.isMesh && list.push(o)); return list; };
   const lowest = (g) => { g.updateMatrixWorld(true); const b = new THREE.Box3(); for (const m of meshesIn(g)) b.expandByObject(m); return b.min.y; };

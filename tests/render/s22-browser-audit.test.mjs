@@ -17,7 +17,7 @@ import { loadSitesFile } from '../../src/sim/runner-node.js';
 import { loadVehicleData, buildOne } from '../vehicle/vehicle-data.mjs';
 import { createEphemeris } from '../../src/world/ephemeris.js';
 import { createRenderEngine } from '../../src/render/scene.js';
-import { buildVehicleMesh, updateArticulation } from '../../src/render/vehicle-mesh.js';
+import { buildVehicleMesh, updateArticulation } from '../../src/render/models/vehicle-mesh.js';
 import { THREE } from './three-stub.mjs';
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
@@ -27,10 +27,10 @@ const SITES = loadSitesFile();
 const WEB_PAGES = [
   'web/simulation.html',
   'web/simulation-pro.html',
-  'web/sim-minimal.html',
-  'web/fleet.html',
-  'web/bases.html',
-  'web/s16-preview.html',
+  'web/legacy/sim-minimal.html',
+  'web/legacy/fleet.html',
+  'web/legacy/bases.html',
+  'web/legacy/s16-preview.html',
 ];
 
 /** Extract `import`/`export ... from` and dynamic `import()` specifiers from JS/HTML-module text. */

@@ -4,8 +4,8 @@ import { createScenario } from '../../src/sim/scenarios.js';
 import { stepSimulation } from '../../src/sim/core.js';
 import { loadSitesFile } from '../../src/sim/runner-node.js';
 import { createFloatingOrigin } from '../../src/render/floating-origin.js';
-import { createVehicleMeshManager } from '../../src/render/vehicle-mesh.js';
-import { createReplayRecorder } from '../../web/sim-pro-replay.js';
+import { createVehicleMeshManager } from '../../src/render/models/vehicle-mesh.js';
+import { createReplayRecorder } from '../../web/sim-pro/sim-pro-replay.js';
 import { loadVehicleData } from '../vehicle/vehicle-data.mjs';
 import { THREE, Scene } from './three-stub.mjs';
 

@@ -10,7 +10,7 @@ import { createScenario } from '../../src/sim/scenarios.js';
 import { loadSitesFile } from '../../src/sim/runner-node.js';
 import { createEphemeris, sunDirection } from '../../src/world/ephemeris.js';
 import { createRenderEngine } from '../../src/render/scene.js';
-import { buildVehicleMesh } from '../../src/render/vehicle-mesh.js';
+import { buildVehicleMesh } from '../../src/render/models/vehicle-mesh.js';
 import { buildCurvedOceanGeometry } from '../../src/render/earth-sky.js';
 import { QUALITY_PRESETS } from '../../src/render/quality.js';
 import { PLANET_ZOOM } from '../../src/render/cameras.js';

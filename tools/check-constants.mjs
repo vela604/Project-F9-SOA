@@ -33,7 +33,7 @@ const FLOAT_SLACK = 1e-12;
 // same file is still caught.
 const CONTEXT_ALLOW = [
   {
-    file: 'src/render/vehicle-mesh.js',
+    file: 'src/render/models/vehicle-mesh.js',
     literal: '80',
     line: /^\s*const samples = 80;\s*$/,
   },

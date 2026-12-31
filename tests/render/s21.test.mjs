@@ -454,7 +454,7 @@ test('S21 governance: scenery injects THREE, never imports ui, and the minimal p
   const here = fileURLToPath(new URL('../../', import.meta.url));
   const scenerySource = readFileSync(`${here}src/render/scenery.js`, 'utf8');
   const shellSource = readFileSync(`${here}src/ui/minimal-shell.js`, 'utf8');
-  const pageSource = readFileSync(`${here}web/sim-minimal.html`, 'utf8');
+  const pageSource = readFileSync(`${here}web/legacy/sim-minimal.html`, 'utf8');
   const cssSource = readFileSync(`${here}src/ui/minimal.css`, 'utf8');
 
   assert.ok(!/from\s+['"]three['"]/.test(scenerySource), 'scenery must not import three directly');

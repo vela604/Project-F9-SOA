@@ -8,7 +8,7 @@
  */
 
 import { el, checkbox, select, badge } from '../panels/dom.js';
-import { createPadStage, PAD_LIGHT_MODES, PAD_VIEW_MODES } from '../../render/pad-stage.js';
+import { createPadStage, PAD_LIGHT_MODES, PAD_VIEW_MODES } from '../../render/stages/pad-stage.js';
 import { GROUND_ASSET_PRESETS } from '../../world/sites-store.js';
 
 const TABS = Object.freeze([

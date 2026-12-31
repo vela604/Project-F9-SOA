@@ -493,7 +493,7 @@ test('ZADS-6A.6 worker import graph is pure ESM and both browser pages wire tran
   assert.ok(seen.has(path.join(here, 'src/view/worker-host.js')));
   assert.ok(seen.has(path.join(here, 'src/view/snapshot-layout.js')));
 
-  for (const page of ['web/sim-full.html', 'web/sim-minimal.html']) {
+  for (const page of ['web/sim-full.html', 'web/legacy/sim-minimal.html']) {
     const source = readFileSync(path.join(here, page), 'utf8');
     assert.ok(!source.includes("import { createSimTransport } from '../src/view/transport.js'"), `${page} must not import the idle createSimTransport`);
     assert.ok(!source.includes('createSimTransport('), `${page} must not create an idle view transport`);

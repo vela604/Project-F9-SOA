@@ -14,13 +14,13 @@ import { createEphemeris } from '../../src/world/ephemeris.js';
 import { createSitesRegistry } from '../../src/world/sites.js';
 import { loadSitesData, createGroundStore, SITES_STORAGE_KEY } from '../../src/world/sites-store.js';
 import { createRenderEngine } from '../../src/render/scene.js';
-import { buildVehicleMesh } from '../../src/render/vehicle-mesh.js';
-import { createPlumeManager } from '../../src/render/plume.js';
+import { buildVehicleMesh } from '../../src/render/models/vehicle-mesh.js';
+import { createPlumeManager } from '../../src/render/plume/plume.js';
 import { createSceneryManager } from '../../src/render/scenery.js';
-import { createShowcaseStage } from '../../src/render/showcase-stage.js';
-import { createComponentStage } from '../../src/render/component-stage.js';
-import { createHangarStage } from '../../src/render/hangar-stage.js';
-import { createPadStage } from '../../src/render/pad-stage.js';
+import { createShowcaseStage } from '../../src/render/stages/showcase-stage.js';
+import { createComponentStage } from '../../src/render/stages/component-stage.js';
+import { createHangarStage } from '../../src/render/stages/hangar-stage.js';
+import { createPadStage } from '../../src/render/stages/pad-stage.js';
 import { mountBasesPage } from '../../src/ui/bases/bases-shell.js';
 import { resolveQuality } from '../../src/render/quality.js';
 import { createHullTextures, createEarthTextures, createCloudTexture } from '../../src/render/textures.js';
@@ -400,10 +400,10 @@ test('S22 S21 polish: flush pedestal + 4 clamp arms; minimal Launch unpauses and
 
 test('S22 shared ground-assets SSOT: scenery builds berm, shelter, blast buttress and FSS; Mechazilla has zero F9 clutter', () => {
   const scenerySrc = readFileSync(new URL('../../src/render/scenery.js', import.meta.url), 'utf8');
-  const padSrc = readFileSync(new URL('../../src/render/pad-stage.js', import.meta.url), 'utf8');
-  const assetsSrc = readFileSync(new URL('../../src/render/ground-assets.js', import.meta.url), 'utf8');
+  const padSrc = readFileSync(new URL('../../src/render/stages/pad-stage.js', import.meta.url), 'utf8');
+  const assetsSrc = readFileSync(new URL('../../src/render/models/ground-assets.js', import.meta.url), 'utf8');
   for (const [name, src] of [['scenery.js', scenerySrc], ['pad-stage.js', padSrc]]) {
-    assert.match(src, /from\s+['"]\.\/ground-assets\.js['"]/, `${name} imports the shared ground-assets module`);
+    assert.match(src, /from\s+['"](?:\.|\.\.)\/models\/ground-assets\.js['"]/, `${name} imports the shared ground-assets module`);
     assert.match(src, /GROUND_ASSET_BUILDERS/, `${name} delegates to GROUND_ASSET_BUILDERS`);
   }
   assert.ok(!/from\s+['"]three['"]/.test(assetsSrc), 'ground-assets.js has no top-level three import');

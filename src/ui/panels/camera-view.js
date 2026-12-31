@@ -4,7 +4,7 @@
 
 import { CAMERA_MODES, VIEW_MODES } from '../../render/cameras.js';
 import { QUALITY_NAMES } from '../../render/quality.js';
-import { OVERLAY_FLAGS } from '../../render/debug-overlays.js';
+import { OVERLAY_FLAGS } from '../../render/fx/debug-overlays.js';
 import { badge, button, buttonStrip, checkbox, el, section, select } from './dom.js';
 import { focusTargetOptions, focusTargetValue, parseFocusTargetValue } from '../focus-targets.js';
 

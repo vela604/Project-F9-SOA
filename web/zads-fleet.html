@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ZADS · Vehicle Control</title>
 <script>try{document.documentElement.dataset.theme='light'}catch{}</script>
-<link rel="stylesheet" href="z2-theme.css">
+<link rel="stylesheet" href="shared/z2-theme.css">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
 <style>
 main{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:1280px;margin:0 auto;padding:0 clamp(14px,3vw,32px) 60px}
@@ -106,7 +106,7 @@ html{overflow-x:hidden}
 .stage{position:relative;overflow:hidden;margin:0 -12px -32px;padding:0 12px 32px}
 .stage>#visual{margin-bottom:0}
 </style>
-<link rel="stylesheet" href="z2-fonts.css">
+<link rel="stylesheet" href="shared/z2-fonts.css">
 </head>
 <body>
 <header class="z-top"></header>
@@ -135,8 +135,8 @@ const fail = (error) => {
   el.innerHTML = '<p class="warn pad"></p>';
   el.firstChild.textContent = `Could not start: ${error.message}. Serve the repo root (npm run serve), not the file itself.`;
 };
-import('./z2-theme.js').then((t) => t.mountShell(document.querySelector('.z-top'), 'zads-fleet.html')).catch(fail);
-import('./zads-fleet.js').then((m) => m.boot()).catch(fail);
+import('./shared/z2-theme.js').then((t) => t.mountShell(document.querySelector('.z-top'), 'zads-fleet.html')).catch(fail);
+import('./fleet/zads-fleet.js').then((m) => m.boot()).catch(fail);
 </script>
 </body>
 </html>

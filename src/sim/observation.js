@@ -411,6 +411,99 @@ export function buildObservation(session, bodyId, options = {}) {
     hasConstraint: body.constraint !== null,
   };
 
+  // ---- Propulsion summary (read-only tanks, engines, RCS belonging to this body)
+  const tanks = [];
+  const stageTotals = new Map();
+  if (session.feed && typeof session.feed.snapshot === 'function' && body.assembly) {
+    for (const tank of session.feed.snapshot().tanks ?? []) {
+      if (!body.assembly.nodes.has(tank.id)) continue;
+      const part = body.assembly.nodes.get(tank.id);
+      const stage = tank.domain ?? part?.capabilities?.stage ?? null;
+      const propellantMassKg = Number.isFinite(tank.propellantMassKg) ? tank.propellantMassKg : 0;
+      const fillFraction = Number.isFinite(tank.fillFraction) ? tank.fillFraction : 0;
+      const capacityKg = Number.isFinite(tank.capacityKg)
+        ? tank.capacityKg
+        : (fillFraction > 1e-9 ? propellantMassKg / fillFraction : null);
+      tanks.push({
+        id: tank.id,
+        stage,
+        propellantId: tank.propellantId ?? null,
+        propellantMassKg,
+        capacityKg,
+        fillFraction,
+      });
+      if (stage !== null) {
+        let bucket = stageTotals.get(stage);
+        if (!bucket) {
+          bucket = { propellantMassKg: 0, capacityKg: 0, hasCapacity: true };
+          stageTotals.set(stage, bucket);
+        }
+        bucket.propellantMassKg += propellantMassKg;
+        if (Number.isFinite(capacityKg)) bucket.capacityKg += capacityKg;
+        else bucket.hasCapacity = false;
+      }
+    }
+  }
+  tanks.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const totalPropellantKg = tanks.reduce((sum, t) => sum + t.propellantMassKg, 0);
+  const byStage = {};
+  for (const stage of [...stageTotals.keys()].sort()) {
+    const b = stageTotals.get(stage);
+    const cap = b.hasCapacity ? b.capacityKg : null;
+    byStage[stage] = {
+      propellantMassKg: b.propellantMassKg,
+      capacityKg: cap,
+      fillFraction: cap !== null && cap > 0 ? b.propellantMassKg / cap : 0,
+    };
+  }
+
+  const engines = [];
+  if (session.controls instanceof Map && body.assembly) {
+    for (const [partId, c] of session.controls) {
+      if (!body.assembly.nodes.has(partId)) continue;
+      const part = body.assembly.nodes.get(partId);
+      const ignitionsUsed = Number.isFinite(c.state?.ignitionsUsed) ? c.state.ignitionsUsed : 0;
+      const maxIgnitions = Number.isFinite(c.engine?.maxIgnitions) ? c.engine.maxIgnitions : null;
+      engines.push({
+        id: partId,
+        stage: c.stage ?? part?.capabilities?.stage ?? null,
+        phase: c.state?.phase ?? 'off',
+        massFlowFraction: Number.isFinite(c.state?.massFlowFraction) ? c.state.massFlowFraction : 0,
+        deliveredFraction: Number.isFinite(sim.engineDelivery?.get?.(partId)) ? sim.engineDelivery.get(partId) : 1,
+        run: Boolean(c.command?.run),
+        throttleCmd: Number.isFinite(c.command?.throttle) ? c.command.throttle : 0,
+        gimbalPitchRad: c.gimbal && c.pitch ? c.pitch.state.position : 0,
+        gimbalYawRad: c.gimbal && c.yaw ? c.yaw.state.position : 0,
+        ignitionsUsed,
+        ignitionsRemaining: maxIgnitions !== null ? Math.max(0, maxIgnitions - ignitionsUsed) : null,
+        failed: c.failed === true,
+      });
+    }
+  }
+  engines.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+  let rcs = null;
+  if (ctrl && typeof ctrl.rcsPropellant === 'function') {
+    const prop = ctrl.rcsPropellant();
+    if (prop) {
+      const gasMassKg = Number.isFinite(prop.massKg) ? prop.massKg : 0;
+      const capacityKg = Number.isFinite(prop.capacityKg) ? prop.capacityKg : null;
+      rcs = {
+        gasMassKg,
+        capacityKg,
+        fillFraction: capacityKg !== null && capacityKg > 0 ? gasMassKg / capacityKg : 0,
+      };
+    }
+  }
+
+  const propulsion = {
+    totalPropellantKg,
+    byStage,
+    tanks,
+    engines,
+    rcs,
+  };
+
   // ---- Contact summary (last tick contact model output, if any)
   const summary = session.contactSummary?.(bodyId) ?? null;
   const contact = summary ? plain({
@@ -440,6 +533,7 @@ export function buildObservation(session, bodyId, options = {}) {
     thermal,
     target,
     vehicle,
+    propulsion,
     contact,
     commandAcks,
   };

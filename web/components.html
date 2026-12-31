@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ZADS · Components</title>
-<link rel="stylesheet" href="z2-theme.css">
+<link rel="stylesheet" href="shared/z2-theme.css">
 <style>
 main{max-width:1120px;margin:auto;padding:22px clamp(14px,3vw,32px) calc(60px + env(safe-area-inset-bottom,0px))}
 h1{font-size:30px}.bar{display:flex;gap:10px;margin:14px 0}.bar input{max-width:320px}
@@ -50,7 +50,7 @@ svg text{fill:var(--soft);font-size:10px;font-family:var(--f-num)}
   <div id="view" class="grid">Loading catalog…</div>
 </main>
 <script type="module">
-import { mountShell } from './z2-theme.js';
+import { mountShell } from './shared/z2-theme.js';
 import * as HW from '../src/config/hardware-specs.js';
 mountShell(document.querySelector('.z-top'), 'components.html');
 
@@ -236,7 +236,7 @@ HW.loadHardwareOverrides(store);
 const jobs = { structures };
 await Promise.all(Object.entries(jobs).map(([k, f]) => f().catch((err) => { errors[k] = err.message; console.error(err); })));
 render();
-try { bay = await (await import('./components-3d.js')).createBay(); render(); }
+try { bay = await (await import('./components/components-3d.js')).createBay(); render(); }
 catch (err) { console.error(err); $('#note').textContent = 'The 3D library could not load. Other tabs still work.'; }
 </script>
 </body>

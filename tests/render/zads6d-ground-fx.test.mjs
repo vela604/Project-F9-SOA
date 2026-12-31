@@ -1,5 +1,5 @@
 import { test, assert } from '../harness.mjs';
-import { computeImpingementStrength as strength, closedFormParticlePos as pos, createGroundFx } from '../../src/render/ground-fx.js';
+import { computeImpingementStrength as strength, closedFormParticlePos as pos, createGroundFx } from '../../src/render/fx/ground-fx.js';
 import { SIM_HZ } from '../../src/config/constants.js';
 
 class Vec { constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); } set(x, y, z) { Object.assign(this, { x, y, z }); return this; } }

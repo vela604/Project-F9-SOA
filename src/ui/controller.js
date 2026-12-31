@@ -34,7 +34,7 @@ import {
 export const TIME_SCALES = Object.freeze([0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100]);
 export const MAX_FRAME_TICKS = 160;
 export const DEFAULT_FRAME_BUDGET_MS = 8;
-export const DEFAULT_STAGE_SEPARATION_IMPULSE_NS = 15000;
+export const DEFAULT_STAGE_SEPARATION_IMPULSE_NS = 50000;
 export const DEFAULT_FAIRING_SPLIT_IMPULSE_NS = 1500;
 const WIND_MODES = Object.freeze(['none', 'steady', 'profile', 'stochastic']);
 
@@ -106,7 +106,10 @@ export function createMissionController({
   let rejectedAckCount = 0;
   let windConfig = { mode: 'none', speedMps: 0, azimuthDeg: 0 };
   let atmoTempOffsetK = 0;
-  let sloshEnabled = false;
+  let defaultSloshHook = sim.config.slosh ?? null;
+  let sloshEnabled = Boolean(sim.config.slosh);
+  let guidanceEngaged = false;
+  let guidanceMeta = null;
   const listeners = new Set();
   const ackListeners = new Set();
 
@@ -341,6 +344,116 @@ export function createMissionController({
     return enqueue({ type: 'rcs.fire', bodyId: resolveBody(bodyId).id, duties: { ...duties } });
   }
 
+  /* ───────────────────────────────────────────────────────────────── guidance */
+
+  const makeFallbackNoopGnc = () => ({
+    id: 'noop',
+    init() {},
+    onTopologyChange() {},
+    step() { return []; },
+    exportState() { return null; },
+    importState() {},
+  });
+
+  function getGuidanceState() {
+    const registry = session.gncRegistry;
+    const activeBodies = [];
+    const failedBodies = [];
+    let activeId = guidanceMeta?.id ?? null;
+    let activePhase = null;
+    if (registry instanceof Map) {
+      const ids = [...registry.keys()].sort();
+      for (const id of ids) {
+        const entry = registry.get(id);
+        activeBodies.push(id);
+        if (entry?.failed) failedBodies.push(id);
+        if (activeId === null && typeof entry?.instance?.id === 'string') activeId = entry.instance.id;
+      }
+      const primary = registry.get(activeBody()?.id ?? '') ?? (ids.length > 0 ? registry.get(ids[0]) : null);
+      if (primary?.instance) {
+        const inst = primary.instance;
+        const rawPhase = typeof inst.getPhase === 'function' ? inst.getPhase() : inst.phase;
+        if (typeof rawPhase === 'string' && rawPhase.length > 0) activePhase = rawPhase;
+        if (typeof inst.id === 'string' && inst.id.length > 0) activeId = inst.id;
+      }
+    }
+    const engaged = Boolean(guidanceEngaged && activeBodies.length > 0);
+    return Object.freeze({
+      engaged,
+      id: engaged ? activeId : null,
+      phase: engaged ? activePhase : null,
+      activeBodies: Object.freeze(activeBodies),
+      failedBodies: Object.freeze(failedBodies),
+    });
+  }
+
+  function engageGuidance({
+    factory = null,
+    instance = null,
+    bodyId = null,
+    periodTicks = 1,
+    targetSiteId = null,
+    sensorModel = null,
+    config = {},
+  } = {}) {
+    if (factory !== null && typeof factory !== 'function') fail('bad_gnc', 'engageGuidance: factory must be a function');
+    if (instance !== null && (!isObject(instance) || typeof instance.step !== 'function')) {
+      fail('bad_gnc', 'engageGuidance: instance must implement step(observation)');
+    }
+    if (!Number.isSafeInteger(periodTicks) || periodTicks <= 0) {
+      fail('bad_gnc', 'engageGuidance: periodTicks must be a positive integer');
+    }
+    if (typeof session.registerGnc !== 'function') {
+      fail('unsupported_gnc', 'engageGuidance: session does not support registerGnc');
+    }
+    const target = resolveBody(bodyId);
+    if (!target) fail('unknown_body', 'engageGuidance: no active body available');
+
+    const gncOpts = {
+      periodTicks,
+      ...(typeof targetSiteId === 'string' ? { targetSiteId } : {}),
+      ...(typeof sensorModel === 'function' ? { sensorModel } : {}),
+      config: isObject(config) ? { ...config } : {},
+    };
+
+    const resolveInstance = (id, role, descriptor, primary = false) => {
+      if (primary && instance) return instance;
+      if (typeof factory === 'function') {
+        const created = factory(id, role, descriptor, gncOpts.config);
+        return created && typeof created.step === 'function' ? created : (created?.instance ?? makeFallbackNoopGnc());
+      }
+      return makeFallbackNoopGnc();
+    };
+
+    if (typeof session.setGncFactory === 'function') {
+      session.setGncFactory((childId, role, descriptor) => ({
+        instance: resolveInstance(childId, role, descriptor, false),
+        options: gncOpts,
+      }));
+    }
+
+    const descriptor = typeof session.effectorDescriptor === 'function'
+      ? session.effectorDescriptor(target.id)
+      : null;
+    const primaryInst = resolveInstance(target.id, target.role ?? 'stack', descriptor, true);
+    session.registerGnc(target.id, primaryInst, gncOpts);
+    guidanceEngaged = true;
+    guidanceMeta = { id: typeof primaryInst.id === 'string' ? primaryInst.id : 'gnc', periodTicks, targetSiteId };
+    notify('guidance');
+    return getGuidanceState();
+  }
+
+  function disengageGuidance() {
+    session.setGncFactory?.(null);
+    if (session.gncRegistry instanceof Map && typeof session.unregisterGnc === 'function') {
+      for (const id of [...session.gncRegistry.keys()]) session.unregisterGnc(id);
+    }
+    guidanceEngaged = false;
+    guidanceMeta = null;
+    notify('guidance');
+    return getGuidanceState();
+  }
+
   /* ───────────────────────────────────────────────────────────────── fueling */
 
   function getTanksSummary() {
@@ -405,7 +518,10 @@ export function createMissionController({
     if (patch.tempOffsetK !== undefined && !Number.isFinite(patch.tempOffsetK)) fail('bad_environment', 'setEnvironment: tempOffsetK must be finite');
     windConfig = { mode: next.mode, speedMps: next.speedMps, azimuthDeg: next.azimuthDeg };
     if (patch.tempOffsetK !== undefined) atmoTempOffsetK = patch.tempOffsetK;
-    if (patch.sloshEnabled !== undefined) sloshEnabled = Boolean(patch.sloshEnabled);
+    if (patch.sloshEnabled !== undefined) {
+      sloshEnabled = Boolean(patch.sloshEnabled);
+      sim.config.slosh = sloshEnabled ? defaultSloshHook : null;
+    }
     sim.config.wind = buildWind();
     sim.config.deltaT = atmoTempOffsetK;
     notify('environment');
@@ -769,6 +885,7 @@ export function createMissionController({
     focusSiteId = null;
     controlledBodyId = activeScenario.body?.id ?? null;
     withEngine((e) => e.setFocusSite?.(null));
+    defaultSloshHook = sim.config.slosh ?? null;
     ensureTelemetryChannels(session, feed);
     resetRuntimeState();
     engine?.planetView?.clearTrails?.();
@@ -787,7 +904,9 @@ export function createMissionController({
     rejectedAckCount = 0;
     windConfig = { mode: 'none', speedMps: 0, azimuthDeg: 0 };
     atmoTempOffsetK = 0;
-    sloshEnabled = false;
+    sloshEnabled = Boolean(sim.config.slosh);
+    guidanceEngaged = false;
+    guidanceMeta = null;
   }
 
   /* ───────────────────────────────────────────────────────────────── read-only UI state */
@@ -884,6 +1003,7 @@ export function createMissionController({
       perigeeM: elements?.periapsis?.altitudeM ?? null,
       fastForwarding,
       fastForwardProgress: ffProgress ? { ...ffProgress } : null,
+      guidance: getGuidanceState(),
     };
   }
 
@@ -983,6 +1103,10 @@ export function createMissionController({
     setFinDeflection,
     setFinCollective,
     fireRcs,
+    // guidance
+    engageGuidance,
+    disengageGuidance,
+    getGuidanceState,
     // fueling
     getTanksSummary,
     setMasterFuel,

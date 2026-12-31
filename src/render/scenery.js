@@ -10,7 +10,7 @@
 
 import { earthRotationAngle, siteEciPosition, siteToEciVector } from '../frames/frames.js';
 import { measureBody } from '../sim/events.js';
-import { GROUND_ASSET_BUILDERS } from './ground-assets.js';
+import { GROUND_ASSET_BUILDERS } from './models/ground-assets.js';
 
 const DEFAULT_OPTIONS = Object.freeze({
   enabled: true,

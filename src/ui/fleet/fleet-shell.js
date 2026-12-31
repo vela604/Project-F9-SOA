@@ -11,7 +11,7 @@ import { buildSchemaFields, validatePartParams, previewPartMass } from './part-e
 import { listStackTree, mutateStack, injectPayloadIntoVehicle, evaluateVehicleStack } from './stack-editor.js';
 import { orbitApsides, linkTargetOrbit, describeTargetOrbit } from './mission-store.js';
 import { createFamilyStore, MEMBER_ROLES, ROLE_LABELS } from './families.js';
-import { createHangarStage } from '../../render/hangar-stage.js';
+import { createHangarStage } from '../../render/stages/hangar-stage.js';
 import { getComponentsByCategory, commitComponentFieldUpdates, resetHardwareOverrides } from '../components/registry.js';
 import { listMaterials } from '../../parts/materials.js';
 import { listPropellants } from '../../parts/propellants.js';

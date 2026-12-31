@@ -605,7 +605,7 @@ test('ZADS-6B CSS is zero-blur and web/flight.html boots the unified shell witho
   assert.ok(css.includes('.zads-target-indicator'), 'shared target reticle styled locally');
   assert.ok(css.includes('env(safe-area-inset-top)'), 'safe-area padding present');
 
-  const html = readFileSync(path.join(ROOT, 'web/flight.html'), 'utf8');
+  const html = readFileSync(path.join(ROOT, 'web/legacy/flight.html'), 'utf8');
   assert.ok(html.includes('../src/ui/zads6b/flight-port.js'), 'flight.html imports FlightPort');
   assert.ok(html.includes('../src/ui/zads6b/shell.js'), 'flight.html imports shell');
   assert.ok(html.includes('../src/ui/zads6b/zads6b.css'), 'flight.html loads zads6b.css');

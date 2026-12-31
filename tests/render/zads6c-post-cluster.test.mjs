@@ -1,6 +1,6 @@
 import { test, assert } from '../harness.mjs';
-import { createPlumeCluster, CLUSTER_RING_LAYOUTS } from '../../src/render/plume-cluster.js';
-import { createPostFx } from '../../src/render/post-fx.js';
+import { createPlumeCluster, CLUSTER_RING_LAYOUTS } from '../../src/render/plume/plume-cluster.js';
+import { createPostFx } from '../../src/render/fx/post-fx.js';
 import { SIM_HZ, AIR } from '../../src/config/constants.js';
 
 const live = new Set();

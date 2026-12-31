@@ -1,6 +1,6 @@
 import { test, assert } from '../harness.mjs';
-import * as P from '../../src/render/plume-physics.js';
-import * as G from '../../src/render/plume-glsl.js';
+import * as P from '../../src/render/plume/plume-physics.js';
+import * as G from '../../src/render/plume/plume-glsl.js';
 import { SIM_HZ, AIR } from '../../src/config/constants.js';
 
 const flow = (paPa, preset = P.ENGINE_PLUME_PRESETS.merlin1d, throttle = 1) => P.computePlumeFlow({ paPa, preset, throttle });
