@@ -87,7 +87,7 @@
 import { DEFAULTS } from '../config/constants.js';
 import { createTankState, createTankStateFromMasses, tankMassProperties } from '../parts/tanks.js';
 import { getEngine, resolveEngine, validateEngineState } from '../parts/engines.js';
-import { getPropellant } from '../parts/propellants.js';
+import { getPropellant, propellantFamily } from '../parts/propellants.js';
 
 export const COMPONENTS = Object.freeze(['fuel', 'oxidizer']);
 export const MIXTURE_STATUS = Object.freeze(['matched', 'fuel_limited', 'oxidizer_limited', 'empty', 'unknown']);
@@ -308,7 +308,7 @@ export class FeedSystem {
     const id = routeId(tankId, engineId, component);
     if (this.#routes.has(id)) fail('duplicate_route', `route "${id}"`, 'this route already exists');
     if (!tankRec.held.includes(component)) fail('component_not_in_tank', `route "${id}"`, `tank "${tankId}" holds no ${component}`);
-    if (tankRec.propellantId !== engineRec.propellantId) {
+    if (propellantFamily(tankRec.propellantId) !== propellantFamily(engineRec.propellantId)) {
       fail('propellant_mismatch', `route "${id}"`, `tank propellant "${tankRec.propellantId}" is incompatible with engine propellant "${engineRec.propellantId}"`);
     }
     const crosses = tankRec.domain !== engineRec.domain;

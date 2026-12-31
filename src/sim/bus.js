@@ -46,6 +46,7 @@ export const COMMAND_TYPES = Object.freeze([
   'fin.deploy',
   'rcs.fire',
   'rcs.pulse',
+  'chute.deploy',
 ]);
 
 /** Types the flight session can execute (S12 commands plus the S13 separations). */
@@ -67,6 +68,7 @@ export const IMPLEMENTED_TYPES = Object.freeze([
   'fin.deploy',
   'rcs.fire',
   'rcs.pulse',
+  'chute.deploy',
 ]);
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/;
@@ -128,6 +130,7 @@ const PAYLOAD = Object.freeze({
   'legs.deploy': ['bodyId', 'deploy'],
   'fin.deflect': ['bodyId', 'finId', 'angle', 'deflections'],
   'fin.deploy': ['bodyId', 'deploy'],
+  'chute.deploy': ['bodyId'],
   'rcs.fire': ['bodyId', 'duties', 'durationTicks'],
   'rcs.pulse': ['bodyId', 'duties', 'durationTicks'],
 });
@@ -252,6 +255,10 @@ export function validateCommand(input, { tick = 0, seq = 0 } = {}) {
         }
         out.impulseNs = v;
       }
+      break;
+    }
+    case 'chute.deploy': {
+      out.bodyId = requireId(input.bodyId, 'bodyId');
       break;
     }
     case 'fairing.split': {

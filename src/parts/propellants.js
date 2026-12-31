@@ -230,6 +230,7 @@ const RECORDS = [
   },
   {
     id: 'rp1-lox-chilled',
+    family: 'rp1-lox', // same chemistry and engines, densified load
     name: 'RP-1 / LOX (chilled)',
     category: 'propellant',
     kind: 'bipropellant',
@@ -638,6 +639,11 @@ const LIST = Object.freeze([...catalog.values()]);
 /** The propellant record for `id`, or undefined. */
 export function getPropellant(id) {
   return typeof id === 'string' ? catalog.get(id) : undefined;
+}
+
+/** Feed-compatibility key: engines tagged for a propellant also burn its densified variants. */
+export function propellantFamily(id) {
+  return getPropellant(id)?.family ?? id;
 }
 
 /** True when `id` names a catalog propellant. */

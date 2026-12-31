@@ -405,10 +405,10 @@ export function buildHeavyStrongbackPadAsset(site, ctx) {
     }
   }
   // Upper umbilical cradle flanking S2 outside r = 1.83 m; center plate kisses -1.90 m (7 cm clearance).
-  box(strongback, 4.6, 2.2, 0.9, palette.steelRaw, 0, 58, 4.6, 'umbilical-cradle-head');
-  box(strongback, 0.55, 1.6, 4.5, palette.steel, -2.10, 58, 3.95, 'umbilical-cradle-arm');
-  box(strongback, 0.55, 1.6, 4.5, palette.steel, 2.10, 58, 3.95, 'umbilical-cradle-arm');
-  box(strongback, 1.6, 1.2, 0.7, palette.steelDark, 0, 58, 5.35, 'umbilical-plate');
+  box(strongback, 4.6, 2.2, 0.9, palette.steelRaw, 0, 54, 4.6, 'umbilical-cradle-head');
+  box(strongback, 0.55, 1.6, 4.5, palette.steel, -2.10, 54, 3.95, 'umbilical-cradle-arm');
+  box(strongback, 0.55, 1.6, 4.5, palette.steel, 2.10, 54, 3.95, 'umbilical-cradle-arm');
+  box(strongback, 1.6, 1.2, 0.7, palette.steelDark, 0, 54, 5.35, 'umbilical-plate');
   box(strongback, 0.9, 1.2, 3.9, palette.steelDark, 0, 44, 3.70, 'umbilical-swing-arm');
   // Base hydraulic tilt hinge blocks + service pipe risers.
   box(strongback, 6.4, 3.4, 5.6, palette.concrete, 0, 1.7, 0.4, 'strongback-base');

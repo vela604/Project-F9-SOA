@@ -242,3 +242,30 @@ export const DEFAULTS = deepFreeze({
     port: 8080,
   },
 });
+
+/** Lateral propellant slosh, first antisymmetric mode of an upright cylinder (Abramson, NASA SP-106). */
+export const SLOSH = Object.freeze({
+  eigenvalue: 1.841,            // first root of J1'(x) = 0
+  minAxialAccelMps2: 0.5,       // below this the liquid is unsettled: no mode, state discarded
+  fillFadeFraction: 0.05,       // slosh mass fades out within this fill fraction of empty / full
+  smoothWallZeta: 0.005,        // viscous damping of a bare tank
+  milesCoefficient: 2.83,       // Miles ring-baffle damping: 2.83 e^(-4.6 d/R) A^1.5 sqrt(eta/R)
+  milesDepthDecay: 4.6,
+  baffleBlockageArea: 0.19,     // ring width 0.1 R
+  minWaveAmplitudeRatio: 0.02,  // eta/R floor for the amplitude-dependent Miles term
+  maxWaveAmplitudeRatio: 0.25,  // nonlinear saturation of the equivalent mass displacement
+  defaultBaffles: 2,
+});
+
+/** Fairing-half recovery parachute. */
+export const PARACHUTE = Object.freeze({
+  deployAglM: 1500,
+  maxDeployMach: 0.8,
+  maxDeployDynamicPressurePa: 15000,
+  inflateS: 3.75,
+  collapseS: 1.5,
+  diameterM: 25,
+  dragCoefficient: 1.4,         // referenced to the inflated 25 m disc
+  riserAboveComM: 4,            // riser confluence on the body +Z axis above the COM
+  visualLineLengthM: 30,
+});

@@ -23,11 +23,11 @@ const radius = (value) => estimate(value, 'm', { source: SOURCE, confidence: 'lo
 const axial = (value) => estimate(value, 'm', { source: SOURCE, confidence: 'low', condition: 'thruster station relative to the layout datum', reason: REASON });
 const azimuth = (value) => estimate(value, 'deg', { source: SOURCE, confidence: 'low', condition: 'cluster azimuth about +x', reason: 'Azimuth origin is a modelling choice.' });
 
-const HULL_RADIUS = derived(1.85, 'm', {
+const HULL_RADIUS = derived(1.83, 'm', {
   confidence: 'medium',
-  condition: 'Falcon 9 core diameter 3.7 m (published)',
+  condition: 'Falcon 9 core diameter 3.66 m (published)',
   source: URL_FALCON_UG,
-  derivation: { formula: 'r_hull = d_core / 2', inputs: ['published core diameter 3.7 m'] },
+  derivation: { formula: 'r_hull = d_core / 2', inputs: ['published core diameter 3.66 m'] },
 });
 
 /** Local thruster directions: components of the FORCE ON THE VEHICLE along (axial +x, radial outward, tangential +phi). */
@@ -48,7 +48,7 @@ const GENERIC_GN2_ACS = {
   clusters: clusterAzimuths.map((az, i) => ({
     id: `c${i + 1}`,
     engineId: 'cold-gas-n2-reference',
-    radius: radius(1.85),
+    radius: radius(1.83),
     axialOffset: axial(0),
     azimuth: azimuth(az),
     thrusters: CLUSTER_THRUSTERS,
@@ -63,7 +63,7 @@ const GENERIC_GN2_ACS = {
 const boosterClusters = () => clusterAzimuths.map((az, i) => ({
   id: `c${i + 1}`,
   engineId: 'cold-gas-n2-reference',
-  radius: radius(1.85),
+  radius: radius(1.83),
   axialOffset: axial(0),
   azimuth: azimuth(az),
   thrusters: CLUSTER_THRUSTERS,

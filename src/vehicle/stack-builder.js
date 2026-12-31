@@ -13,7 +13,7 @@
 // so layout phi = 0 (+y) lies on part +X.
 //
 // ---- Item schema (all optional unless stated) ----------------------------------------------
-//   { id (req), name, stage, part (req), engines, attachments }
+//   { id (req), name, stage, part (req), engines, attachments, fwdOverlapM }
 //   part:  { structure: <definition id>, params?, options? }
 //        | { tank: { material, propellant, component:'fuel'|'oxidizer', totalPropellantKg, fillFraction,
 //                    barrelGuessM, params, ullage } }       barrel length is SOLVED from the load
@@ -389,6 +389,7 @@ function tankPart(item, spec, ctx) {
   }
   const holder = { tank, masses: normaliseTankMasses({ [`${spec.component}Mass`]: massKg }, `item "${item.id}"`), state: null };
   holder.state = createTankStateFromMasses(tank, holder.masses);
+  if (spec.sloshBaffles !== undefined) holder.baffles = spec.sloshBaffles;
   const capabilities = { propellantTank: holder };
   // G12: same rule as structures — the tank wall geometry always exists; `aero: false` only makes
   // it latent while the tank is shrouded.
@@ -521,7 +522,8 @@ export function buildVehicle(data, vehicleId, { structureDefinitions = [] } = {}
       const engines = item.engines ? engineChildren(item, item.engines, stage, ctx) : [];
 
       const attach = {};
-      if (built.extent !== null) attach.fwd = { position: [0, 0, built.extent] };
+      // `fwdOverlapM`: the next item nests this far inside this one (S2 skirt inside the interstage).
+      if (built.extent !== null) attach.fwd = { position: [0, 0, built.extent - (item.fwdOverlapM ?? 0)] };
       for (const att of attachments) attach[att.point.name] = pointFor(att.point, built.extent, item.id);
       for (const eng of engines) attach[eng.pointName] = eng.point;
       const spec = {

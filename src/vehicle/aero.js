@@ -80,6 +80,7 @@ export function collectAeroSurfaces(assembly) {
 
 function checkFlow(flow) {
   if (!isPlain(flow)) fail('bad_flow', 'flow must be an object { velocity, density, speedOfSound, viscosity? }');
+  if (flow.omega !== undefined && !isVec3(flow.omega)) fail('bad_flow', 'flow.omega must be 3 finite numbers [rad/s] when given');
   if (!isVec3(flow.velocity)) fail('bad_flow', 'flow.velocity must be 3 finite numbers [m/s] (vehicle velocity relative to the air, body frame)');
   if (!isNum(flow.density) || flow.density < 0) fail('bad_flow', `flow.density must be finite and >= 0 [kg/m^3], got ${flow.density}`);
   if (!isNum(flow.speedOfSound) || !(flow.speedOfSound > 0)) fail('bad_flow', `flow.speedOfSound must be finite and > 0 [m/s], got ${flow.speedOfSound}`);
@@ -109,13 +110,48 @@ function checkOptions(options, surfaces) {
   return { ref: Float64Array.from(ref), gapPolicy, domainPolicy, deflections, referenceArea: options.referenceArea, surfaceScales };
 }
 
+/** Stations along an axisymmetric surface used to integrate the omega x r velocity. */
+const DAMPING_STRIPS = 4;
+
+/** Force and moment of one surface with every station seeing its own airspeed. */
+function localFlowLoad({ surface, qs, cp, axis, ref, omega, velocity, density, speedOfSound, deflection, gapPolicy, domainPolicy }) {
+  const strips = surface.model === 'axisymmetric' ? DAMPING_STRIPS : 1;
+  const force = new Float64Array(3);
+  const moment = new Float64Array(3);
+  for (let k = 0; k < strips; k += 1) {
+    const offset = ((k + 0.5) / strips - 0.5) * surface.referenceLength * (strips > 1 ? 1 : 0);
+    const arm = Float64Array.of(
+      cp[0] + offset * axis[0] - ref[0],
+      cp[1] + offset * axis[1] - ref[1],
+      cp[2] + offset * axis[2] - ref[2],
+    );
+    const spin = cross(omega, arm);
+    const v = Float64Array.of(velocity[0] + spin[0], velocity[1] + spin[1], velocity[2] + spin[2]);
+    const speed = Math.hypot(v[0], v[1], v[2]);
+    if (!(speed > 0)) continue;
+    const uLocal = quat.rotateInverse(new Float64Array(3), qs, v.map((x) => x / speed));
+    const load = surfaceLoad(surface, { flowDirLocal: uLocal, mach: speed / speedOfSound, deflection, gapPolicy, domainPolicy });
+    const f = quat.rotate(new Float64Array(3), qs, load.forcePerQ);
+    const q = (0.5 * density * speed * speed) / strips;
+    for (let i = 0; i < 3; i += 1) f[i] *= q;
+    const m = cross(arm, f);
+    for (let i = 0; i < 3; i += 1) {
+      force[i] += f[i];
+      moment[i] += m[i];
+    }
+  }
+  return { force, moment };
+}
+
 const cross = (a, b) => Float64Array.of(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 /**
  * Aggregate aerodynamic wrench of an assembly.
  * @param {object} assembly vehicle/assembly.js Assembly
- * @param {{velocity:ArrayLike<number>, density:number, speedOfSound:number, viscosity?:number}} flow
+ * @param {{velocity:ArrayLike<number>, density:number, speedOfSound:number, viscosity?:number, omega?:ArrayLike<number>}} flow
+ *        omega: body rates [rad/s]. When non-zero each surface sees the local velocity
+ *        v + omega x (p - momentReference), strip-wise along axisymmetric bodies (rotational damping).
  * @param {{momentReference?:ArrayLike<number>, referenceArea?:number, deflections?:Object<string,number>,
  *          gapPolicy?:'bridge'|'refuse', domainPolicy?:'clamp'|'refuse'}} [options]
  *        deflections: planar surface deflection [rad] by surface key; unlisted surfaces are at 0.
@@ -135,7 +171,9 @@ export function computeVehicleAero(assembly, flow, options = {}) {
   const records = [];
   let absForce = 0;
 
-  if (speed === 0) {
+  const omega = flow.omega;
+  const rotating = omega !== undefined && (omega[0] !== 0 || omega[1] !== 0 || omega[2] !== 0);
+  if (speed === 0 && !rotating) {
     for (const s of surfaces) records.push(Object.freeze({ key: s.key, partId: s.part.id, surfaceId: s.surface.id, kind: s.surface.kind, force: new Float64Array(3), moment: new Float64Array(3), flags: Object.freeze(['no-relative-flow']) }));
     return Object.freeze({
       status: 'no-relative-flow',
@@ -156,7 +194,9 @@ export function computeVehicleAero(assembly, flow, options = {}) {
     });
   }
 
-  const u = Float64Array.of(flow.velocity[0] / speed, flow.velocity[1] / speed, flow.velocity[2] / speed);
+  const u = speed > 0
+    ? Float64Array.of(flow.velocity[0] / speed, flow.velocity[1] / speed, flow.velocity[2] / speed)
+    : Float64Array.of(0, 0, 1);
   const outOfDomain = [];
   const bridged = [];
   const outsideEvidence = [];
@@ -177,8 +217,17 @@ export function computeVehicleAero(assembly, flow, options = {}) {
     }
     const cp = quat.rotate(new Float64Array(3), qs, load.cp);
     for (let i = 0; i < 3; i += 1) cp[i] += origin[i];
-    const arm = Float64Array.of(cp[0] - ref[0], cp[1] - ref[1], cp[2] - ref[2]);
-    const m = cross(arm, f);
+    let m = cross(Float64Array.of(cp[0] - ref[0], cp[1] - ref[1], cp[2] - ref[2]), f);
+    if (rotating) {
+      const axis = quat.rotate(new Float64Array(3), qs, [0, 0, 1]);
+      const scale = surfaceScales && isNum(surfaceScales[key]) ? Math.max(0, surfaceScales[key]) : 1;
+      const local = localFlowLoad({
+        surface, qs, cp, axis, ref, omega, velocity: flow.velocity, density: flow.density,
+        speedOfSound: flow.speedOfSound, deflection: deflections[key] ?? 0, gapPolicy, domainPolicy,
+      });
+      for (let i = 0; i < 3; i += 1) f[i] = local.force[i] * scale;
+      m = local.moment.map((x) => x * scale);
+    }
     for (let i = 0; i < 3; i += 1) {
       force[i] += f[i];
       moment[i] += m[i];

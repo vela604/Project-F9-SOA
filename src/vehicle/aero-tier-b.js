@@ -74,6 +74,15 @@ const CROSSFLOW_ETA_BY_MACH = Object.freeze([
   0.75, 0.75, 0.75, 0.85, 0.90, 0.92, 0.96, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00,
 ]);
 const MOMENT_ARM_RATIO = 0.20;
+// Body centre of pressure as a fraction of booster length above the aft plane. When the caller gives
+// no live COM, the reference COM sits MOMENT_ARM_RATIO * L below it.
+const BODY_CP_FRACTION = 0.52;
+// Deployed grid fins and legs: normal-force slope per unit reference area and station (fraction of L).
+const FIN_CN = 0.6;
+const FIN_STATION = 0.97;
+const LEG_CN = 0.24;
+const LEG_STATION = 0.05;
+const DAMPING_STATIONS = 8;
 
 // Normal force coefficient CN and pitching moment coefficient CM (CM = 0.20 * CN, representing an
 // ~8.2 m forward CP-to-COM arm on the 41.2 m booster) over TIER_B_MACH_GRID x TIER_B_ALPHA_DEG_GRID.
@@ -153,7 +162,10 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
   if (!(Number.isFinite(referenceAreaM2) && referenceAreaM2 > 0)) throw new RangeError('createF9BoosterTierBAero: referenceAreaM2 must be > 0');
   if (!(Number.isFinite(referenceLengthM) && referenceLengthM > 0)) throw new RangeError('createF9BoosterTierBAero: referenceLengthM must be > 0');
 
-  return function evaluate({ mach, alphaRad, qPa, finsDeployed = 0, legsDeployed = 0, srpThrustN = 0, velocityBody = null } = {}) {
+ return function evaluate({
+    mach, alphaRad, qPa, finsDeployed = 0, legsDeployed = 0, srpThrustN = 0, velocityBody = null,
+    omegaBody = null, comRootZ = null, lengthM = null, radiusM = null, density = 0,
+  } = {}) {
     const M = Number.isFinite(mach) ? mach : 0;
     let alpha = Number.isFinite(alphaRad) ? alphaRad : 0;
     // Fold |alpha| into [0, pi] without flipping a nose-first negative angle into tail-first.
@@ -172,16 +184,27 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
     let ca = Math.abs(sampleTable(CA_TABLE, machClamped, alphaDeg));
     let cn = sampleTable(CN_TABLE, machClamped, alphaDeg);
     let cm = sampleTable(CM_TABLE, machClamped, alphaDeg);
+    const length = Number.isFinite(lengthM) && lengthM > 0 ? lengthM : referenceLengthM;
+    const radius = Number.isFinite(radiusM) && radiusM > 0 ? radiusM : Math.sqrt(referenceAreaM2 / Math.PI);
+    const area = Number.isFinite(radiusM) && radiusM > 0 ? Math.PI * radius * radius : referenceAreaM2;
+    const zBody = BODY_CP_FRACTION * length;
+    const comZ = Number.isFinite(comRootZ) ? comRootZ : zBody - MOMENT_ARM_RATIO * length;
 
     // Deploying legs and grid fins adds drag; deployed forward grid fins shift CP further toward
     // the nose (+Z), increasing tail-first restoring stability (larger positive cm magnitude).
     ca *= 1 + 0.07 * legs + 0.05 * fin;
-    const finStabilizingCm = fin * 0.45 * Math.sin(alpha) * (0.5 - 0.5 * Math.cos(alpha));
-    const legCm = legs * 0.08 * Math.sin(alpha);
-    const cmMag = Math.max(0, cm + finStabilizingCm - legCm);
+    const sinAlpha = Math.sin(alpha);
+    const finCn = fin * FIN_CN * sinAlpha * (0.5 - 0.5 * Math.cos(alpha));
+    const legCn = legs * LEG_CN * sinAlpha;
+    const cnTotal = cn + finCn + legCn;
+    // Instantaneous centre of pressure of body + fins + legs, measured from the aft plane.
+    const zCp = cnTotal > 1e-12
+      ? (cn * zBody + finCn * FIN_STATION * length + legCn * LEG_STATION * length) / cnTotal
+      : zBody;
+    cm = (cnTotal * (zCp - comZ)) / referenceLengthM;
+    cn = cnTotal;
 
     // SRP drag attenuation is strongest for tail-first flow (alpha near 180°).
-    const area = referenceAreaM2;
     const Ct = q > 1e-9 && srpThrustN > 0 ? srpThrustN / (q * area) : 0;
     const tailFirst = Math.exp(-(((Math.PI - alpha) / (20 * DEG)) ** 2));
     const srpFactor = srpDragFactor(machClamped, Ct);
@@ -216,11 +239,41 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
 
     // Moment about COM: M = (r_cp - r_com) x F = (0, 0, +dz) x (-F_lat*ux, -F_lat*uy, F_z)
     //   => M_x = +uy * M_mag, M_y = -ux * M_mag (statically restoring in tail-first flight at alpha ≈ 171°!).
-    const pitchMomentMag = dynamicPressureArea * referenceLengthM * cmMag;
+    const pitchMomentMag = dynamicPressureArea * referenceLengthM * cm * attenuation;
     const momentBody = new Float64Array(3);
     momentBody[0] = uy * pitchMomentMag;
     momentBody[1] = -ux * pitchMomentMag;
     momentBody[2] = 0;
+
+    // Rotational damping: strip-wise cross-flow increment plus the linear potential term of the two
+    // ends, both from the local velocity omega x r, so the wrench only ever removes rotational energy.
+    if (omegaBody && velocityBody && density > 0 && (omegaBody[0] !== 0 || omegaBody[1] !== 0)) {
+      const axialSpeed = Math.abs(velocityBody[2]);
+      const ds = length / DAMPING_STATIONS;
+      const addStrip = (z, fx, fy) => {
+        const r = z - comZ;
+        forceBody[0] += fx;
+        forceBody[1] += fy;
+        momentBody[0] += -r * fy;
+        momentBody[1] += r * fx;
+      };
+      const cdc = CROSSFLOW_CD_BY_MACH[bracket(TIER_B_MACH_GRID, machClamped).i0];
+      for (let k = 0; k < DAMPING_STATIONS; k += 1) {
+        const z = (k + 0.5) * ds;
+        const dvx = omegaBody[1] * (z - comZ);
+        const dvy = -omegaBody[0] * (z - comZ);
+        const vx = velocityBody[0];
+        const vy = velocityBody[1];
+        const s0 = Math.hypot(vx, vy);
+        const s1 = Math.hypot(vx + dvx, vy + dvy);
+        const kq = 0.5 * density * cdc * 2 * radius * ds;
+        addStrip(z, -kq * (s1 * (vx + dvx) - s0 * vx), -kq * (s1 * (vy + dvy) - s0 * vy));
+      }
+      for (const [z, slope] of [[0, 1], [length, 1 + fin * 2]]) {
+        const kl = 0.5 * density * axialSpeed * area * slope;
+        addStrip(z, -kl * omegaBody[1] * (z - comZ), kl * omegaBody[0] * (z - comZ));
+      }
+    }
 
     const outOfDomain = [];
     if (!(M >= 0)) outOfDomain.push('mach_below_0');
@@ -241,13 +294,14 @@ export function createF9BoosterTierBAero({ referenceAreaM2 = Math.PI * 1.83 * 1.
 
     OUT.ca = ca;
     OUT.cn = cn;
-    OUT.cm = cmMag;
+    OUT.cm = cm;
     OUT.forceBody.set(forceBody);
     OUT.momentBody.set(momentBody);
     return {
       ca,
       cn,
       cm: OUT.cm,
+      zCp,
       forceBody,
       momentBody,
       validity,

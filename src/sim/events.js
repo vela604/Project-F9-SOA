@@ -28,6 +28,7 @@ export const EVENT_TYPES = Object.freeze([
   'staging-conditions',
   'separation',
   'fairing-split',
+  'parachute-deploy',
   'clamp-release',
   'legs-deploy',
   'fin-deflect',

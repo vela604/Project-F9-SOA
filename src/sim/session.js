@@ -50,7 +50,10 @@ import { SEPARATION_DEFAULTS, separateParts, separateStage, stageOf } from './se
 import { DEFAULT_BOOSTER_RCS_OVERRIDES, createHardwareRegistry } from './hardware.js';
 import { GRID_FIN_SPEC } from '../config/hardware-specs.js';
 import { createF9BoosterTierBAero } from '../vehicle/aero-tier-b.js';
-import { createContactTracker, contactWrench, solveContactPgs, createContactSolverState } from './contact.js';
+import { createContactTracker, contactWrench, solveContactPgs, createContactSolverState, querySurface } from './contact.js';
+import { createSloshModel } from './slosh.js';
+import { createParachuteSystem } from './parachute.js';
+import { createAtmosphereState } from '../world/atmosphere-us76.js';
 import { hashFullState, refreshMassProperties } from './state.js';
 import { buildEffectorDescriptor, buildObservation } from './observation.js';
 
@@ -137,6 +140,12 @@ export function createFlightSession(sim, options = {}) {
   const hardware = hardwareEnabled ? createHardwareRegistry() : null;
   const contactTracker = hardwareEnabled ? createContactTracker(options.contact) : null;
   const sitesRegistry = options.sites ?? null;
+  const slosh = hardwareEnabled && options.slosh !== false ? createSloshModel() : null;
+  const parachute = hardwareEnabled ? createParachuteSystem() : null;
+  const chuteScratch = {
+    rEcef: new Float64Array(3), lla: new Float64Array(3), windEnu: new Float64Array(3),
+    windEcef: new Float64Array(3), vAir: new Float64Array(3), atm: createAtmosphereState(),
+  };
   if (body.assembly) body.role = classifyBodyRole(body, { initial: true });
   if (hardware && body.assembly) provisionBodyHardware(body);
 
@@ -747,6 +756,13 @@ export function createFlightSession(sim, options = {}) {
         });
         return finish(true, null, { durationTicks: command.durationTicks });
       }
+      case 'chute.deploy': {
+        const resolved = targetFor();
+        if (resolved.reason) return finish(false, resolved.reason);
+        if (!parachute || resolved.target.role !== 'fairing') return finish(false, 'no_parachute');
+        parachute.command(resolved.target.id);
+        return finish(true);
+      }
       case 'time.scale':
         // The fixed-tick core has no wall clock; the scale is recorded for UI/playback consumers.
         session.timeScale = command.scale;
@@ -1056,7 +1072,31 @@ export function createFlightSession(sim, options = {}) {
 
     // S14: step the hardware actuators (legs, grid fins) every tick.
     if (hardware) hardware.stepAll(sim);
+    if (parachute) stepParachutes();
   };
+
+  function stepParachutes() {
+    for (const body of sim.state.bodies.values()) {
+      if (body.role !== 'fairing' || body.constraint) continue;
+      const now = measureBody(sim, body, chuteScratch);
+      const surface = querySurface(sitesRegistry, chuteScratch.lla[0], chuteScratch.lla[1]);
+      const aglM = now.altitudeM - surface.altitudeM;
+      const released = parachute.step(body.id, {
+        aglM,
+        verticalSpeedMps: now.verticalSpeedMps,
+        mach: now.densityKgM3 > 0 ? Math.sqrt((2 * now.dynamicPressurePa) / now.densityKgM3) / chuteScratch.atm.a : 0,
+        dynamicPressurePa: now.dynamicPressurePa,
+        grounded: aglM <= 0 || (lastContact.get(body.id)?.contacts?.length ?? 0) > 0,
+      });
+      if (released) {
+        events.log.record('parachute-deploy', {
+          tick: sim.state.tick,
+          message: 'fairing parachute deployed',
+          data: { bodyId: body.id, aglM, dynamicPressurePa: now.dynamicPressurePa },
+        });
+      }
+    }
+  }
 
   const hookFeed = () => {
     if (!feed) return;
@@ -1133,6 +1173,8 @@ export function createFlightSession(sim, options = {}) {
       return ctrl.computeRcsWrench(context.body, duties, context.ambientPressurePa);
     };
   }
+  if (slosh) sim.config.slosh = (context) => slosh.wrench(context);
+  if (parachute) sim.config.chute = (context) => parachute.wrench(context);
   // G17: only install the contact model when sites or explicit contact options are supplied.
   if (hardware && (sitesRegistry !== null || isObject(options.contact))) {
     sim.config.contact = (context) => {
@@ -1215,6 +1257,8 @@ export function createFlightSession(sim, options = {}) {
       hardware: hardware ? hardware.exportState() : null,
       contactTracker: contactTracker ? contactTracker.exportState() : null,
       contactSolver: sim.contactSolverState ? sim.contactSolverState.exportState() : null,
+      slosh: slosh ? slosh.exportState() : null,
+      parachute: parachute ? parachute.exportState() : null,
       gnc: exportGncState(),
       events: events.exportState(),
       recorder: recorder.exportState(),
@@ -1265,6 +1309,9 @@ export function createFlightSession(sim, options = {}) {
         sim.contactSolverState = null;
       }
     }
+    // A snapshot without these keys predates them: start from rest rather than keep later state.
+    slosh?.importState(snap.slosh ?? null);
+    parachute?.importState(snap.parachute ?? null);
     if (snap.events) events.importState(snap.events);
     if (snap.recorder) recorder.importState(snap.recorder);
     if (snap.bus) bus.importState(snap.bus);
@@ -1345,6 +1392,8 @@ export function createFlightSession(sim, options = {}) {
     /** ZADS-5E (B3): remove per-body session artifacts after a body is reattached. */
     removeBodyArtifacts(targetId) {
       hardware?.remove(targetId);
+      slosh?.remove(targetId);
+      parachute?.remove(targetId);
       gncRegistry.delete(targetId);
       lastContact.delete(targetId);
       sim.lastImu?.delete(targetId);
@@ -1418,6 +1467,10 @@ export function createFlightSession(sim, options = {}) {
     separateStage(stageId, extra = {}) { return runStageSeparation(activeBody, stageId, extra); },
     /** Detach the fairing halves of the active body programmatically (see separateStage). */
     splitFairing(extra = {}) { return runFairingSplit(activeBody, extra); },
+    /** Slosh summary of one body from the last force pass, or null (disabled / no liquid). */
+    sloshSummary(targetId = activeBody.id) { return slosh?.summary(targetId) ?? null; },
+    /** Fairing parachute state of one body, or null. */
+    chuteState(targetId) { return parachute?.state(targetId) ?? null; },
     /** S14 hardware controller registry (null when hardware is disabled). */
     hardware,
     /** S14 per-body contact summary from the last tick (contactWrench result), or undefined. */

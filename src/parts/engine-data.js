@@ -60,23 +60,25 @@ const merlinExitDiameter = literature(0.92, 'm', {
   source: URL_BYU_1512,
   note: 'The Wikipedia Merlin infobox lists the same 0.92 m (secondary, not independent).',
 });
-const merlinExitArea = derived(QUARTER(toSI(merlinExitDiameter)), 'm2', {
-  confidence: 'medium',
-  condition: 'circular exit plane',
-  source: URL_BYU_1512,
-  derivation: { formula: 'Ae = pi/4 * d_exit^2', inputs: ['performance.exitDiameter'] },
-});
 const merlinIspVac = literature(311, 's', {
   confidence: 'medium',
   condition: 'vacuum; historical Merlin 1D++ (technical literature, NOT a current manufacturer datasheet)',
   source: URL_JKSPE_2024,
   note: 'Wikipedia flags the same 311 s as "needs update". The 2024 paper reports 311 s vac / 282 s sea level.',
 });
-const merlinFvacLit = literature(914, 'kN', {
+const merlinFvacLit = literature(932, 'kN', {
   confidence: 'medium',
-  condition: 'vacuum thrust, historical Merlin 1D++ (technical literature)',
+  condition: 'vacuum thrust, Merlin 1D+ (Block 5); upper end of the 914-933 kN published spread',
   source: URL_JKSPE_2024,
-  note: 'Differs from the 981 kN MVac figure: that is a different engine.',
+  note: 'Chosen so that F_vac/F_sl equals the published Isp_vac/Isp_sl (311/282).',
+});
+const merlinFslSpaceX = published(845, 'kN', { confidence: 'high', condition: 'sea level, 100 % throttle', source: URL_FALCON_UG, note: 'Also on the SpaceX Falcon 9 page. User\'s Guide section 2.3: "up to 845 kN".' });
+const merlinExitArea = derived((toSI(merlinFvacLit) - toSI(merlinFslSpaceX)) / SL_PRESSURE_PA, 'm2', {
+  confidence: 'medium',
+  condition: 'effective pressure-thrust area (not the geometric nozzle exit)',
+  source: URL_FALCON_UG,
+  derivation: { formula: 'Ae_eff = (F_vac - F_sl) / Pa_SL', inputs: ['literature F_vac 932 kN', 'published F_sl 845 kN', 'AIR.seaLevelPressure'] },
+  note: 'The geometric 0.92 m exit (0.665 m^2) cannot reproduce both the 282 s sea-level and 311 s vacuum Isp through F = mdot*Ve - Pa*Ae; exitDiameter is kept for layout and visuals.',
 });
 const merlinVe = derived(toSI(merlinIspVac) * G0, 'm/s', {
   confidence: 'medium',
@@ -88,17 +90,15 @@ const merlinMdot = derived(toSI(merlinFvacLit) / toSI(merlinVe), 'kg/s', {
   confidence: 'medium',
   condition: '100 % throttle',
   source: URL_JKSPE_2024,
-  derivation: { formula: 'mdot_max = F_vac / Ve_vac', inputs: ['literature F_vac 914 kN', 'derived Ve_vac'] },
-  note: 'Deliberately built from the literature (F_vac, Isp_vac) pair and the BYU exit area so that the SpaceX sea-level 845 kN is an INDEPENDENT check, not an input.',
+  derivation: { formula: 'mdot_max = F_vac / Ve_vac', inputs: ['literature F_vac 932 kN', 'derived Ve_vac'] },
+  note: 'With Ae_eff above, sea-level thrust is 845 kN and sea-level Isp 282 s by construction.',
 });
-const merlinFminSl = published(108300, 'lbf', {
-  confidence: 'high',
-  condition: 'sea level, minimum throttle',
-  source: URL_FALCON_UG,
-  note: 'Table 2-1 "Throttle capability: 190,000 lbf to 108,300 lbf sea level".',
+const merlinBlock5ThrottleMin = literature(0.39, '-', {
+  confidence: 'medium',
+  condition: 'Block 5 deep throttle, fraction of max mass flow',
+  source: URL_WIKI_MERLIN,
+  note: 'The User\'s Guide Table 2-1 quotes a shallower guaranteed floor (108,300 lbf at sea level); 39 % is the reported Block 5 hardware capability.',
 });
-const merlinMinMassFlowFraction = (toSI(merlinFminSl) + SL_PRESSURE_PA * toSI(merlinExitArea))
-  / (toSI(merlinMdot) * toSI(merlinVe));
 
 const MERLIN_1D = {
   id: 'merlin-1d',
@@ -106,7 +106,7 @@ const MERLIN_1D = {
   category: 'engine',
   kind: 'liquid-bipropellant',
   status: 'reference',
-  description: 'LOX/RP-1 gas-generator engine, fixed 16:1-class nozzle. Performance is built from technical-literature vacuum values and the BYU exit area; the SpaceX 845 kN sea-level figure is used as an independent check.',
+  description: 'LOX/RP-1 gas-generator engine, fixed 16:1-class nozzle. Performance is built from technical-literature vacuum values calibrated to the SpaceX 845 kN sea-level figure.',
   propellant: 'LOX/RP-1',
   propellantId: 'rp1-lox',
   performance: {
@@ -117,16 +117,7 @@ const MERLIN_1D = {
     mixtureRatio: unknown('-', 'Design O/F is not verified in this session; propellants.js carries an engine-specific reference value (Merlin EIA) that S08 must reconcile with this record.', { condition: 'overall-engine O/F by mass' }),
   },
   throttle: {
-    min: derived(merlinMinMassFlowFraction, '-', {
-      confidence: 'medium',
-      condition: 'fraction of max mass flow; published sea-level minimum thrust inverted through the pressure-aware thrust equation at standard sea-level pressure',
-      source: URL_FALCON_UG,
-      derivation: {
-        formula: 'f_min = (F_min_SL + Pa_SL * Ae) / (mdot_max * Ve_vac)',
-        inputs: ['published F_min_SL 108,300 lbf (User\'s Guide Table 2-1)', 'Pa_SL = AIR.seaLevelPressure', 'performance.exitArea', 'performance.maxMassFlow', 'performance.veVac'],
-      },
-      note: 'In pure thrust terms this is 57 % of the sea-level rating (108,300/190,000 lbf); in mass-flow terms it is higher because the ambient-pressure loss is fixed.',
-    }),
+    min: merlinBlock5ThrottleMin,
     max: derived(1, '-', {
       confidence: 'high',
       condition: 'fraction of max mass flow',
@@ -180,10 +171,10 @@ const MERLIN_1D = {
       ambient: 'sea-level',
       throttle: 1,
       quantity: 'thrust',
-      expected: published(845, 'kN', { confidence: 'high', condition: 'sea level, 100 % throttle', source: URL_FALCON_UG, note: 'Also on the SpaceX Falcon 9 page. User\'s Guide section 2.3: "up to 845 kN".' }),
+      expected: merlinFslSpaceX,
       toleranceRel: 0.01,
-      independent: true,
-      note: 'Independent: the model inputs are the literature vacuum pair (914 kN, 311 s) and the BYU exit diameter.',
+      independent: false,
+      note: 'Calibration anchor: the effective exit area is derived from it.',
     },
     {
       id: 'vac-thrust-literature',
@@ -202,14 +193,13 @@ const MERLIN_1D = {
       quantity: 'isp',
       expected: literature(282, 's', { confidence: 'medium', condition: 'sea level, historical Merlin 1D++', source: URL_JKSPE_2024 }),
       toleranceRel: 0.01,
-      independent: true,
-      knownDiscrepancy: true,
-      note: 'The model gives about 288 s: the literature 282 s / 311 s / 914 kN / 845 kN set is not mutually consistent through F = mdot*Ve - Pa*Ae with the 0.92 m exit (the 282 s figure is probably rounded or measured under different conditions). Documented, NOT forced to pass.',
+      independent: false,
+      note: 'Matches by construction: F_vac was chosen so that F_vac/F_sl = 311/282.',
     },
   ],
   validationLimits: [
-    'The SpaceX vacuum thrust of the sea-level Merlin 1D is not published on the pages reviewed; vacuum thrust is validated only against the historical literature value (914 kN), which is also an input.',
-    'Sea-level Isp from the literature (282 s) disagrees with the thrust-based model by about 2 %; see references[sl-isp-literature].',
+    'Vacuum thrust (932 kN) and the sea-level pair (845 kN, 282 s) are calibration inputs, so none of them is an independent validation of the model.',
+    'The exit area is an effective pressure-thrust area, not a measured nozzle dimension.',
   ],
   notes: [
     'First-stage thrust vector control uses RP-1 as hydraulic fluid (User\'s Guide section 1.5): relevant to TVC rate limits, but no rate is published.',
@@ -256,14 +246,6 @@ const mvacMdot = derived(toSI(mvacFvac) / toSI(mvacVe), 'kg/s', {
   source: URL_FALCON_UG,
   derivation: { formula: 'mdot_max = F_vac / Ve_vac', inputs: ['published F_vac 981 kN', 'derived Ve_vac'] },
 });
-const mvacFmin = published(140679, 'lbf', {
-  confidence: 'high',
-  condition: 'vacuum, minimum throttle',
-  source: URL_FALCON_UG,
-  note: 'Table 2-1 "Throttle capability: 220,500 lbf to 140,679 lbf".',
-});
-const mvacFmax = published(220500, 'lbf', { confidence: 'high', condition: 'vacuum, maximum', source: URL_FALCON_UG });
-
 const MERLIN_VACUUM = {
   id: 'merlin-vacuum',
   name: 'Merlin Vacuum (MVac, Falcon second stage)',
@@ -282,12 +264,7 @@ const MERLIN_VACUUM = {
     mixtureRatio: unknown('-', 'Design O/F is not verified in this session; S08 must reconcile with propellants.js.', { condition: 'overall-engine O/F by mass' }),
   },
   throttle: {
-    min: derived(toSI(mvacFmin) / toSI(mvacFmax), '-', {
-      confidence: 'high',
-      condition: 'fraction of max mass flow; in vacuum thrust is proportional to mass flow',
-      source: URL_FALCON_UG,
-      derivation: { formula: 'f_min = F_min_vac / F_max_vac', inputs: ['published 140,679 lbf', 'published 220,500 lbf'] },
-    }),
+    min: merlinBlock5ThrottleMin,
     max: derived(1, '-', { confidence: 'high', condition: 'fraction of max mass flow', source: 'definition: maxMassFlow is the 100 % throttle flow', derivation: { formula: 'throttle_max = 1 by definition of maxMassFlow', inputs: ['performance.maxMassFlow'] } }),
     rateUp: legacy(0.5, '1/s', { source: LEGACY_SRC, reason: legacyReason, condition: 'legacy maxThrottleRateFrac', note: noPublishedTransient('Throttle command rate') }),
     rateDown: legacy(0.5, '1/s', { source: LEGACY_SRC, reason: legacyReason, condition: 'legacy maxThrottleRateFrac', note: noPublishedTransient('Throttle command rate') }),

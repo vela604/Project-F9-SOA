@@ -15,8 +15,8 @@
  * ── Contact points ───────────────────────────────────────────────────────────────────
  *   contactPointsForBody(body, legDeployFraction, options) returns root-frame points (+Z = nose):
  *     hull: 4-point ring at the skirt plane z = 0, radius hullRadius; optional nose point at topZ
- *     leg:  legCount foot pads at R_foot = attachRadius + legLength*sin(deployedTilt),
- *           z = -footClearance, active only when legDeployFraction >= legDeployFraction (locked)
+ *     leg:  legCount foot pads at R_foot and z from legFootStance() (config/hardware-specs.js),
+ *           active only when legDeployFraction >= legDeployFraction (locked)
  *
  * ── Physics (mass-scaled spring-damper, stable at DT) ────────────────────────────────
  *   Per support point i with share m_i = mass / supportPoints:
@@ -36,11 +36,14 @@
  */
 
 import { DT, EARTH, G0, SIM_HZ } from '../config/constants.js';
+import { HARDWARE_DEFAULTS, legFootStance } from '../config/hardware-specs.js';
 import * as quat from '../math/quat.js';
 import * as mat3 from '../math/mat3.js';
 import { ecefToGeodetic, earthAngularVelocity, earthRotationAngle, eciToEcef, eciToEcefVelocity, ecefToEciVector } from '../frames/frames.js';
 import { gravityAcceleration } from '../world/gravity.js';
 import { CONTACT_CHANNELS, MAX_SUPPORT_CONTACTS, createSupportQueryBuffer, querySupport } from '../world/surface-model.js';
+
+const DEFAULT_LEG_PARAMS = Object.freeze({ attachRadius: 1.83, legLength: 7.5, deployedTilt: HARDWARE_DEFAULTS.LANDING_LEG_SPEC.visualDeployedTilt });
 
 /** Contact defaults: mass-scaled spring-damper (stable at DT) and the status thresholds. */
 export const CONTACT_DEFAULTS = Object.freeze({
@@ -50,7 +53,7 @@ export const CONTACT_DEFAULTS = Object.freeze({
   supportPoints: 4,       // load share across N points
   legDeployFraction: 0.95,// feet active at/above this deploy fraction
   hullRadius: 1.83,       // skirt contact ring radius [m]
-  footClearance: 1.5,     // deployed foot plane below the aft skirt (z = 0) [m]
+  footClearance: legFootStance(DEFAULT_LEG_PARAMS).drop, // deployed pad underside below the aft skirt (z = 0) [m]
   padRadius: 60,          // launchPad / landingZone capture radius [m]
   deckLength: 91,         // droneship deck length [m]
   deckWidth: 52,          // droneship deck width [m]
@@ -177,14 +180,16 @@ export function contactCapsuleSegments(body, legDeployFraction, options = {}) {
     const legCount = params.legCount ?? 4;
     const attachRadius = params.attachRadius ?? o.hullRadius;
     const legLength = params.legLength ?? 7.5;
-    const deployedTilt = params.deployedTilt ?? 0.9;
-    const rFoot = attachRadius + legLength * Math.sin(deployedTilt);
+    const deployedTilt = params.deployedTilt ?? DEFAULT_LEG_PARAMS.deployedTilt;
+    const stance = legFootStance({ attachRadius, legLength, deployedTilt });
+    const rFoot = stance.radius;
+    const zFoot = -(options.footClearance ?? stance.drop);
     for (let k = 0; k < legCount; k += 1) {
       const phi = (2 * Math.PI * k) / legCount;
       segments.push({
         kind: 'leg',
         channel: CONTACT_CHANNELS.LEG,
-        point: [rFoot * Math.cos(phi), rFoot * Math.sin(phi), -o.footClearance],
+        point: [rFoot * Math.cos(phi), rFoot * Math.sin(phi), zFoot],
         radius: 0,
         azimuth: phi,
         legIndex: k,
@@ -243,11 +248,13 @@ export function contactPointsForBody(body, legDeployFraction, options = {}) {
     const legCount = params.legCount ?? 4;
     const attachRadius = params.attachRadius ?? o.hullRadius;
     const legLength = params.legLength ?? 7.5;
-    const deployedTilt = params.deployedTilt ?? 0.9;
-    const rFoot = attachRadius + legLength * Math.sin(deployedTilt);
+    const deployedTilt = params.deployedTilt ?? DEFAULT_LEG_PARAMS.deployedTilt;
+    const stance = legFootStance({ attachRadius, legLength, deployedTilt });
+    const rFoot = stance.radius;
+    const zFoot = -(options.footClearance ?? stance.drop);
     for (let k = 0; k < legCount; k += 1) {
       const phi = (2 * Math.PI * k) / legCount;
-      points.push({ kind: 'leg', point: [rFoot * Math.cos(phi), rFoot * Math.sin(phi), -o.footClearance], azimuth: phi });
+      points.push({ kind: 'leg', point: [rFoot * Math.cos(phi), rFoot * Math.sin(phi), zFoot], azimuth: phi });
     }
   }
   return points;

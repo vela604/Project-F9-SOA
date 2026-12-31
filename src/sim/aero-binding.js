@@ -17,16 +17,46 @@ import { computeVehicleAero } from '../vehicle/aero.js';
 
 const zeros = () => ({ forceBody: new Float64Array(3), momentBody: new Float64Array(3) });
 
+/** A single recoverable core: the F9 first stage, an FH centre core or one separated side booster. */
+const BOOSTER_STAGE = /^(s1|core|s[lr]-b)$/;
+
 function isBoosterOnlyAssembly(assembly) {
   if (!assembly || !assembly.nodes) return false;
+  let only = null;
   for (const part of assembly.nodes.values()) {
-    const stage = part.capabilities?.stage;
-    if (stage && stage !== 's1') return false;
     if (part.kind === 'fairing') return false;
+    const stage = part.capabilities?.stage;
+    if (stage) {
+      if (!BOOSTER_STAGE.test(stage) || (only !== null && stage !== only)) return false;
+      only = stage;
+    }
     const id = part.id ?? '';
-    if (id === 's2-skirt' || id.startsWith('s2-') || id.includes('fairing')) return false;
+    if (id.startsWith('s2-') || id.includes('fairing')) return false;
   }
   return true;
+}
+
+const boosterShapeCache = new WeakMap();
+
+/** Overall length and core radius of a booster assembly, cached per assembly revision. */
+function boosterShape(assembly) {
+  const hit = boosterShapeCache.get(assembly);
+  if (hit && hit.revision === assembly.revision) return hit;
+  let lengthM = 0;
+  let radiusM = null;
+  for (const part of assembly.nodes.values()) {
+    const geometry = part.capabilities?.geometry;
+    const tank = part.capabilities?.propellantTank?.tank;
+    const p = geometry?.params ?? {};
+    const extent = tank?.geometry?.overallLength ?? p.length
+      ?? (Number.isFinite(p.cylinderLength) && Number.isFinite(p.ogiveLength) ? p.cylinderLength + p.ogiveLength : null);
+    if (!Number.isFinite(extent) || geometry?.type === 'legSet' || part.kind === 'gridfin') continue;
+    lengthM = Math.max(lengthM, assembly.transformOf(part.id).position[2] + extent);
+    if (part.kind === 'skirt' && Number.isFinite(p.radius)) radiusM = p.radius;
+  }
+  const shape = { revision: assembly.revision, lengthM, radiusM };
+  boosterShapeCache.set(assembly, shape);
+  return shape;
 }
 
 /**
@@ -73,7 +103,14 @@ export function createAeroBinding(options = {}) {
       const finsDeployed = resolve(options.finsDeployed, context) ?? 0;
       const legsDeployed = resolve(options.legsDeployed, context) ?? 0;
       const srpThrustN = resolve(options.srpThrustN, context) ?? 0;
-      const tb = tierB({ mach, alphaRad, qPa, finsDeployed, legsDeployed, srpThrustN, velocityBody: v });
+      const shape = typeof context.assembly.transformOf === 'function' ? boosterShape(context.assembly) : null;
+      const tb = tierB({
+        mach, alphaRad, qPa, finsDeployed, legsDeployed, srpThrustN, velocityBody: v, density,
+        omegaBody: context.omegaBody ?? null,
+        comRootZ: context.comRoot?.[2] ?? null,
+        lengthM: shape?.lengthM || null,
+        radiusM: shape?.radiusM ?? null,
+      });
       const forceBody = new Float64Array(3);
       const momentBody = new Float64Array(3);
       if (Number.isFinite(tb?.forceBody?.[0] + tb?.forceBody?.[1] + tb?.forceBody?.[2])) forceBody.set(tb.forceBody);
@@ -119,6 +156,7 @@ export function createAeroBinding(options = {}) {
             velocity: v,
             density,
             speedOfSound: sound,
+            ...(context.omegaBody ? { omega: context.omegaBody } : {}),
             ...(context.viscosity !== undefined ? { viscosity: context.viscosity } : {}),
           };
           const common = {
@@ -158,6 +196,7 @@ export function createAeroBinding(options = {}) {
         density: context.density,
         speedOfSound: context.speedOfSound,
         viscosity: context.viscosity,
+        ...(context.omegaBody ? { omega: context.omegaBody } : {}),
       },
       {
         momentReference: context.comRoot,

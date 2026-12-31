@@ -27,11 +27,11 @@ const radiusEstimate = (value, note) => estimate(value, 'm', { source: ESTIMATE_
 const axialEstimate = (value, note) => estimate(value, 'm', { source: ESTIMATE_SOURCE, confidence: 'low', condition: 'engine exit plane relative to the layout datum', reason: 'Exit-plane stagger is not published.', note });
 const azimuthEstimate = (value, note) => estimate(value, 'deg', { source: ESTIMATE_SOURCE, confidence: 'low', condition: 'azimuth origin about +x; mapping to vehicle features is S08/S10', reason: 'Azimuth origin is a modelling choice (phi = 0 along +y of the layout frame).', note });
 
-const FALCON_HULL_RADIUS = derived(1.85, 'm', {
+const FALCON_HULL_RADIUS = derived(1.83, 'm', {
   confidence: 'medium',
-  condition: 'Falcon 9 core diameter 3.7 m (published)',
+  condition: 'Falcon 9 core diameter 3.66 m (published, rounded to 3.7 m on the SpaceX page)',
   source: URL_SPACEX_F9,
-  derivation: { formula: 'r_hull = d_core / 2', inputs: ['published core diameter 3.7 m'] },
+  derivation: { formula: 'r_hull = d_core / 2', inputs: ['published core diameter 3.66 m'] },
 });
 const STARSHIP_HULL_RADIUS = derived(4.5, 'm', {
   confidence: 'medium',
@@ -60,7 +60,7 @@ const FALCON_9_OCTAWEB = {
     },
     {
       id: 'outer', ring: 'outer', ringIndex: 1, engineId: 'merlin-1d', gimbal: true, throttleGroup: 'outer', count: 8,
-      radius: radiusEstimate(1.3, 'Bounds: neighbour exit circles need r >= 0.92 / (2 sin 22.5 deg) = 1.20 m; hull fit needs r <= 1.85 - 0.46 = 1.39 m.'),
+      radius: radiusEstimate(1.3, 'Bounds: neighbour exit circles need r >= 0.92 / (2 sin 22.5 deg) = 1.20 m; hull fit needs r <= 1.83 - 0.46 = 1.37 m.'),
       axialOffset: ZERO_AXIAL,
       azimuths: { mode: 'uniform', start: ZERO_AZIMUTH },
       symmetry: { rotationalOrder: 8, mirrorAzimuthDeg: 0 },
@@ -89,7 +89,7 @@ const FALCON_9_SECOND_STAGE = {
   ],
   expect: { totalSlots: 1, groups: { main: 1 } },
   constraints: { fitsWithinHull: true },
-  notes: ['Engine count is published. The 3.3 m nozzle exit diameter is a low-confidence secondary value; it fits inside the 3.7 m hull (extent 1.65 m < 1.85 m).'],
+  notes: ['Engine count is published. The 3.3 m nozzle exit diameter is a low-confidence secondary value; it fits inside the 3.66 m hull (extent 1.65 m < 1.83 m).'],
 };
 
 const STARSHIP_SHIP = {

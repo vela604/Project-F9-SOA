@@ -56,9 +56,9 @@
         "id": "$prp1",
         "name": "F9 first-stage RP-1 tank",
         "part": { "tank": {
-          "material": "al-li-2195", "propellant": "rp1-lox", "component": "fuel",
+          "material": "al-li-2195", "propellant": "rp1-lox-chilled", "component": "fuel",
           "totalPropellantKg": 411000, "totalBasis": "approx. published F9 first-stage propellant load (~411 t); verify",
-          "fillFraction": 0.98, "barrelGuessM": 10,
+          "fillFraction": 0.98, "barrelGuessM": 10, "sloshBaffles": 4,
           "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000, "hydrostaticAccelMps2": 34.323, "rollCouplingFraction": 0.1 },
           "ullage": { "gas": "he-cold-gas", "pressure": 300000, "temperature": 288, "mode": "copv-stored", "copvStationFraction": 0.5 }
         } },
@@ -74,9 +74,9 @@
         "id": "$plox",
         "name": "F9 first-stage LOX tank",
         "part": { "tank": {
-          "material": "al-li-2195", "propellant": "rp1-lox", "component": "oxidizer",
+          "material": "al-li-2195", "propellant": "rp1-lox-chilled", "component": "oxidizer",
           "totalPropellantKg": 411000, "totalBasis": "approx. published F9 first-stage propellant load (~411 t); verify",
-          "fillFraction": 0.98, "barrelGuessM": 20,
+          "fillFraction": 0.98, "barrelGuessM": 20, "sloshBaffles": 4,
           "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000, "hydrostaticAccelMps2": 34.323, "rollCouplingFraction": 0.1 },
           "ullage": { "gas": "he-cold-gas", "pressure": 300000, "temperature": 90, "mode": "copv-stored", "copvStationFraction": 0.5 }
         } }
@@ -95,9 +95,9 @@
         "id": "$ps2-rp1",
         "name": "F9 second-stage RP-1 tank",
         "part": { "tank": {
-          "material": "al-li-2195", "propellant": "rp1-lox", "component": "fuel",
+          "material": "al-li-2195", "propellant": "rp1-lox-chilled", "component": "fuel",
           "totalPropellantKg": 107500, "totalBasis": "approx. published F9 second-stage propellant load (~107.5 t); verify",
-          "fillFraction": 0.98, "barrelGuessM": 3,
+          "fillFraction": 0.98, "barrelGuessM": 3, "sloshBaffles": 2,
           "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000, "hydrostaticAccelMps2": 34.323, "rollCouplingFraction": 0.1 },
           "ullage": { "gas": "he-cold-gas", "pressure": 300000, "temperature": 288, "mode": "copv-stored", "copvStationFraction": 0.5 }
         } }
@@ -106,21 +106,12 @@
         "id": "$ps2-lox",
         "name": "F9 second-stage LOX tank",
         "part": { "tank": {
-          "material": "al-li-2195", "propellant": "rp1-lox", "component": "oxidizer",
+          "material": "al-li-2195", "propellant": "rp1-lox-chilled", "component": "oxidizer",
           "totalPropellantKg": 107500, "totalBasis": "approx. published F9 second-stage propellant load (~107.5 t); verify",
-          "fillFraction": 0.98, "barrelGuessM": 5,
+          "fillFraction": 0.98, "barrelGuessM": 5, "sloshBaffles": 2,
           "params": { "outerRadius": 1.83, "aftDomeHeight": 0.9, "forwardDomeHeight": 0.9, "meop": 350000, "hydrostaticAccelMps2": 34.323, "rollCouplingFraction": 0.1 },
           "ullage": { "gas": "he-cold-gas", "pressure": 300000, "temperature": 90, "mode": "copv-stored", "copvStationFraction": 0.5 }
-        } },
-        "attachments": [
-          {
-            "point": { "name": "rcs", "zFraction": 0.95, "radius": 0, "azimuthDeg": 0 },
-            "stack": [ {
-              "id": "$prcs", "name": "Stage-2 GN2 attitude-control pack (generic)",
-              "part": { "body": { "kind": "rcs", "shape": "ring", "massKg": 60, "radiusM": 1.7, "lengthM": 0.3, "rcsLayout": "generic-gn2-acs-reference", "basis": "assumption: mass and placement are not published" } }
-            } ]
-          }
-        ]
+        } }
       },
       {
         "id": "$padapter",
@@ -128,8 +119,8 @@
         "aero": false,
         "part": { "structure": "f9b5-payload-adapter" },
         "attachments": [
-          { "point": { "name": "fairing-a", "z": 0, "radius": 0, "azimuthDeg": 0 }, "stack": [ { "id": "$pfairing-a", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half", "separationPusher": { "impulseNs": 1500, "basis": "design_assumption: pneumatic fairing-split pusher (~1.5 kN·s)" } } } ] },
-          { "point": { "name": "fairing-b", "z": 0, "radius": 0, "azimuthDeg": 180 }, "stack": [ { "id": "$pfairing-b", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half", "separationPusher": { "impulseNs": 1500, "basis": "design_assumption: pneumatic fairing-split pusher (~1.5 kN·s)" } } } ] }
+          { "point": { "name": "fairing-a", "z": -1.17, "radius": 0, "azimuthDeg": 0 }, "stack": [ { "id": "$pfairing-a", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half", "separationPusher": { "impulseNs": 1500, "basis": "design_assumption: pneumatic fairing-split pusher (~1.5 kN·s)" } } } ] },
+          { "point": { "name": "fairing-b", "z": -1.17, "radius": 0, "azimuthDeg": 180 }, "stack": [ { "id": "$pfairing-b", "stage": "$pfairing", "part": { "structure": "f9b5-fairing-half", "separationPusher": { "impulseNs": 1500, "basis": "design_assumption: pneumatic fairing-split pusher (~1.5 kN·s)" } } } ] }
         ]
       },
       {
@@ -167,7 +158,8 @@
         {
           "id": "interstage",
           "name": "F9 interstage",
-          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" }, "separationPusher": { "impulseNs": 15000, "basis": "design_assumption: pneumatic stage-separation pusher (~15 kN·s)" } },
+          "fwdOverlapM": 1.5,
+          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" }, "separationPusher": { "impulseNs": 50000, "basis": "design_assumption: pneumatic stage-separation pushers (~50 kN·s, about 2 m/s relative at MECO)" } },
           "attachments": [
             {
               "point": { "name": "gridfin-$k", "zFraction": 0.8, "radius": 1.9, "azimuthDeg": 0 },
@@ -204,7 +196,8 @@
         {
           "id": "core-interstage",
           "name": "FH core interstage",
-          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" }, "separationPusher": { "impulseNs": 15000, "basis": "design_assumption: pneumatic stage-separation pusher (~15 kN·s)" } },
+          "fwdOverlapM": 1.5,
+          "part": { "structure": "f9b5-interstage", "rcsSystem": { "layoutId": "f9-booster-cold-gas", "stationZ": 42, "dryMassKg": 35, "gasMassKg": 165, "basis": "design_assumption: dedicated GN2 cold-gas ACS tank (~2 kN/thruster, Isp ~70 s), separate from main He pressurant COPVs" }, "separationPusher": { "impulseNs": 50000, "basis": "design_assumption: pneumatic stage-separation pushers (~50 kN·s, about 2 m/s relative at MECO)" } },
           "attachments": [
             {
               "point": { "name": "gridfin-$k", "zFraction": 0.8, "radius": 1.9, "azimuthDeg": 0 },

@@ -397,3 +397,66 @@ export function latticeGridFinSets() {
     XCP: { id: `${id}/XCP`, quantity: 'XCP', referenceArea: null, machAxis: [...machAxis], alphaAxisDeg: [...alpha], values: XCP, provenance: provenance() },
   }];
 }
+
+// ---------------------------------------------------------------- continuum (Mach 0-5) body data
+
+/** Mach nodes of the continuum correlation; the last node touches the Newtonian set. */
+export const CONTINUUM_MACH_AXIS = Object.freeze([0, 0.3, 0.6, 0.8, 0.9, 1.05, 1.2, 1.5, 2, 3, 4, NEWTONIAN_MACH_AXIS[0]]);
+
+/**
+ * Effective forebody pressure coefficient (multiplies the unit-Cp0 Newtonian axial shape factor,
+ * so it scales with nose fineness): low subsonic, wave-drag rise through M 0.85-1.3, supersonic
+ * decay. The last node is replaced by the Newtonian Cp0 so both sets meet exactly.
+ */
+const FOREBODY_CP = Object.freeze([0.12, 0.12, 0.12, 0.22, 0.52, 0.92, 1.02, 0.95, 0.82, 0.90, 1.30, null]);
+/** Cylinder cross-flow drag coefficient at alpha = 90 deg (Jorgensen / Hoerner trends). */
+const CROSSFLOW_CD = Object.freeze([1.20, 1.20, 1.25, 1.40, 1.55, 1.75, 1.70, 1.50, 1.35, 1.28, 1.24, null]);
+/** Turbulent skin-friction coefficient at launch-vehicle Reynolds numbers; faded out by Mach 5. */
+const SKIN_FRICTION = Object.freeze([0.0022, 0.0022, 0.0021, 0.0021, 0.0020, 0.0020, 0.0019, 0.0017, 0.0015, 0.0011, 0.0007, 0]);
+/** Newtonian cross-flow CD of a circular cylinder is (2/3) Cp0. */
+const NEWTONIAN_CYLINDER_CROSSFLOW = 2 / 3;
+
+/**
+ * Coefficient set (spec) for Mach 0-5 of an axisymmetric profile. CA = forebody pressure and wave
+ * drag plus skin friction on the wetted side area; CN = cross-flow plus, for tapered profiles, the
+ * slender-body potential lift 2 sin(a) cos(a) (A_aft - A_forward); XCP is the Newtonian station.
+ */
+export function continuumAxisymmetricSet(segments, { id = 'continuum-correlation' } = {}) {
+  const alpha = alphaAxisDeg();
+  const rad = alpha.map((a) => a * (Math.PI / 180));
+  const shape = newtonianAxisymmetricShape(segments, alpha);
+  const machAxis = [...CONTINUUM_MACH_AXIS];
+  const last = machAxis.length - 1;
+  const cpJoin = newtonianCpMax(NEWTONIAN_MACH_AXIS[0]);
+  const forebody = FOREBODY_CP.map((v) => v ?? cpJoin);
+  const cross = CROSSFLOW_CD.map((v) => (v === null ? cpJoin : v / NEWTONIAN_CYLINDER_CROSSFLOW));
+  const tail = segments[segments.length - 1];
+  const taperArea = Math.PI * (segments[0].r(segments[0].z0) ** 2 - tail.r(tail.z1) ** 2);
+  // Wetted side area of the profile = pi * planform area (planform = integral of 2 r dz).
+  const wettedRatio = (Math.PI * shape.planformArea) / shape.axialArea;
+  const CA = machAxis.map((m, i) => rad.map((r, j) => {
+    const c = Math.cos(r);
+    const s = Math.sin(r);
+    return shape.CA[j] * (forebody[i] * c * c + cross[i] * s * s) + SKIN_FRICTION[i] * wettedRatio * c * Math.abs(c);
+  }));
+  const CN = machAxis.map((m, i) => rad.map((r, j) => {
+    if (j === 0 || j === rad.length - 1) return 0;
+    const lift = i === last ? 0 : (2 * Math.sin(r) * Math.abs(Math.cos(r)) * taperArea) / shape.planformArea;
+    return shape.CN[j] * cross[i] + lift;
+  }));
+  const common = () => ({ machAxis: [...machAxis], alphaAxisDeg: [...alpha] });
+  const provenance = () => ({
+    sourceUrl: null,
+    sourceNote: 'Correlation trends: Hoerner fluid-dynamic drag (forebody wave drag, turbulent skin friction), Jorgensen NASA TR R-474 (cross-flow and slender-body lift), joined to modified Newtonian theory at Mach 5. Not a Falcon 9 measurement.',
+    evidence: 'correlation',
+    confidence: 'low',
+    conditions: { machRange: [machAxis[0], machAxis[last]], reynoldsRange: null, note: 'Attached turbulent flow; interference, plume and protuberance effects are not modelled.' },
+    uncertainty: { relative: 0.3, note: 'About +/-30 % correlation-level uncertainty.' },
+  });
+  return {
+    id,
+    CA: { id: `${id}/CA`, quantity: 'CA', referenceArea: 'axial', ...common(), values: CA, provenance: provenance() },
+    CN: { id: `${id}/CN`, quantity: 'CN', referenceArea: 'normal', ...common(), values: CN, provenance: provenance() },
+    XCP: { id: `${id}/XCP`, quantity: 'XCP', referenceArea: null, ...common(), values: machAxis.map(() => [...shape.XCP]), provenance: provenance() },
+  };
+}

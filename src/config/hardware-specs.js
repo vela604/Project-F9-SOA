@@ -70,6 +70,8 @@ export const HARDWARE_DEFAULTS = deepFreeze({
     pistonHullFraction: 0.52,
     visualDeployedTilt: 1.16,
     pistonLegTipFraction: 0.94,
+    footReachFactor: 1.03,
+    footPadDropM: 0.21,
   },
   INTERSTAGE_SPEC: {
     visualMinLengthM: 6.5,
@@ -77,7 +79,7 @@ export const HARDWARE_DEFAULTS = deepFreeze({
     actuatorPodZ: 0.78,
   },
   FAIRING_SPEC: {
-    visualOverlapDropM: 2.4,
+    visualOverlapDropM: 0,
     boatTailRadiusFactor: 0.30,
     boatTailMaxCylinderFraction: 0.18,
     noseCapRadiusFactor: 0.25,
@@ -244,4 +246,20 @@ export function loadHardwareOverrides(storage = null) {
   } catch {
     return getHardwareSnapshot();
   }
+}
+
+/**
+ * Deployed footpad stance, shared by the contact model and the 3D mesh so both touch the ground at
+ * the same place. `radius` is from the vehicle axis; `drop` is how far the pad underside sits below
+ * the aft skirt plane (z = 0).
+ */
+export function legFootStance({ attachRadius, legLength, deployedTilt }, spec = HARDWARE_DEFAULTS.LANDING_LEG_SPEC) {
+  const cowlingLength = Math.max(spec.minCowlingLengthM, legLength * spec.cowlingLengthScale);
+  const reach = cowlingLength * spec.footReachFactor;
+  return {
+    cowlingLength,
+    reach,
+    radius: attachRadius + reach * Math.sin(deployedTilt),
+    drop: reach * Math.cos(deployedTilt) + spec.footPadDropM - spec.hingeBaseZ,
+  };
 }

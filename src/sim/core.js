@@ -108,6 +108,8 @@ export function createSimulation(config = {}) {
       aero: config.aero ?? null,
       rcs: config.rcs ?? null,
       contact: config.contact ?? null,
+      slosh: config.slosh ?? null,
+      chute: config.chute ?? null,
       hooks: { ...(config.hooks ?? {}) },
     },
     // S12 feed hook publishes delivered fractions here; absent means "fully delivered".
@@ -326,6 +328,37 @@ export function assembleForces(sim, body) {
       if (!finite3(result.forceBody) || !finite3(result.torqueBody)) fail('bad_contact', `contact model for body "${body.id}" must return finite { forceBody, torqueBody }`);
       f.contactBody.set(result.forceBody);
       f.contactTorque.set(result.torqueBody);
+    }
+  }
+
+  // Fairing parachute: a wrench like RCS/contact, no-op when not wired in.
+  const chute = sim.config.chute?.({ body, comRoot: body.comRoot, velocityBody: env.vRelBody, omegaBody: body.w, density: env.atm.rho });
+  if (chute) {
+    for (let i = 0; i < 3; i += 1) {
+      f.rcsBody[i] += chute.forceBody[i];
+      f.rcsTorque[i] += chute.torqueBody[i];
+    }
+  }
+
+  // Propellant slosh reacts to the acceleration produced by every other force, so it is evaluated last.
+  if (sim.config.slosh && body.assembly) {
+    const { b: accelBody, c: alphaBody, wL, tauBody } = sim.scratch.tmp;
+    mat3.mulVec(wL, body.inertia, body.w);
+    const w = body.w;
+    for (let i = 0; i < 3; i += 1) {
+      accelBody[i] = (f.thrustBody[i] + f.aeroBody[i] + f.rcsBody[i] + f.contactBody[i]) / body.mass;
+      tauBody[i] = f.thrustTorque[i] + f.aeroMoment[i] + f.rcsTorque[i] + f.contactTorque[i];
+    }
+    tauBody[0] -= w[1] * wL[2] - w[2] * wL[1];
+    tauBody[1] -= w[2] * wL[0] - w[0] * wL[2];
+    tauBody[2] -= w[0] * wL[1] - w[1] * wL[0];
+    mat3.mulVec(alphaBody, body.inertiaInv, tauBody);
+    const slosh = sim.config.slosh({ body, assembly: body.assembly, comRoot: body.comRoot, accelBody, alphaBody, omegaBody: w });
+    if (slosh) {
+      for (let i = 0; i < 3; i += 1) {
+        f.rcsBody[i] += slosh.forceBody[i];
+        f.rcsTorque[i] += slosh.torqueBody[i];
+      }
     }
   }
 

@@ -26,7 +26,7 @@
  *           marked outside evidence when its magnitude exceeds the absolute tolerance. Deflection delta is a rotation of the
  *           (The in-plane direction (u.n, u.a) is all that is used; if its length is below tolerance, i.e. the flow is
  *           parallel to the hinge axis, alpha is taken as 0 instead of letting round-off pick an angle. The
- *           load does NOT otherwise scale with the in-plane fraction: no yaw/sweep model is established.)
+ *           The load scales with the in-plane speed squared, sn^2 + sa^2 (independence principle).)
  *           surface about local +y through the hinge point (right-hand rule): a_eff = (sin d, 0, cos d),
  *           n_eff = (cos d, 0, -sin d).
  *  CP       XCP is a fraction of referenceLength measured along the surface axis from local z = 0 (the aft end /
@@ -55,6 +55,7 @@ import {
   baseDiscSets,
   latticeGridFinSets,
   newtonianAxisymmetricSet,
+  continuumAxisymmetricSet,
   cylinderProfile,
   frustumProfile,
   tangentOgiveProfile,
@@ -449,6 +450,7 @@ export function surfaceLoad(surface, input) {
   let alphaSigned;
   let normalSign = 1;
   let spanwiseFlow = 0;
+  let inPlaneQ = 1; // fraction of q carried by the in-plane flow (planar surfaces)
   let hingeZ = 0;
   if (surface.model === 'axisymmetric') {
     if (deflection !== 0) fail('deflection_unsupported', `surface "${surface.id}" is axisymmetric: deflection must be 0`);
@@ -468,6 +470,7 @@ export function surfaceLoad(surface, input) {
     const inPlane = Math.hypot(sn, sa) > TOL_ABS;
     alphaSigned = inPlane ? Math.atan2(sn, sa) : 0;
     normalSign = inPlane && sn < 0 ? -1 : 1;
+    inPlaneQ = Math.min(1, sn * sn + sa * sa);
     nDir = [-normalSign * n[0], 0, -normalSign * n[2]];
     spanwiseFlow = uy;
     hingeZ = surface.hingeChordFraction * L;
@@ -488,7 +491,7 @@ export function surfaceLoad(surface, input) {
   if (domainPolicy === 'refuse' && !inDomain) {
     fail('out_of_domain', `surface "${surface.id}": outside the evidence domain (${flags.join(', ')}) and domainPolicy is 'refuse'`);
   }
-  const k = surface.sectorFraction;
+  const k = surface.sectorFraction * inPlaneQ;
   const axialMag = hit.CA * surface.referenceAreas.axial * k;
   const normalMag = hit.CN * surface.referenceAreas.normal * k;
   const force = new Float64Array(3);
@@ -568,7 +571,7 @@ function axisymmetricSurface(kind, common, profile, extra = {}) {
     referenceAreas,
     referenceLength,
     sectorFraction: extra.sectorFraction,
-    sets: [set],
+    sets: [continuumAxisymmetricSet(profile), set],
     heating: extra.heating,
     notes: extra.notes ?? '',
   });
@@ -577,7 +580,7 @@ function axisymmetricSurface(kind, common, profile, extra = {}) {
 /** Cylindrical body wall (side wall only; end faces belong to nose/base surfaces). Local z = 0 at the aft end. */
 export function cylinderSurface({ id, radius, length, frame }) {
   return axisymmetricSurface('cylinder', { id, frame }, cylinderProfile(radius, length), {
-    notes: 'Side wall only. Starter data: hypersonic Newtonian only; no data below Mach 5.',
+    notes: 'Side wall only. Continuum correlation Mach 0-5, modified Newtonian Mach 5-25.',
   });
 }
 
@@ -591,13 +594,13 @@ export function noseSurface({ id, radius, length, shape = 'tangent-ogive', tipRa
   if (shape !== 'tangent-ogive' && shape !== 'cone') fail('bad_surface', `noseSurface "${id}": shape must be 'tangent-ogive' or 'cone'`);
   const profile = shape === 'cone' ? frustumProfile(radius, 0, length) : tangentOgiveProfile(radius, length);
   const heating = tipRadius === undefined ? undefined : { kind: 'stagnation-point', effectiveNoseRadius: tipRadius, basis: 'caller-supplied physical tip radius' };
-  return axisymmetricSurface('nose', { id, frame }, profile, { heating, notes: `${shape} nose. Starter data: hypersonic Newtonian only.` });
+  return axisymmetricSurface('nose', { id, frame }, profile, { heating, notes: `${shape} nose. Continuum correlation Mach 0-5, Newtonian above.` });
 }
 
 /** Flare/skirt widening aft: aftRadius > forwardRadius gives a forward-facing conical frustum. Local z = 0 at the aft end. */
 export function flareSurface({ id, aftRadius, forwardRadius, length, frame }) {
   return axisymmetricSurface('flare', { id, frame }, frustumProfile(aftRadius, forwardRadius, length), {
-    notes: 'Outer wall only (interior faces not modelled). Starter data: hypersonic Newtonian only.',
+    notes: 'Outer wall only (interior faces not modelled). Continuum correlation Mach 0-5, Newtonian above.',
   });
 }
 

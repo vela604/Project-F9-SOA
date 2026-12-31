@@ -316,6 +316,10 @@ export function hashFullState(session, manifest = null) {
   if (contactSolverState !== null && contactSolverState !== undefined) {
     mixCanonicalValue(lanes, canonicalObject(contactSolverState));
   }
+  // Slosh / parachute state is mixed only once it exists, so untouched runs keep their digests.
+  const exported = session.exportState ? session.exportState() : null;
+  if (exported?.slosh?.tanks.length) mixCanonicalValue(lanes, canonicalObject(exported.slosh));
+  if (exported?.parachute?.chutes.length) mixCanonicalValue(lanes, canonicalObject(exported.parachute));
   const events = session.events;
   const eventBodies = events?.exportState ? events.exportState().bodies : null;
   mixCanonicalValue(lanes, {

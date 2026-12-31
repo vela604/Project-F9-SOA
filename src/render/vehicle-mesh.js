@@ -16,9 +16,12 @@
 import { raoRadius } from './nozzle-profile.js';
 import { buildLegShell } from './leg-model.js';
 import { rootPositionEci } from '../sim/state.js';
+import * as quat from '../math/quat.js';
+import { PARACHUTE } from '../config/constants.js';
+import { earthAngularVelocity } from '../frames/frames.js';
 import { addRenderInterp } from './interp.js';
 import { createHullTextures, createCarbonWeaveTextures } from './textures.js';
-import { ENGINE_VISUAL_SPEC, FAIRING_SPEC, GRID_FIN_SPEC, INTERSTAGE_SPEC, LANDING_LEG_SPEC, TANK_ROLE_THRESHOLDS } from '../config/hardware-specs.js';
+import { ENGINE_VISUAL_SPEC, FAIRING_SPEC, GRID_FIN_SPEC, INTERSTAGE_SPEC, LANDING_LEG_SPEC, TANK_ROLE_THRESHOLDS, legFootStance } from '../config/hardware-specs.js';
 
 const HALF_TURN = Math.PI;
 const FULL_TURN = Math.PI * 2;
@@ -297,12 +300,12 @@ export function buildVehicleMesh(assembly, { THREE, segments = 24, wireframe = f
       const legLength = isNumber(legParams.legLength) ? legParams.legLength : 7.5;
       const attachRadius = isNumber(legParams.attachRadius) ? legParams.attachRadius : 1.83;
       const stowedTilt = Math.min(0.006, isNumber(legParams.stowedTilt) ? legParams.stowedTilt : 0.006);
-      const deployedTilt = LANDING_LEG_SPEC.visualDeployedTilt;
+      const deployedTilt = isNumber(legParams.deployedTilt) ? legParams.deployedTilt : LANDING_LEG_SPEC.visualDeployedTilt;
 
       // Real Falcon 9 legs hinge right at the bottom rim of the Octaweb (z_vehicle ~ 0.45 m),
       // NOT 7.5 m up the RP-1 tank. Apply a pure visual Z-offset so physics COM stays untouched.
       const hingeDropZ = Math.max(0, pose.position[2] - LANDING_LEG_SPEC.hingeBaseZ);
-      const cowlingLen = Math.max(LANDING_LEG_SPEC.minCowlingLengthM, legLength * LANDING_LEG_SPEC.cowlingLengthScale);
+      const cowlingLen = legFootStance({ attachRadius, legLength, deployedTilt }, LANDING_LEG_SPEC).cowlingLength;
 
       for (let k = 0; k < count; k += 1) {
         const phi = (FULL_TURN * k) / count;
@@ -1070,7 +1073,7 @@ export function updateArticulation(rig, { legDeployFraction = 0, finDeployFracti
     const theta = -(leg.stowedTilt + (deploySwing - leg.stowedTilt) * fraction);
     leg.pivot.rotation.y = theta;
     if (leg.footpad) {
-      leg.footpad.position.z = leg.legLength * (0.99 + 0.04 * fraction);
+      leg.footpad.position.z = leg.legLength * (0.99 + (LANDING_LEG_SPEC.footReachFactor - 0.99) * fraction);
       leg.footpad.rotation.y = -theta;
       const footScale = 0.2 + 0.8 * fraction;
       leg.footpad.scale?.set?.(footScale, footScale, footScale);
@@ -1156,6 +1159,46 @@ function countMeshes(object) {
   return count;
 }
 
+/** Canopy dome plus suspension lines, built along +Z from the riser confluence at the origin. */
+function buildCanopy(THREE) {
+  const canopy = new THREE.Group();
+  canopy.name = 'fairing-parachute';
+  const radius = PARACHUTE.diameterM / 2;
+  const rise = PARACHUTE.visualLineLengthM;
+  const geometries = [];
+  const materials = [
+    new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.8, side: THREE.DoubleSide }),
+    new THREE.MeshStandardMaterial({ color: 0x55585e, roughness: 0.9 }),
+  ];
+  const dome = new THREE.SphereGeometry(radius, 24, 6, 0, FULL_TURN, 0, HALF_TURN / 3);
+  geometries.push(dome);
+  const cap = new THREE.Mesh(dome, materials[0]);
+  cap.name = 'parachute-canopy';
+  cap.rotation.x = HALF_TURN / 2; // sphere pole +Y -> +Z
+  const rimRadius = radius * Math.sin(HALF_TURN / 3);
+  cap.position.z = rise - radius * Math.cos(HALF_TURN / 3);
+  canopy.add(cap);
+  const length = Math.hypot(rimRadius, rise);
+  const lines = 8;
+  for (let k = 0; k < lines; k += 1) {
+    const phi = (FULL_TURN * k) / lines;
+    const geometry = new THREE.CylinderGeometry(0.03, 0.03, length, 4);
+    geometries.push(geometry);
+    const line = new THREE.Mesh(geometry, materials[1]);
+    line.name = 'parachute-line';
+    line.position.set((rimRadius / 2) * Math.cos(phi), (rimRadius / 2) * Math.sin(phi), rise / 2);
+    // Cylinder axis is +Y: tip it onto +Z, then lean it out toward the rim point.
+    line.rotation.order = 'ZYX';
+    line.rotation.set(HALF_TURN / 2, Math.atan2(rimRadius, rise), phi);
+    canopy.add(line);
+  }
+  canopy.userData.dispose = () => {
+    for (const geometry of geometries) geometry.dispose?.();
+    for (const material of materials) material.dispose?.();
+  };
+  return canopy;
+}
+
 export function createVehicleMeshManager({ THREE, scene, segments = 24, wireframe = false, detailLevel = 'medium', textureSize = 512 } = {}) {
   if (!THREE) throw new TypeError('createVehicleMeshManager: THREE must be injected');
   if (!scene) throw new TypeError('createVehicleMeshManager: pass a Three.js scene');
@@ -1175,6 +1218,53 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
   const _root = new Float64Array(3);
   const _position = new Float64Array(3);
   const _quaternion = new Float64Array(4);
+  const canopies = new Map(); // body id -> canopy group (world space, not part of the body rig)
+  const _riser = new Float64Array(3);
+  const _canopyQ = new Float64Array(4);
+
+  function removeCanopy(bodyId) {
+    const canopy = canopies.get(bodyId);
+    if (!canopy) return;
+    canopy.userData.dispose();
+    group.remove(canopy);
+    canopies.delete(bodyId);
+  }
+
+  /** `root` is the interpolated ECI position of the structural root. */
+  function syncCanopy(body, session, origin, root) {
+    const fraction = session?.chuteState?.(body.id)?.fraction ?? 0;
+    if (!(fraction > 0)) {
+      removeCanopy(body.id);
+      return;
+    }
+    let canopy = canopies.get(body.id);
+    if (!canopy) {
+      canopy = buildCanopy(THREE);
+      canopies.set(body.id, canopy);
+      group.add(canopy);
+    }
+    canopy.visible = layerVisible;
+    quat.rotate(_riser, body.q, [body.comRoot[0], body.comRoot[1], body.comRoot[2] + PARACHUTE.riserAboveComM]);
+    for (let i = 0; i < 3; i += 1) _riser[i] += root[i];
+    origin.eciToRenderPos(_position, _riser);
+    canopy.position.set(_position[0], _position[1], _position[2]);
+    // Trail opposite the airflow (velocity relative to the co-rotating atmosphere).
+    const spin = earthAngularVelocity(new Float64Array(3))[2];
+    const vx = body.v[0] + spin * body.r[1];
+    const vy = body.v[1] - spin * body.r[0];
+    const vz = body.v[2];
+    const speed = Math.hypot(vx, vy, vz);
+    const up = speed > 1e-6 ? [-vx / speed, -vy / speed, -vz / speed] : [body.r[0], body.r[1], body.r[2]];
+    const n = Math.hypot(up[0], up[1], up[2]);
+    const w = 1 + up[2] / n;
+    // Shortest arc from +Z to the canopy direction.
+    if (w > 1e-9) quat.normalize(_canopyQ, [w, -up[1] / n, up[0] / n, 0]);
+    else _canopyQ.set([0, 1, 0, 0]);
+    origin.eciQuatToRenderQuat(_quaternion, _canopyQ);
+    canopy.quaternion.set(_quaternion[0], _quaternion[1], _quaternion[2], _quaternion[3]);
+    const open = 0.15 + 0.85 * fraction;
+    canopy.scale.set(open, open, 0.4 + 0.6 * fraction);
+  }
 
   function sharedTexturesFor(detail, textureSize) {
     const key = `${detail}|${textureSize}`;
@@ -1254,6 +1344,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
       rig.group.position.set(_position[0], _position[1], _position[2]);
       origin.eciQuatToRenderQuat(_quaternion, body.q);
       rig.group.quaternion.set(_quaternion[0], _quaternion[1], _quaternion[2], _quaternion[3]);
+      syncCanopy(body, session, origin, _root);
 
       const controller = session?.hardware?.get ? session.hardware.get(body.id) : null;
       const legDeployFraction = controller ? controller.legDeployFraction(body) : 0;
@@ -1274,6 +1365,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
         record.rig.dispose();
         group.remove(record.rig.group);
         tracked.delete(bodyId);
+        removeCanopy(bodyId);
         disposals += 1;
       }
     }
@@ -1314,6 +1406,7 @@ export function createVehicleMeshManager({ THREE, scene, segments = 24, wirefram
       disposals += 1;
     }
     tracked.clear();
+    for (const bodyId of [...canopies.keys()]) removeCanopy(bodyId);
     for (const assets of textureCache.values()) {
       for (const asset of assets) asset?.dispose?.();
     }
