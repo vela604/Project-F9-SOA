@@ -106,6 +106,8 @@ export function createAscentRig({ built, site, theta0 = 0, bus = null, j2 = true
   setPadHold(sim, body, { site, enu, anchor: 'root' });
 
   const session = createFlightSession(sim, { bodyId: body.id, feed, ...(bus ? { bus } : {}) });
+  // Same binding as scenarios.js: stowed grid fins and legs are drag-scaled by the live actuators.
+  sim.config.aero = session.createAeroBinding();
 
   const s1EngineIds = [];
   for (const part of built.assembly.nodes.values()) {

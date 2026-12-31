@@ -264,8 +264,8 @@ export const PARACHUTE = Object.freeze({
   maxDeployDynamicPressurePa: 15000,
   inflateS: 3.75,
   collapseS: 1.5,
-  diameterM: 25,
-  dragCoefficient: 1.4,         // referenced to the inflated 25 m disc
+  diameterM: 17,                // ~5.6 m/s at sea level under one 618 kg half
+  dragCoefficient: 1.4,         // referenced to the inflated disc
   riserAboveComM: 4,            // riser confluence on the body +Z axis above the COM
   visualLineLengthM: 30,
 });

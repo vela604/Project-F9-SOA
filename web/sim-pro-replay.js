@@ -121,6 +121,7 @@ export function createReplayRecorder({ intervalS = REPLAY_INTERVAL_S, maxSeconds
       assembly,
       engines,
       contact: session.contactStatus?.(body.id) ?? null,
+      chute: session.chuteState?.(body.id) ?? null,
       legsDeploy: hardware?.legDeployFraction?.(body) ?? 0,
       finDeploy: hardware?.finDeployFraction?.(body) ?? null,
       finDeflections: session.finDeflections?.({ body }) ?? {},
@@ -219,6 +220,10 @@ export function createReplayRecorder({ intervalS = REPLAY_INTERVAL_S, maxSeconds
       q: slerpQuat(a.q, b.q, alpha),
       w: lerpArray(a.w, b.w, alpha),
       comRoot: lerpArray(a.comRoot, b.comRoot, alpha),
+      // Canopy inflation: blend from stowed (or to collapsed) so it opens smoothly in replay.
+      chute: a.chute || b.chute
+        ? { ...(b.chute ?? a.chute), fraction: lerp(a.chute?.fraction ?? 0, b.chute?.fraction ?? 0, alpha) }
+        : null,
       mass: lerp(a.mass, b.mass, alpha),
       legsDeploy: lerp(a.legsDeploy, b.legsDeploy, alpha),
       finDeploy: a.finDeploy === null ? null : lerp(a.finDeploy, b.finDeploy ?? a.finDeploy, alpha),
@@ -263,6 +268,7 @@ export function createReplayRecorder({ intervalS = REPLAY_INTERVAL_S, maxSeconds
       },
       ambientPressureFor: (partId) => engines.get(partId)?.ambientPressurePa ?? 0,
       contactStatus: (bodyId) => bodies.get(bodyId)?.contact ?? null,
+      chuteState: (bodyId) => bodies.get(bodyId)?.chute ?? null,
       finDeflections: (context) => bodies.get(context?.body?.id ?? activeId)?.finDeflections ?? {},
     };
   }

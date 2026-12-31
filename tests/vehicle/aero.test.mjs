@@ -281,11 +281,11 @@ test('deflection keys: unknown and non-finite are rejected; planar deflection ch
 
 test('evidence gaps and domain: flagged and summarised by default, refused on request', () => {
   const a = rootWith([plate('p'), cylinderSurface({ id: 'c', radius: 1, length: 3 })]);
-  const sub = flow([510, 0, 0]); // Mach 1.5: inside the plate's gap, below the cylinder's hypersonic-only evidence
+  const sub = flow([510, 0, 0]); // Mach 1.5: inside the plate's gap, inside the cylinder's continuum set
   const r = computeVehicleAero(a, sub);
   assert.deepEqual(r.validity.bridged, ['core/p']);
-  assert.deepEqual(r.validity.outOfDomain, ['core/c']);
-  assert.equal(r.validity.allInDomain, false);
+  assert.deepEqual(r.validity.outOfDomain, []);
+  assert.equal(r.validity.allInDomain, true);
   assert.equal(r.validity.allWithinEvidence, false);
   const plateRec = r.surfaces.find((s) => s.surfaceId === 'p');
   assert.equal(plateRec.bridged, true);
@@ -293,10 +293,9 @@ test('evidence gaps and domain: flagged and summarised by default, refused on re
   assert.equal(plateRec.withinEvidence, false);
   assert.ok(plateRec.flags.includes('mach:bridged-gap'));
   const cylRec = r.surfaces.find((s) => s.surfaceId === 'c');
-  assert.equal(cylRec.inDomain, false);
-  assert.ok(cylRec.flags.includes('mach:below-domain'));
+  assert.equal(cylRec.inDomain, true);
   rejects(() => computeVehicleAero(a, sub, { gapPolicy: 'refuse' }), 'mach_gap');
-  rejects(() => computeVehicleAero(a, sub, { domainPolicy: 'refuse' }), 'out_of_domain');
+  rejects(() => computeVehicleAero(a, flow([SOS * 40, 0, 0]), { domainPolicy: 'refuse' }), 'out_of_domain');
   // a bridged-only vehicle is inDomain but not within evidence
   const only = computeVehicleAero(rootWith(plate('p')), sub);
   assert.equal(only.validity.allInDomain, true);
@@ -329,14 +328,16 @@ test('central axis: parallel forces have a line of action and no residual couple
 
 test('central axis: skew forces leave a residual couple that the point CP cannot absorb', () => {
   const r = computeVehicleAero(skewPair(), flow([SPEED * H, SPEED * H, 0]));
-  closeArr(r.force, [-F0, -F0, 0], 1e-9);
-  // M = r_a x F_a + r_b x F_b = (2.5 F0, -0.5 F0, 0)
-  closeArr(r.moment, [2.5 * F0, -0.5 * F0, 0], 1e-9);
+  // each plate sees the flow 45 deg off its plane: only the in-plane half of q loads it
+  const F1 = F0 / 2;
+  closeArr(r.force, [-F1, -F1, 0], 1e-9);
+  // M = r_a x F_a + r_b x F_b = (2.5 F1, -0.5 F1, 0)
+  closeArr(r.moment, [2.5 * F1, -0.5 * F1, 0], 1e-9);
   const cp = r.centerOfPressure;
   closeArr(cp.point, [0, 0, 1.5], 1e-9);
   closeArr(cp.direction, [-H, -H, 0], 1e-12);
-  // residual couple = (F.M) F / |F|^2 = (F0, F0, 0)
-  closeArr(cp.residualCouple, [F0, F0, 0], 1e-9);
+  // residual couple = (F.M) F / |F|^2 = (F1, F1, 0)
+  closeArr(cp.residualCouple, [F1, F1, 0], 1e-9);
   // consistency: M = point x F + residual couple
   const p = cp.point;
   const F = r.force;

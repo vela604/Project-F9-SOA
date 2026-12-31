@@ -331,7 +331,7 @@ test('feed: engines are served by priority DESC then id ASC, not by insertion or
   const mdot = merlinMdot();
   const fuelNeed = (mdot * dt) / (1 + ratio);
   feed.setTankMasses('tf', { fuelMass: 1.5 * fuelNeed });
-  feed.setTankMasses('to', { oxidizerMass: 100 * fuelNeed * ratio });
+  feed.setTankMasses('to', { oxidizerMass: 90 * fuelNeed * ratio });
   const r = feed.tick(dt, { 'a-low': running(1), 'z-high': running(1) });
   assert.deepEqual(r.allocations.map((x) => x.engineId), ['z-high', 'a-low']);
   assert.equal(r.allocations[0].status, 'ok');
@@ -340,7 +340,7 @@ test('feed: engines are served by priority DESC then id ASC, not by insertion or
   // equal priority: id ASC
   const f2 = createFeedSystem();
   f2.addTank({ id: 'tf', tank: makeTank('t.f', FUEL_ONLY), domain: 'core', fuelMass: 1.5 * fuelNeed });
-  f2.addTank({ id: 'to', tank: makeTank('t.o', OX_ONLY), domain: 'core', oxidizerMass: 100 * fuelNeed * ratio });
+  f2.addTank({ id: 'to', tank: makeTank('t.o', OX_ONLY), domain: 'core', oxidizerMass: 90 * fuelNeed * ratio });
   for (const id of ['m', 'b']) {
     f2.addEngine({ id, engine: 'merlin-1d', domain: 'core', ...RP1_REF });
     f2.addRoute({ tankId: 'tf', engineId: id, component: 'fuel' });

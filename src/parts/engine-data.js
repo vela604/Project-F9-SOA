@@ -91,7 +91,7 @@ const merlinMdot = derived(toSI(merlinFvacLit) / toSI(merlinVe), 'kg/s', {
   condition: '100 % throttle',
   source: URL_JKSPE_2024,
   derivation: { formula: 'mdot_max = F_vac / Ve_vac', inputs: ['literature F_vac 932 kN', 'derived Ve_vac'] },
-  note: 'With Ae_eff above, sea-level thrust is 845 kN and sea-level Isp 282 s by construction.',
+  note: 'With Ae_eff above, sea-level thrust is 845 kN by construction and sea-level Isp is 282 s to rounding.',
 });
 const merlinBlock5ThrottleMin = literature(0.39, '-', {
   confidence: 'medium',
@@ -194,7 +194,7 @@ const MERLIN_1D = {
       expected: literature(282, 's', { confidence: 'medium', condition: 'sea level, historical Merlin 1D++', source: URL_JKSPE_2024 }),
       toleranceRel: 0.01,
       independent: false,
-      note: 'Matches by construction: F_vac was chosen so that F_vac/F_sl = 311/282.',
+      note: 'Matches by construction to rounding (0.01 %): F_vac = 932 kN is 845 * 311 / 282 = 931.9 kN rounded.',
     },
   ],
   validationLimits: [

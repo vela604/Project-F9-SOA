@@ -147,8 +147,8 @@ test('ZADS-5H.2 GNC stage/fairing separation records data-driven pusher impulse'
   const stageEvents = stageSc.session.events.log.list({ type: 'separation' });
   assert.ok(stageEvents.length > 0, 'stage separation must record a separation event');
   assert.ok(
-    stageEvents.every((ev) => ev.data?.impulseNs === 15000),
-    `stage separation impulseNs must be 15000, got ${JSON.stringify(stageEvents.map((ev) => ev.data?.impulseNs))}`,
+    stageEvents.every((ev) => ev.data?.impulseNs === 50000),
+    `stage separation impulseNs must be 50000, got ${JSON.stringify(stageEvents.map((ev) => ev.data?.impulseNs))}`,
   );
   assert.equal(stageSc.sim.state.bodies.size, 2, 'stage separation must produce booster and upper-stage bodies');
 

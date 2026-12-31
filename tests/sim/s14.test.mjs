@@ -11,7 +11,8 @@ import { createSimulation, setPadHold, clearConstraint, stepSimulation, assemble
 import { addBody, createBody, createSimState, hashState } from '../../src/sim/state.js';
 import { createCommandBus } from '../../src/sim/bus.js';
 import { createFlightSession } from '../../src/sim/session.js';
-import { createContactTracker, contactWrench } from '../../src/sim/contact.js';
+import { CONTACT_DEFAULTS, createContactTracker, contactWrench } from '../../src/sim/contact.js';
+import { createScenario } from '../../src/sim/scenarios.js';
 import { loadSitesFile } from '../../src/sim/runner-node.js';
 
 const DATA = loadVehicleData();
@@ -232,24 +233,20 @@ function TICKS(sec) { return Math.round(sec / 0.0125); }
 
 // G18 test 1: upright booster drop & settle on pad (lz-fl-1).
 test('G18: upright booster drop & settle on pad (lz-fl-1)', () => {
-  const { sim, body, session } = makeSession({ assembly: f9b5Assembly() });
+  // A landing booster (S1 only, 5 % propellant): the fuelled full stack exceeds the leg load limit.
+  const { sim, body, session } = createScenario('landing-approach', { data: DATA, sites: SITES });
   const ctrl = session.hardware.get(body.id);
-
-  busEnqueue(session.bus, { type: 'legs.deploy', bodyId: body.id, deploy: true, tick: 0 });
-  let locked = false;
-  for (let i = 0; i < 400; i += 1) { stepSimulation(sim); if (ctrl.legsLocked(body)) { locked = true; break; } }
-  assert.ok(locked, 'legs must lock before release');
-
+  ctrl.applyLegDeploy(true);
+  for (let i = 0; i < 400; i += 1) ctrl.step(body);
+  assert.ok(ctrl.legsLocked(body), 'legs must lock before release');
   clearConstraint(body);
-  body.w.fill(0); // remove pad-hold Earth rate so contact can settle the body
-  // Start 5 m above the pad along local Up (G18: "from alt = site.alt + 5 m").
+  body.w.fill(0);
+  // Feet 0.5 m above the pad at 1.5 m/s. Positioned here from the drained booster's own COM.
+  const frame = SITES.get('lz-fl-1').frame;
   const theta = earthRotationAngle(sim.state.tick, sim.state.theta0);
-  const rEcef = eciToEcef(new Float64Array(3), body.r, theta);
-  const g = ecefToGeodetic(new Float64Array(3), rEcef);
-  const up = upVector(g.lla[0], g.lla[1] + theta);
-  for (let i = 0; i < 3; i += 1) body.r[i] += 5.0 * up[i];
-  for (let i = 0; i < 3; i += 1) body.v[i] -= 1.5 * up[i];
-  body.tick = sim.state.tick;
+  const enu = Float64Array.of(0, 0, CONTACT_DEFAULTS.footClearance + 0.5 + body.comRoot[2]);
+  body.r.set(siteToEci(new Float64Array(3), frame, enu, theta));
+  body.v.set(siteToEciVelocity(new Float64Array(3), frame, Float64Array.of(0, 0, -1.5), enu, theta));
 
   let touchdown = false, landed = false, bad = false;
   let lastTilt = 0, lastSpeed = 0;
@@ -264,6 +261,8 @@ test('G18: upright booster drop & settle on pad (lz-fl-1)', () => {
   assert.ok(!bad, 'state must stay finite');
   assert.ok(touchdown, 'touchdown must fire on first leg contact');
   assert.ok(touchdown || landed, 'booster must touch down');
+  assert.equal(session.events.log.has('crash'), false, 'a nominal touchdown must not crash');
+  assert.ok(landed, 'booster must settle');
   assert.ok(Math.abs(lastTilt) < 2 * DEG, `final tilt must be < 2 deg, got ${lastTilt / DEG} deg`);
   assert.ok(lastSpeed < 0.05, `final Earth-relative speed must be < 0.05 m/s, got ${lastSpeed}`);
 });

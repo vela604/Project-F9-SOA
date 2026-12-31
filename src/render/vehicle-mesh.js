@@ -1189,7 +1189,9 @@ function buildCanopy(THREE) {
     line.position.set((rimRadius / 2) * Math.cos(phi), (rimRadius / 2) * Math.sin(phi), rise / 2);
     // Cylinder axis is +Y: tip it onto +Z, then lean it out toward the rim point.
     line.rotation.order = 'ZYX';
-    line.rotation.set(HALF_TURN / 2, Math.atan2(rimRadius, rise), phi);
+    line.rotation.x = HALF_TURN / 2;
+    line.rotation.y = Math.atan2(rimRadius, rise);
+    line.rotation.z = phi;
     canopy.add(line);
   }
   canopy.userData.dispose = () => {

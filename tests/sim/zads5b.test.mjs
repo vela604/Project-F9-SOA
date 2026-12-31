@@ -155,8 +155,10 @@ test('ZADS-5B.2 S1/S2 dry mass targets, legs, exact FH and liftoff/landing TWRs'
     ambientPressurePa: 101325,
   }).thrustN;
   const landingTwr = minThrustN / ((22200 + 6700) * G0);
-  assert.ok(landingTwr >= 1.55 && landingTwr <= 1.85,
-    `landing booster 1-engine min-throttle TWR must be in 1.55-1.85, got ${landingTwr}`);
+  // 39 % of mass flow at sea level is ~276 kN: just under the weight of a 28.9 t landing booster.
+  assert.equal(s1Engines[0].throttleMin, 0.39);
+  assert.ok(landingTwr >= 0.9 && landingTwr <= 1.1,
+    `landing booster 1-engine min-throttle TWR must be in 0.9-1.1, got ${landingTwr}`);
 });
 
 // ---------------------------------------------------------------------------------------------

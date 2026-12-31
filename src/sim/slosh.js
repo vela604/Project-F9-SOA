@@ -52,7 +52,8 @@ export function baffleDamping({ baffles, tankHeightM, liquidHeightM, radiusM, am
 }
 
 /** Exact step of x'' + 2 z w x' + w^2 x = u over dt; returns [x, v]. */
-function stepOscillator(x, v, omega, zeta, u, dt) {
+function stepOscillator(x, v, omega, zetaIn, u, dt) {
+  const zeta = Math.min(zetaIn, 0.999); // the underdamped solution needs zeta < 1
   const eq = u / (omega * omega);
   const y = x - eq;
   const wd = omega * Math.sqrt(1 - zeta * zeta);

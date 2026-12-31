@@ -227,8 +227,10 @@ test('starter factories: invalid dimensions are rejected, valid ones carry prove
   assert.match(grid.conditions.note, /not (modelled|grid-fin)|Used as a generic analogue/);
   assert.equal(all[5].sets[0].CN.provenance.anchors[0].evidence, 'direct');
   assert.equal(all[5].sets[0].CN.provenance.anchors[0].value, 1.28);
-  assert.equal(all[0].sets.length, 1, 'slender bodies only have the hypersonic regime: nothing is invented below Mach 5');
-  assert.deepEqual([...all[0].sets[0].machRange], [NEWTONIAN_MACH_AXIS[0], NEWTONIAN_MACH_AXIS[NEWTONIAN_MACH_AXIS.length - 1]]);
+  assert.deepEqual(all[0].sets.map((s) => s.id), ['continuum-correlation', all[0].sets[1].id], 'slender bodies carry the Mach 0-5 correlation plus Newtonian');
+  assert.equal(all[0].sets.length, 2);
+  assert.deepEqual([...all[0].sets[0].machRange], [0, NEWTONIAN_MACH_AXIS[0]]);
+  assert.deepEqual([...all[0].sets[1].machRange], [NEWTONIAN_MACH_AXIS[0], NEWTONIAN_MACH_AXIS[NEWTONIAN_MACH_AXIS.length - 1]]);
   assert.equal(all[2].heating, null, 'no tip radius, no stagnation heating');
   assert.equal(noseSurface({ id: 'n', radius: 1, length: 3, tipRadius: 0.05 }).heating.effectiveNoseRadius, 0.05);
   assert.equal(all[8].referenceAreas.normal, 1.5 * 0.3);
@@ -367,9 +369,11 @@ test('Mach regimes: in-domain, below/above flags, gap bridging flagged, refuse p
   near(above.CN, surfaceLoad(p, { flowDirLocal: u, mach: 25 }).CN, 1e-12, 'clamped to the last node');
   const cyl = cylinderSurface({ id: 'c', radius: 1, length: 3 });
   const sub = surfaceLoad(cyl, { flowDirLocal: u, mach: 0.5 });
-  assert.ok(sub.flags.includes('mach:below-domain'), 'a hypersonic-only body queried subsonic is flagged out of evidence');
-  assert.equal(sub.inDomain, false);
-  rejects(() => surfaceLoad(cyl, { flowDirLocal: u, mach: 0.5, domainPolicy: 'refuse' }), 'out_of_domain');
+  assert.equal(sub.inDomain, true, 'the continuum set covers subsonic flow');
+  const over = surfaceLoad(cyl, { flowDirLocal: u, mach: 40 });
+  assert.ok(over.flags.includes('mach:above-domain'));
+  assert.equal(over.inDomain, false);
+  rejects(() => surfaceLoad(cyl, { flowDirLocal: u, mach: 40, domainPolicy: 'refuse' }), 'out_of_domain');
   rejects(() => surfaceLoad(p, { flowDirLocal: u, mach: 1.5, gapPolicy: 'refuse' }), 'mach_gap');
   rejects(() => surfaceLoad(p, { flowDirLocal: u, mach: 1.5, gapPolicy: 'smooth' }), 'bad_input');
   rejects(() => surfaceLoad(p, { flowDirLocal: u, mach: 1.5, domainPolicy: 'extrapolate' }), 'bad_input');
@@ -410,7 +414,10 @@ test('machContinuityReport exposes gaps and real discontinuities instead of hidi
   assert.equal(rep.length, 1);
   assert.equal(rep[0].kind, 'gap');
   assert.deepEqual([rep[0].machFrom, rep[0].machTo], [0.3, 5]);
-  assert.equal(machContinuityReport(cylinderSurface({ id: 'c', radius: 1, length: 3 })).length, 0);
+  const joined = machContinuityReport(cylinderSurface({ id: 'c', radius: 1, length: 3 }));
+  assert.equal(joined.length, 1, 'continuum and Newtonian sets touch once');
+  assert.equal(joined[0].kind, 'touching');
+  assert.ok(joined[0].maxJump.CN < 1e-9 && joined[0].maxJump.CA < 1e-9, `Mach 5 join must be continuous ${JSON.stringify(joined[0].maxJump)}`);
 
   const matched = planarFixture([set('a', 1, 2, 0.7), set('b', 2, 3, 0.7)]);
   const m = machContinuityReport(matched)[0];
@@ -622,15 +629,15 @@ test('Mach round-off at an evidence edge is snapped; a real excursion and touchi
   const cyl = cylinderSurface({ id: 'c', radius: 1, length: 3 });
   const u = [1, 0, 0];
   const justBelow = surfaceLoad(cyl, { flowDirLocal: u, mach: 5 - 1e-13 });
-  assert.equal(justBelow.inDomain, true, 'round-off below Mach 5 is not an excursion');
+  assert.equal(justBelow.inDomain, true);
   assert.deepEqual(justBelow.flags, []);
   near(justBelow.CN, surfaceLoad(cyl, { flowDirLocal: u, mach: 5 }).CN, 1e-12);
   const justAbove = surfaceLoad(cyl, { flowDirLocal: u, mach: 25 + 1e-12 });
   assert.equal(justAbove.inDomain, true);
-  const real = surfaceLoad(cyl, { flowDirLocal: u, mach: 4.99 });
-  assert.ok(real.flags.includes('mach:below-domain'), 'a genuine excursion is still flagged');
+  const real = surfaceLoad(cyl, { flowDirLocal: u, mach: 25.01 });
+  assert.ok(real.flags.includes('mach:above-domain'), 'a genuine excursion is still flagged');
   assert.equal(real.inDomain, false);
-  rejects(() => surfaceLoad(cyl, { flowDirLocal: u, mach: 4.99, domainPolicy: 'refuse' }), 'out_of_domain');
+  rejects(() => surfaceLoad(cyl, { flowDirLocal: u, mach: 25.01, domainPolicy: 'refuse' }), 'out_of_domain');
   // plate: the gap edges 0.3 and 5 snap too, so round-off there is neither bridged nor refused
   const p = plateSurface({ id: 'p', area: 2, chord: 1 });
   for (const m of [0.3 + 1e-12, 5 - 1e-12]) {

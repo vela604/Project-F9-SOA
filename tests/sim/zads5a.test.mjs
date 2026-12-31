@@ -15,7 +15,7 @@ import {
 } from '../../src/frames/frames.js';
 import { createSitesRegistry } from '../../src/world/sites.js';
 import { loadSitesFile } from '../../src/sim/runner-node.js';
-import {
+import { CONTACT_DEFAULTS,
   querySurface,
 } from '../../src/sim/contact.js';
 import { createSceneryManager } from '../../src/render/scenery.js';
@@ -71,7 +71,7 @@ function landingSession(siteId, { lowIzz = false } = {}) {
   const deckAlt = site.type === 'droneship' ? site.contactAltM : 0;
   // `altitudeM` is the structural root (aft skirt plane) altitude, so add the COM offset.
   // Start just clear of the deck so the gentle -1.5 m/s touchdown stays below the crash gates.
-  const enu = Float64Array.of(0, 0, deckAlt + 0.2 + body.comRoot[2]);
+  const enu = Float64Array.of(0, 0, deckAlt + CONTACT_DEFAULTS.footClearance + 0.2 + body.comRoot[2]);
   body.r.set(siteToEci(new Float64Array(3), frame, enu, theta));
   body.v.set(siteToEciVelocity(new Float64Array(3), frame, Float64Array.of(0, 0, -1.5), enu, theta));
   body.q.set(uprightQuat(frame, theta));

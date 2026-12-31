@@ -18,10 +18,10 @@ test('engines: every datasheet-anchored THRUST reference is within its tolerance
   assert.ok(checked >= 4);
 });
 
-test('engines: Merlin 1D sea-level thrust is an independent check within 1 % of 845 kN', () => {
+test('engines: Merlin 1D sea-level thrust is the 845 kN calibration anchor', () => {
   const row = evaluateReferences('merlin-1d').find((r) => r.id === 'sl-thrust-spacex');
-  assert.equal(row.independent, true);
-  assert.ok(Math.abs(row.relError) <= 0.01);
+  assert.equal(row.independent, false);
+  assert.ok(Math.abs(row.relError) < 1e-9);
 });
 
 test('engines: thrust is mdot*Ve - Pa*Ae and never negative', () => {
@@ -78,7 +78,8 @@ test('engines: reference rows - by-construction anchors are labelled, only indep
     for (const row of evaluateReferences(id)) {
       if (!row.independent) {
         // an input anchor matches by construction: it must say so and must not be the only evidence
-        assert.ok(Math.abs(row.relError) < 1e-9, `${id}/${row.id}: non-independent anchor should match exactly`);
+        // 2e-4 allows for F_vac being the rounded 932 kN (845 * 311 / 282 = 931.9)
+        assert.ok(Math.abs(row.relError) < 2e-4, `${id}/${row.id}: non-independent anchor should match exactly`);
       } else if (row.quantity === 'thrust') {
         assert.ok(row.withinTolerance || row.knownDiscrepancy, `${id}/${row.id} independent thrust reference fails (${row.relError})`);
         if (row.withinTolerance) independentPass += 1;
@@ -86,13 +87,16 @@ test('engines: reference rows - by-construction anchors are labelled, only indep
       if (!row.withinTolerance) assert.ok(row.knownDiscrepancy, `${id}/${row.id} out of tolerance must be a declared known discrepancy`);
     }
   }
-  assert.ok(independentPass >= 1);
+  // The 845 kN calibration consumed the only independent thrust row: the record must say so.
+  assert.equal(independentPass, 0);
+  assert.ok(getEngine('merlin-1d').validationLimits.some((t) => /none of them is an independent validation/.test(t)));
 });
 
-test('engines: Merlin 1D sea-level Isp discrepancy is reported, not forced to pass', () => {
+test('engines: Merlin 1D sea-level Isp is a labelled calibration anchor, not independent validation', () => {
   const row = evaluateReferences('merlin-1d').find((r) => r.id === 'sl-isp-literature');
-  assert.equal(row.withinTolerance, false);
-  assert.equal(row.knownDiscrepancy, true);
+  assert.equal(row.independent, false);
+  assert.equal(row.withinTolerance, true);
+  assert.ok(!row.knownDiscrepancy);
 });
 
 /* ───────────── Raptor 3: current V3 vs historical ───────────── */

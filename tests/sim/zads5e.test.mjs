@@ -36,7 +36,7 @@ import {
   restoreSnapshot,
   serializeSnapshot,
 } from '../../src/sim/snapshot.js';
-import { solveContactPgs } from '../../src/sim/contact.js';
+import { CONTACT_DEFAULTS, solveContactPgs } from '../../src/sim/contact.js';
 import {
   TIER_B_PROVENANCE,
   createF9BoosterTierBAero,
@@ -285,7 +285,7 @@ function createPgsRig({ siteId = 'droneship-atlantic', tiltDeg = 0, penetrationM
   }
 
   const up = quat.rotate(new Float64Array(3), qRel, Float64Array.of(0, 0, 1));
-  const footClearance = 1.5;
+  const footClearance = CONTACT_DEFAULTS.footClearance;
   const rootEnu = [
     up[0] * (footClearance - penetrationM),
     up[1] * (footClearance - penetrationM),
@@ -305,14 +305,21 @@ test('ZADS-5E.2 PGS holds a 3 deg tilted deck with zero creep and crushes high-e
   // 60 s rest on a 3 deg tilted ASDS deck: stick anchors and implicit PGS keep zero creep.
   const tiltRig = createPgsRig({ tiltDeg: 3 });
   const startCom = eciToSite(new Float64Array(3), tiltRig.site.frame, tiltRig.body.r, tiltRig.theta);
-  for (let i = 0; i < 4800; i += 1) stepSimulation(tiltRig.sim);
+  // PGS shares load over four legs non-uniquely, so one foot can read unloaded on a single tick:
+  // sample the last second, and require every strut to stay compressed.
+  let maxFeet = 0;
+  for (let i = 0; i < 4800; i += 1) {
+    stepSimulation(tiltRig.sim);
+    if (i >= 4720) maxFeet = Math.max(maxFeet, tiltRig.session.contactSummary(tiltRig.body.id).legsInContact);
+  }
   const endTheta = earthRotationAngle(tiltRig.sim.state.tick, tiltRig.sim.state.theta0);
   const endCom = eciToSite(new Float64Array(3), tiltRig.site.frame, tiltRig.body.r, endTheta);
   const drift = Math.hypot(endCom[0] - startCom[0], endCom[1] - startCom[1], endCom[2] - startCom[2]);
   assert.ok(drift < 0.05, `3 deg tilted-deck creep must stay below 0.05 m, got ${drift}`);
   const summary = tiltRig.session.contactSummary(tiltRig.body.id);
   assert.ok(summary, 'PGS summary must be stored by the session');
-  assert.equal(summary.legsInContact, 4, 'all four feet stay in contact');
+  assert.equal(maxFeet, 4, 'all four feet stay in contact');
+  assert.ok(summary.legStruts.every((strut) => strut.strokeM > 0), 'every leg strut carries load');
   assert.ok(summary.motion.rateRadS < 0.02, `settled rate must be < 0.02 rad/s, got ${summary.motion.rateRadS}`);
   assert.ok(summary.motion.speedMps < 0.05, `settled speed must be < 0.05 m/s, got ${summary.motion.speedMps}`);
   assert.equal(summary.legStruts.every((strut) => strut.plasticSetM === 0), true, 'resting legs stay elastic');
@@ -725,8 +732,8 @@ test('ZADS-5E.5 GNC boundary, pad 1g IMU, frozen observations, multi-body isolat
   const landTheta = earthRotationAngle(land.sim.state.tick, land.sim.state.theta0);
   const landObs = buildObservation(land.session, land.body.id, { targetSiteId: 'lz-fl-1' });
   assert.equal(landObs.altimeter.legsDeployed, true);
-  assert.equal(landObs.altimeter.footClearanceM, 1.5);
-  const lowLocal = Float64Array.of(-land.body.comRoot[0], -land.body.comRoot[1], -1.5 - land.body.comRoot[2]);
+  assert.equal(landObs.altimeter.footClearanceM, CONTACT_DEFAULTS.footClearance);
+  const lowLocal = Float64Array.of(-land.body.comRoot[0], -land.body.comRoot[1], -CONTACT_DEFAULTS.footClearance - land.body.comRoot[2]);
   const lowOffsetEci = quat.rotate(new Float64Array(3), land.body.q, lowLocal);
   const lowEci = Float64Array.of(land.body.r[0] + lowOffsetEci[0], land.body.r[1] + lowOffsetEci[1], land.body.r[2] + lowOffsetEci[2]);
   const lowEcef = eciToEcef(new Float64Array(3), lowEci, landTheta);
@@ -798,8 +805,8 @@ test('ZADS-5E.5 GNC boundary, pad 1g IMU, frozen observations, multi-body isolat
   }
   assert.equal(descriptor.legs.attachRadius, 1.83);
   assert.equal(descriptor.legs.legLength, 7.5);
-  assert.equal(descriptor.legs.deployedTilt, 0.9);
-  assert.equal(descriptor.legs.footClearance, 1.5);
+  assert.equal(descriptor.legs.deployedTilt, 1.16);
+  assert.equal(descriptor.legs.footClearance, CONTACT_DEFAULTS.footClearance);
 
   // Sensor models: deterministic seeded noise; ideal mode only labels nav.source.
   const prngA = createPrng(42);
