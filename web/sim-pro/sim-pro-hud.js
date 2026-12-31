@@ -268,6 +268,58 @@ export function drawHud(canvas, d) {
         c.textAlign = 'left'; text(label, x, y, size, '#b9c4dc', SANS, cw * 0.5);
         c.textAlign = 'right'; text(value, x + cw - 8, y, size, '#fff', MONO, cw * 0.46);
       });
-    }
-  }
-}
+      }
+      }
+
+      // Compact 2-section Nature Wind card: Altitude Range (top) + Live Current Wind (bottom).
+      // Guidance estimate deltas (+/-x) will append beside Nature telemetry once GNC is added.
+      if (d.wind && !tiny) {
+        const w = d.wind;
+        const cardW = Math.min(204, W - 16);
+        const cardH = 74;
+        const firstY = top + (hasHeading ? 36 : 8);
+        const leftX = side ? 4 * r + 36 : 8;
+        let boxY = firstY;
+        if (d.more.length && !(side && W < 800)) {
+          const room = side ? H - firstY - 8 : gy - r - 10 - firstY;
+          const cols = d.more.length * 18 + 10 <= room && W >= 420 ? 1 : 2;
+          const stp = cols === 1 ? 18 : 15;
+          const rws = Math.min(Math.ceil(d.more.length / cols), Math.floor((room - 10) / stp));
+          if (rws > 0) boxY = firstY + rws * stp + 14;
+        }
+        const maxBottom = side ? H - 46 : gy - r - 10;
+        if (boxY + cardH <= maxBottom && cardW >= 156) {
+          const [altV, altU] = formatAltitude(w.altitudeM);
+          c.fillStyle = 'rgba(10,16,32,.52)';
+          c.beginPath(); c.roundRect(leftX, boxY, cardW, cardH, 8); c.fill();
+          c.strokeStyle = 'rgba(255,255,255,.12)'; c.lineWidth = 1; c.stroke();
+
+          // Top section: Nature wind speed range at current altitude
+          c.textAlign = 'left';
+          text('WIND RANGE (' + altV + ' ' + altU + ')', leftX + 8, boxY + 14, 9, '#9db8ff', SANS, cardW - 16);
+          const rangeTxt = w.mode === 'none'
+            ? 'Off (0.0 m/s)'
+            : (w.mode === 'stochastic'
+              ? w.minSpeedMps.toFixed(1) + '–' + w.maxSpeedMps.toFixed(1) + ' m/s'
+              : w.minSpeedMps.toFixed(1) + ' m/s (' + w.mode + ')');
+          text('Range', leftX + 8, boxY + 29, 10, '#b9c4dc', SANS, 52);
+          c.textAlign = 'right';
+          text(rangeTxt, leftX + cardW - 8, boxY + 29, 10, '#fff', MONO, cardW - 64);
+
+          // Divider between Range and Current
+          c.fillStyle = 'rgba(255,255,255,.14)';
+          c.fillRect(leftX + 8, boxY + 36, cardW - 16, 1);
+
+          // Bottom section: Nature current live wind speed & direction
+          c.textAlign = 'left';
+          text('WIND CURRENT', leftX + 8, boxY + 49, 9, '#f0b45a', SANS, cardW - 16);
+          text('Actual', leftX + 8, boxY + 64, 10, '#b9c4dc', SANS, 52);
+          c.textAlign = 'right';
+          const actualTxt = w.currentSpeedMps < 0.05
+            ? 'Calm (0.0 m/s)'
+            : w.currentSpeedMps.toFixed(1) + ' m/s · ' + Math.round(w.currentFromDeg) + '° ' + w.currentCompass;
+          text(actualTxt, leftX + cardW - 8, boxY + 64, 10, '#fff', MONO, cardW - 64);
+          c.textAlign = 'center';
+        }
+      }
+      }

@@ -5,6 +5,7 @@ import { createSitesRegistry } from '../../src/world/sites.js';
 import { loadSitesData } from '../../src/world/sites-store.js';
 import { loadViewpointsData } from '../../src/world/viewpoints-store.js';
 import { createEphemeris, julianDate } from '../../src/world/ephemeris.js';
+import { windAt, windBearingFromDeg, windCompassLabel, windForecastAt } from '../../src/world/wind.js';
 import { createRenderEngine } from '../../src/render/scene.js';
 import { createMissionController } from '../../src/ui/controller.js';
 import { createNoopGnc } from '../../src/gnc/noop.js';
@@ -399,10 +400,16 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
     hourCycle.paint();
   });
   let quality = engine.quality?.preset ?? 'medium';
-  const qualityCycle = cycle(displayPanel, 'Quality', QUALITY_ORDER.map((q) => [q, `${q[0].toUpperCase()}${q.slice(1)} quality`]), () => quality, (v) => {
+  const qualityCycle = cycle(displayPanel, 'Quality', QUALITY_ORDER.map((q) => [q, q[0].toUpperCase() + q.slice(1) + ' quality']), () => quality, (v) => {
     quality = v;
     applyQuality();
     qualityCycle.paint();
+  });
+  let windPreset = controller.sim.config.wind?.mode ?? 'none';
+  const windCycle = cycle(displayPanel, 'Wind', [['none', 'Wind: Off'], ['stochastic', 'Wind: Stochastic'], ['profile', 'Wind: Profile'], ['steady', 'Wind: Steady 15 m/s']], () => windPreset, (v) => {
+    windPreset = v;
+    controller.setEnvironment(v === 'steady' ? { windMode: 'steady', windSpeedMps: 15, windAzimuthDeg: 270 } : { windMode: v });
+    windCycle.paint();
   });
   function applyQuality() {
     panes.slice(0, count).forEach((p, i) => {
@@ -778,9 +785,32 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
     panes.slice(0, count).forEach((p, i) => {
       const { ext, engines } = read(applyPane(p, shown));
       const data = [['Apogee', km(ext.apogeeM)], ['Perigee', ext.perigeeM < 0 ? 'Below ground' : km(ext.perigeeM)], ['Downrange', km(ext.downrangeM)], ['G-force', num(ext.accelG, 2, ' g')], ['Dynamic pressure', num(ext.dynamicPressurePa / 1000, 1, ' kPa')], ['TWR', num(ext.twrLive, 2, '')]];
+      const altM = Math.max(0, ext.baseAltitudeM ?? 0);
+      const windModel = shown.sim?.config?.wind ?? controller.sim.config?.wind;
+      const wScale = Number.isFinite(shown.sim?.config?.windScale)
+        ? shown.sim.config.windScale
+        : (Number.isFinite(controller.sim.config?.windScale) ? controller.sim.config.windScale : 1);
+      const rangeInfo = windForecastAt(windModel, altM, wScale);
+      const wVec = new Float64Array(3);
+      if (windModel) windAt(wVec, windModel, altM, shown.timeS);
+      const wEast = wVec[0] * wScale;
+      const wNorth = wVec[1] * wScale;
+      const wSpeed = Math.hypot(wEast, wNorth);
+      const wFromDeg = windBearingFromDeg(wEast, wNorth);
+      const showWind = p.data || rangeInfo.mode !== 'none';
+      const windPanel = showWind ? {
+        mode: rangeInfo.mode,
+        altitudeM: altM,
+        minSpeedMps: rangeInfo.minSpeedMps,
+        maxSpeedMps: rangeInfo.maxSpeedMps,
+        currentSpeedMps: wSpeed,
+        currentFromDeg: wFromDeg,
+        currentCompass: windCompassLabel(wFromDeg),
+      } : null;
       p.last = {
         heading: p.engine.getViewMode() === 'planet' ? null : p.engine.getCameraHeadingDeg?.() ?? null,
         t, flying, marks, phase, unit, target, targetLabel, replay: shown.replay, showEngines: p.eng, more: p.data ? data : [], engines,
+        wind: windPanel,
         frameTag: frame === 'earth' ? 'EF' : 'ECI', topInset: p.tools.offsetHeight, siteName: p.siteName,
         speed: (frame === 'earth' ? ext.speedRelativeMps : ext.speedInertialMps) ?? 0,
         altitude: ext.baseAltitudeM ?? 0, fuel: ext.tankFillFraction ?? 0, fuelKg: ext.propellantKg ?? 0,
@@ -808,6 +838,8 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
     units.paint();
     warp.paint();
     qualityCycle.paint();
+    windPreset = controller.sim.config.wind?.mode ?? 'none';
+    windCycle.paint();
     syncGuidanceUi();
     frameBtn.textContent = frame === 'earth' ? 'Earth FoR' : 'Inertial FoR';
   }

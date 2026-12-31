@@ -24,8 +24,8 @@
 //   sigmaFloor + sigmaFraction * |mean wind at z|. Shear layers: smoothstep steps in altitude
 //   with random centre, thickness and (east, north) jump. Time `t` is simulation time [s].
 
-import { WIND } from '../config/constants.js';
-import { DEG, REV } from '../config/units.js';
+import { DEFAULTS, WIND } from '../config/constants.js';
+import { DEG, RAD, REV } from '../config/units.js';
 import { createTable1D, interp1D, smoothstep } from '../math/interp.js';
 import * as mat3 from '../math/mat3.js';
 import { createPrng } from '../math/prng.js';
@@ -218,4 +218,67 @@ export function windEnuToEcef(out, enu, lat, lon) {
  */
 export function airVelocityEci(out, rEcef, windEcef, theta) {
   return ecefToEciVelocity(out, windEcef, rEcef, theta);
+}
+
+const FULL_TURN_DEG = DEFAULTS.angles.fullTurnDeg;
+const COMPASS_16 = Object.freeze([
+  'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
+  'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW',
+]);
+const COMPASS_STEP_DEG = FULL_TURN_DEG / COMPASS_16.length;
+
+/** Meteorological bearing the wind blows FROM [deg, 0..360) for horizontal [east, north]. */
+export function windBearingFromDeg(east, north) {
+  if (!(Math.hypot(east, north) > DEFAULTS.tolerance.absolute)) return 0;
+  return (((Math.atan2(-east, -north) * RAD) % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG;
+}
+
+/** 16-point compass abbreviation (e.g. 270 -> "W", 200 -> "SSW"). */
+export function windCompassLabel(deg) {
+  if (!Number.isFinite(deg)) return 'N';
+  const norm = ((deg % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG;
+  return COMPASS_16[Math.round(norm / COMPASS_STEP_DEG) % COMPASS_16.length];
+}
+
+/**
+ * Statistical altitude wind range at altitudeM [m] for the given wind model.
+ * Uses ONLY public profile & statistical parameters (never peeks at random seed/realization).
+ */
+export function windForecastAt(wind, altitudeM, windScale = 1) {
+  const scale = Number.isFinite(windScale) && windScale >= 0 ? windScale : 1;
+  const mode = wind?.mode ?? 'none';
+  if (mode === 'none') {
+    return { mode, altitudeM, meanSpeedMps: 0, meanFromDeg: 0, minSpeedMps: 0, maxSpeedMps: 0, sigmaMps: 0 };
+  }
+  if (mode === 'steady') {
+    const e = (wind.steadyEast ?? 0) * scale;
+    const n = (wind.steadyNorth ?? 0) * scale;
+    const spd = Math.hypot(e, n);
+    const fromDeg = windBearingFromDeg(e, n);
+    return { mode, altitudeM, meanSpeedMps: spd, meanFromDeg: fromDeg, minSpeedMps: spd, maxSpeedMps: spd, sigmaMps: 0 };
+  }
+  const east = interp1D(wind.profile.east, altitudeM);
+  const north = interp1D(wind.profile.north, altitudeM);
+  const mean = Math.hypot(east, north);
+  const fromDeg = windBearingFromDeg(east, north);
+  if (mode !== 'stochastic') {
+    const spd = mean * scale;
+    return { mode, altitudeM, meanSpeedMps: spd, meanFromDeg: fromDeg, minSpeedMps: spd, maxSpeedMps: spd, sigmaMps: 0 };
+  }
+  const g = wind.gusts ?? WIND.gust;
+  const gustSigma = (g.sigmaFloor ?? WIND.gust.sigmaFloor) + (g.sigmaFraction ?? WIND.gust.sigmaFraction) * mean;
+  const span = Math.max(1, WIND.shear.altitudeMax - WIND.shear.altitudeMin);
+  const frac = Math.min(1, Math.max(0, (altitudeM - WIND.shear.altitudeMin) / span));
+  const layers = wind.shear?.n ?? WIND.shear.layers;
+  const shearSigma = WIND.shear.sigma * Math.sqrt(layers * frac);
+  const sigma = Math.hypot(gustSigma, shearSigma);
+  return {
+    mode,
+    altitudeM,
+    meanSpeedMps: mean * scale,
+    meanFromDeg: fromDeg,
+    minSpeedMps: Math.max(0, (mean - 2 * sigma) * scale),
+    maxSpeedMps: (mean + 2 * sigma) * scale,
+    sigmaMps: sigma * scale,
+  };
 }
