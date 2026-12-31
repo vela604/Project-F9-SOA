@@ -14,7 +14,7 @@ const merlin = (record, { THREE, mat, addMesh: addMeshRaw }) => {
   g.name = 'model-thruster';
   const metal = (color, roughness = 0.38, metalness = 0.85) => mat({ color, roughness, metalness, side: THREE.DoubleSide });
   const steel = metal(0x9aa0a8), dark = metal(0x45474d, 0.5), copper = metal(0x9a6a4c, 0.42), black = metal(0x25262b, 0.62, 0.55);
-  const exitR = vac ? 1.65 : 0.46, throatR = 0.13, base = 0.14, nozzle = vac ? 2.75 : 1.55, throat = base + nozzle;
+  const exitR = vac ? 1.65 : 0.46, throatR = 0.13, base = 0.14, nozzle = vac ? 3.6 : 1.05, throat = base + nozzle;
   const radius = (s) => raoRadius(throatR, exitR, nozzle, s * nozzle, { exitDeg: vac ? 7 : 8 }); // s: 0 at throat, 1 at exit
   const lathe = (from, to, material, name) => {
     const pts = [];

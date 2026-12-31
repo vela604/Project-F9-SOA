@@ -494,8 +494,8 @@ export function createComponentStage({
     return pts;
   };
 
-  const addNozzleBell = (parent, x, yExit, z, exitRadius, length, outerMat, innerMat = null, name = 'engine-bell') => {
-    const pts = bellProfile(exitRadius, length);
+  const addNozzleBell = (parent, x, yExit, z, exitRadius, length, outerMat, innerMat = null, name = 'engine-bell', throatFactor = 0.34) => {
+    const pts = bellProfile(exitRadius, length, throatFactor);
     lathe(parent, pts, 24, outerMat, x, yExit, z, name);
     if (innerMat) {
       const inner = pts.map(([r, y]) => [Math.max(0.004, r * 0.94), y]);
@@ -586,7 +586,7 @@ export function createComponentStage({
       const length = 2.2;
       addNozzleBell(group, 0, 0.25, 0, exitR, length, mats.niobium, mats.inner, 'mvac-niobium-bell');
       for (const t of [0.18, 0.38, 0.6]) {
-        const r = exitR * (0.34 + 0.66 * Math.pow(1 - t, 0.62));
+        const r = raoRadius(exitR * 0.34, exitR, length, (1 - t) * length);
         cyl(group, r + 0.015, r + 0.015, 0.045, 32, mats.darkBell, 0, 0.25 + t * length, 0, 'mvac-stiffening-band');
       }
       cyl(group, 0.34, 0.44, 0.48, 20, mats.frame, 0, 0.25 + length + 0.24, 0, 'mvac-combustion-chamber');
@@ -1472,23 +1472,28 @@ export function createComponentStage({
       else exitD = 0.14;
     }
     const exitR = exitD / 2;
-    const length = Math.max(0.16, exitR * ENGINE_VISUAL_SPEC.nozzleLengthFactor);
-    const baseY = 0.28;
-    const rThroat = Math.max(0.012, exitR * 0.34);
+    const coldGas = kind !== 'rp1-lox' && kind !== 'ch4-lox';
+    const baseY = coldGas ? 0.14 : 0.28;
+    const throatFactor = kind === 'ch4-lox' ? (vacuumish ? 0.12 : 0.18) : kind === 'rp1-lox' ? (vacuumish ? 0.09 : 0.25) : 0.34;
+    const rThroat = Math.max(0.012, exitR * throatFactor);
+    const length = Math.max(0.16, (0.8 * (exitR - rThroat)) / Math.tan((15 * Math.PI) / 180));
     const mats = makeBellMaterials(kind);
     const chamberY = baseY + length;
-    const chamberR = Math.max(0.05, exitR * 0.44);
-    const chamberH = Math.max(0.14, length * 0.24);
+    // The powerhead is the same size on sea-level and vacuum variants; only the bell grows.
+    const headR = kind === 'rp1-lox' ? 0.46 : kind === 'ch4-lox' ? 0.65 : exitR;
+    const headLength = vacuumish ? headR * 2.3 : length;
+    const chamberR = Math.max(0.05, headR * 0.44);
+    const chamberH = Math.max(0.14, headLength * 0.24);
 
     // Display stand ring under the exit plane.
-    cyl(group, Math.max(0.35, exitR * 0.92), Math.max(0.42, exitR * 1.02), 0.1, 28, mat({ color: 0x3b4654, roughness: 0.46, metalness: 0.74 }), 0, 0.05, 0, 'thruster-display-stand');
+    cyl(group, Math.max(0.1, exitR * 0.92), Math.max(0.12, exitR * 1.02), 0.1, 28, mat({ color: 0x3b4654, roughness: 0.46, metalness: 0.74 }), 0, 0.05, 0, 'thruster-display-stand');
     cyl(group, exitR * 1.08, exitR * 1.08, 0.05, 28, mat({ color: 0x232b36, roughness: 0.5, metalness: 0.6 }), 0, 0.11, 0, 'thruster-stand-ring');
 
     // Rao-style parabolic nozzle bell (wide exit below, narrow throat above).
-    addNozzleBell(group, 0, baseY, 0, exitR, length, mats.outer, mats.inner, 'thruster-rao-bell');
+    addNozzleBell(group, 0, baseY, 0, exitR, length, mats.outer, mats.inner, 'thruster-rao-bell', throatFactor);
     // Regenerative cooling bands wrapped around the bell.
     for (const t of [0.14, 0.3, 0.46, 0.62, 0.76]) {
-      const rAt = rThroat + (exitR - rThroat) * Math.pow(1 - t, 0.62);
+      const rAt = raoRadius(rThroat, exitR, length, (1 - t) * length);
       const bandH = Math.max(0.018, length * 0.018);
       cyl(group, rAt + 0.008, rAt + 0.008, bandH, 32, mats.band, 0, baseY + t * length, 0, 'thruster-regen-band');
     }
@@ -1500,9 +1505,9 @@ export function createComponentStage({
     const gimbalY = chamberY + chamberH + chamberR * 0.95;
     cyl(group, chamberR * 1.5, chamberR * 1.5, Math.max(0.07, chamberH * 0.16), 20, mats.plumbing, 0, gimbalY, 0, 'thruster-gimbal-ring');
     // Turbopump / gas-generator silhouette + plumbing.
-    const pumpR = Math.max(0.06, exitR * 0.22);
+    const pumpR = Math.max(0.06, headR * 0.22);
     const pumpX = -(chamberR + pumpR * 1.15);
-    const pumpH = Math.max(0.18, length * 0.28);
+    const pumpH = Math.max(0.18, headLength * 0.28);
     const pumpY = chamberY + chamberH * 0.55;
     cyl(group, pumpR, pumpR * 1.08, pumpH, 16, mats.plumbing, pumpX, pumpY, 0, 'thruster-turbopump-housing');
     sph(group, pumpR * 1.12, mats.plumbing, pumpX, pumpY + pumpH * 0.5, 0, 'thruster-turbopump-cap');
@@ -1521,6 +1526,10 @@ export function createComponentStage({
         side * chamberR * 0.95, gimbalY - actLen, chamberR * 0.3,
         Math.max(0.018, chamberR * 0.13), mats.band, 'thruster-gimbal-actuator',
       );
+    }
+    // A cold-gas thruster has no turbopump, gas generator or pump plumbing.
+    if (coldGas) {
+      for (const part of [...group.children]) if (/pump|gas-generator|gg-duct|feed-duct/.test(part.name)) group.remove(part);
     }
     const totalH = gimbalY + chamberR;
     const view = {
