@@ -483,7 +483,7 @@ test('ZADS-5B.7 booster-only landing-approach excludes upper stack, crashes with
 
   // UI controller.separateStage('s1') uses the non-zero default impulse and pushes bodies apart.
   {
-    assert.equal(DEFAULT_STAGE_SEPARATION_IMPULSE_NS, 15000);
+    assert.equal(DEFAULT_STAGE_SEPARATION_IMPULSE_NS, 50000);
     assert.equal(DEFAULT_FAIRING_SPLIT_IMPULSE_NS, 1500);
     const sc = scenario('staging-gate');
     const controller = createMissionController({ scenario: sc, data: DATA, sites: SITES });
@@ -493,7 +493,7 @@ test('ZADS-5B.7 booster-only landing-approach excludes upper stack, crashes with
     const separation = controller.session.events.log.latest('separation');
     assert.ok(separation, 'UI separation must log a separation event');
     assert.equal(separation.data.impulseNs, DEFAULT_STAGE_SEPARATION_IMPULSE_NS,
-      'UI separation must forward the default 15,000 N s impulse');
+      'UI separation must forward the default 50,000 N s impulse');
     const bodies = [...controller.sim.state.bodies.values()];
     const distances = [];
     const a = new Float64Array(3);

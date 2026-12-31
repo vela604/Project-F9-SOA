@@ -835,7 +835,7 @@ export function createFlightSession(sim, options = {}) {
       const entry = gncRegistry.get(bodyId);
       if (entry.failed) continue;
       const imu = sim.lastImu?.get(bodyId);
-      if (imu) {
+      if (imu && imu.valid) {
         for (let i = 0; i < 3; i += 1) {
           entry.accDv[i] += imu.dvBody[i];
           entry.accDtheta[i] += imu.dthetaBody[i];
@@ -1316,6 +1316,9 @@ export function createFlightSession(sim, options = {}) {
     if (snap.recorder) recorder.importState(snap.recorder);
     if (snap.bus) bus.importState(snap.bus);
     if (isObject(snap.gnc)) {
+      for (const existingId of [...gncRegistry.keys()]) {
+        if (!Object.prototype.hasOwnProperty.call(snap.gnc, existingId)) gncRegistry.delete(existingId);
+      }
       for (const [targetId, gncSnap] of Object.entries(snap.gnc)) {
         if (!isObject(gncSnap)) continue;
         let entry = gncRegistry.get(targetId);

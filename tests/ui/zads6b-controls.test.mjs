@@ -270,7 +270,7 @@ test('ZADS-6B controls: simultaneous throttle + attitude, detent snap, pointerca
   sent.length = 0;
   controls.throttle.dispatch('pointerdown', { pointerId: 1, clientY: 0 });
   sent.length = 0;
-  controls.throttle.dispatch('pointermove', { pointerId: 1, clientY: 80 });
+  controls.throttle.dispatch('pointermove', { pointerId: 1, clientY: Math.round((1 - (minThrottle + 0.01)) * 200) });
   const throttleSends = sent.filter((cmd) => cmd.type === 'engine.throttle');
   assert.ok(throttleSends.length > 0, 'throttle drag sends engine.throttle');
   assert.ok(throttleSends.every((cmd) => Math.abs(cmd.throttle - minThrottle) < 1e-9), 'snapped to detent');

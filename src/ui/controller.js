@@ -741,6 +741,20 @@ export function createMissionController({
     lastRejectedAck = null;
     rejectedAckCount = 0;
     const restored = restoreSnapshot(session, snapshot, { sites: siteRegistry });
+    if (session.gncRegistry instanceof Map && session.gncRegistry.size > 0) {
+      guidanceEngaged = true;
+      const first = session.gncRegistry.values().next().value;
+      if (!guidanceMeta) {
+        guidanceMeta = {
+          id: typeof first?.instance?.id === 'string' ? first.instance.id : 'gnc',
+          periodTicks: first?.periodTicks ?? 1,
+          targetSiteId: first?.targetSiteId ?? null,
+        };
+      }
+    } else {
+      guidanceEngaged = false;
+      guidanceMeta = null;
+    }
     engine?.planetView?.clearTrails?.();
     syncRender();
     notify('quickload');

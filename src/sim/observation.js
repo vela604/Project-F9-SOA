@@ -12,6 +12,7 @@ import { earthRotationAngle, eciToEcef, eciToEcefVelocity, ecefToGeodetic, ecefT
 import { atmosphere, createAtmosphereState } from '../world/atmosphere-us76.js';
 import { airVelocityEci, windAt, windEnuToEcef } from '../world/wind.js';
 import { CONTACT_CHANNELS, createLandingTargetBuffer, createSupportQueryBuffer, getLandingTarget, querySupport } from '../world/surface-model.js';
+import { resolveEngine } from '../parts/engines.js';
 import { CONTACT_DEFAULTS, querySurface } from './contact.js';
 
 export const OBSERVATION_SCHEMA_VERSION = 1;
@@ -86,14 +87,23 @@ export function buildEffectorDescriptor(session, bodyId) {
           id: partId,
           partId,
           engineTypeId: typeof eng.id === 'string' ? eng.id : null,
-          stage: c.stage ?? part.capabilities?.stage ?? null,
+          stage: c.stage ?? c.part?.capabilities?.stage ?? null,
           position: Array.from(pose.position),
           matrix: Array.from(pose.matrix),
           gimbal: c.gimbal === true,
-          gimbalRateRadS: Number.isFinite(eng.gimbalRateRadS) ? eng.gimbalRateRadS : 0,
+          gimbalRateRadS: Number.isFinite(eng.gimbalMaxRateRadS) ? eng.gimbalMaxRateRadS : 0,
+          gimbalAccelRadS2: Number.isFinite(eng.gimbalMaxAccelRadS2) ? eng.gimbalMaxAccelRadS2 : 0,
           throttleMin: Number.isFinite(eng.throttleMin) ? eng.throttleMin : null,
           throttleMax: Number.isFinite(eng.throttleMax) ? eng.throttleMax : null,
+          throttleRateUpPerS: Number.isFinite(eng.throttleRateUpPerS) ? eng.throttleRateUpPerS : null,
+          throttleRateDownPerS: Number.isFinite(eng.throttleRateDownPerS) ? eng.throttleRateDownPerS : null,
           maxMassFlowKgS: Number.isFinite(eng.maxMassFlowKgS) ? eng.maxMassFlowKgS : null,
+          veVacMps: Number.isFinite(eng.veVacMps) ? eng.veVacMps : null,
+          exitAreaM2: Number.isFinite(eng.exitAreaM2) ? eng.exitAreaM2 : null,
+          thrustVacN: Number.isFinite(eng.veVacMps) && Number.isFinite(eng.maxMassFlowKgS) ? eng.veVacMps * eng.maxMassFlowKgS : null,
+          startupS: Number.isFinite(eng.startupS) ? eng.startupS : null,
+          shutdownS: Number.isFinite(eng.shutdownS) ? eng.shutdownS : null,
+          maxIgnitions: Number.isFinite(eng.ignitionLimit) ? eng.ignitionLimit : null,
           gimbalMaxAngleRad: Number.isFinite(eng.gimbalMaxAngleRad) ? eng.gimbalMaxAngleRad : 0,
           failed: c.failed === true,
         });
@@ -173,12 +183,24 @@ export function buildEffectorDescriptor(session, bodyId) {
     if (layout) {
       const prop = typeof ctrl.rcsPropellant === 'function' ? ctrl.rcsPropellant() : null;
       const stationZ = typeof ctrl.rcsStationZ === 'function' ? ctrl.rcsStationZ() : 0;
+      const overrides = typeof ctrl.rcsOverrides === 'function' ? (ctrl.rcsOverrides() ?? {}) : {};
       const thrusters = Array.isArray(layout.thrusters)
-        ? layout.thrusters.map((t) => ({
-          id: t.id,
-          position: [t.position.y, t.position.z, t.position.x + stationZ],
-          direction: [t.direction.y, t.direction.z, t.direction.x],
-        }))
+        ? layout.thrusters.map((t) => {
+          let resolved = null;
+          try { resolved = resolveEngine(t.engineId, { overrides }); } catch { resolved = null; }
+          const veVacMps = Number.isFinite(resolved?.veVacMps) ? resolved.veVacMps : null;
+          const maxMassFlowKgS = Number.isFinite(resolved?.maxMassFlowKgS) ? resolved.maxMassFlowKgS : null;
+          const exitAreaM2 = Number.isFinite(resolved?.exitAreaM2) ? resolved.exitAreaM2 : null;
+          return {
+            id: t.id,
+            position: [t.position.y, t.position.z, t.position.x + stationZ],
+            direction: [t.direction.y, t.direction.z, t.direction.x],
+            veVacMps,
+            maxMassFlowKgS,
+            exitAreaM2,
+            thrustVacN: veVacMps !== null && maxMassFlowKgS !== null ? veVacMps * maxMassFlowKgS : null,
+          };
+        })
         : [];
       rcs = {
         layoutId: layout.id ?? null,
@@ -264,25 +286,33 @@ export function buildObservation(session, bodyId, options = {}) {
   }
 
   // ---- Navigation
+  const llaCom = ecefToGeodetic(new Float64Array(3), rEcef);
   const nav = {
     source: 'ideal',
     positionEci: Array.from(body.r),
     velocityEci: Array.from(body.v),
     positionEcef: Array.from(rEcef),
     velocityEcef: Array.from(vEcef),
+    earthRotationRad: theta,
+    latRad: llaCom[0],
+    lonRad: llaCom[1],
+    altM: llaCom[2],
     attitude: Array.from(body.q),
     ratesBody: Array.from(body.w),
     massKg: body.mass,
   };
 
   // ---- Atmosphere / air data
-  const llaCom = ecefToGeodetic(new Float64Array(3), rEcef);
   const atm = createAtmosphereState();
   atmosphere(atm, llaCom[2], sim.config?.deltaT ?? 0);
   const windEnu = new Float64Array(3);
   const windEcef = new Float64Array(3);
   const vAirEci = new Float64Array(3);
   windAt(windEnu, sim.config?.wind, llaCom[2], timeS);
+  const windScale = Number.isFinite(sim.config?.windScale) ? sim.config.windScale : 1;
+  if (windScale !== 1) {
+    for (let i = 0; i < 3; i += 1) windEnu[i] *= windScale;
+  }
   windEnuToEcef(windEcef, windEnu, llaCom[0], llaCom[1]);
   airVelocityEci(vAirEci, rEcef, windEcef, theta);
   const vRelEci = new Float64Array(3);
@@ -394,6 +424,9 @@ export function buildObservation(session, bodyId, options = {}) {
         velocityEnu: [targetVelEnu[0] - vEnu[0], targetVelEnu[1] - vEnu[1], targetVelEnu[2] - vEnu[2]],
         distanceM: Math.hypot(targetEnu[0] - bodyEnu[0], targetEnu[1] - bodyEnu[1], targetEnu[2] - bodyEnu[2]),
         halfExtents: Array.from(buf.halfExtents),
+        targetEcef: Array.from(buf.targetEcef),
+        targetVelEcef: Array.from(buf.targetVelEcef),
+        enuFromEcef: Array.from(site.frame.enuFromEcef),
       };
     } else {
       target = { valid: false, siteId: options.targetSiteId };
@@ -406,6 +439,7 @@ export function buildObservation(session, bodyId, options = {}) {
     role,
     massKg: body.mass,
     comRoot: Array.from(body.comRoot),
+    inertia: Array.from(body.inertia),
     bodyCount: sim.state.bodies.size,
     partCount: body.assembly ? body.assembly.size : 0,
     hasConstraint: body.constraint !== null,
@@ -463,7 +497,7 @@ export function buildObservation(session, bodyId, options = {}) {
       if (!body.assembly.nodes.has(partId)) continue;
       const part = body.assembly.nodes.get(partId);
       const ignitionsUsed = Number.isFinite(c.state?.ignitionsUsed) ? c.state.ignitionsUsed : 0;
-      const maxIgnitions = Number.isFinite(c.engine?.maxIgnitions) ? c.engine.maxIgnitions : null;
+      const maxIgnitions = Number.isFinite(c.engine?.ignitionLimit) ? c.engine.ignitionLimit : null;
       engines.push({
         id: partId,
         stage: c.stage ?? part?.capabilities?.stage ?? null,

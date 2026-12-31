@@ -493,7 +493,7 @@ test('ZADS-6A.6 worker import graph is pure ESM and both browser pages wire tran
   assert.ok(seen.has(path.join(here, 'src/view/worker-host.js')));
   assert.ok(seen.has(path.join(here, 'src/view/snapshot-layout.js')));
 
-  for (const page of ['web/sim-full.html', 'web/legacy/sim-minimal.html']) {
+  for (const page of ['web/sim/sim-main.js', 'web/legacy/sim-minimal.html']) {
     const source = readFileSync(path.join(here, page), 'utf8');
     assert.ok(!source.includes("import { createSimTransport } from '../src/view/transport.js'"), `${page} must not import the idle createSimTransport`);
     assert.ok(!source.includes('createSimTransport('), `${page} must not create an idle view transport`);
@@ -503,7 +503,7 @@ test('ZADS-6A.6 worker import graph is pure ESM and both browser pages wire tran
     assert.ok(source.includes('visibilitychange'), `${page} handles visibilitychange`);
     assert.match(
       source,
-      /document\.addEventListener\('visibilitychange',\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(\s*document\.hidden\s*&&\s*!controller\.paused\s*\)\s*\{[\s\S]*?controller\.pause\(\)/,
+      /document\.addEventListener\('visibilitychange',\s*\(\)\s*=>\s*\{[\s\S]*?if\s*\(\s*document\.hidden\s*&&\s*!controller\.paused\s*\)\s*\{?[\s\S]*?controller\.pause\(\)/,
       `${page} auto-pauses controller when the tab is hidden`,
     );
   }

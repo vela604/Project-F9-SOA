@@ -143,6 +143,7 @@ export function createSloshModel() {
       // r x F for the reaction at height zArm, plus offset (x, y) x (0, 0, -m_s a_z).
       torqueBody[0] += -zArm * fy - y * weight;
       torqueBody[1] += zArm * fx + x * weight;
+      torqueBody[2] += r[0] * fy - r[1] * fx;
       tanks.push({
         partId: part.id,
         frequencyHz: mode.omega / (2 * Math.PI),
