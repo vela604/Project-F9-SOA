@@ -61,6 +61,8 @@ export function createPrng(seed = 0) {
     next,
     normal,
     split,
+    getState: () => [state, spare, spareCount],
+    setState: (saved) => { [state, spare, spareCount] = saved; },
   };
 }
 
@@ -140,5 +142,19 @@ export function createSensorModel({
   model.mode = mode;
   model.seed = seed;
   model.reset = () => streams.clear();
+  /** Noise stream positions, so a restored snapshot replays identical noise. */
+  model.exportState = () => Object.fromEntries([...streams].map(([id, s]) => [
+    id, { imu: s.imu.getState(), navPos: s.navPos.getState(), navVel: s.navVel.getState() },
+  ]));
+  model.importState = (saved) => {
+    if (!saved) return;
+    streams.clear();
+    for (const [id, snap] of Object.entries(saved)) {
+      const s = streamFor(id);
+      s.imu.setState(snap.imu);
+      s.navPos.setState(snap.navPos);
+      s.navVel.setState(snap.navVel);
+    }
+  };
   return model;
 }

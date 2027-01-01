@@ -8,7 +8,7 @@ import { createEphemeris, julianDate } from '../../src/world/ephemeris.js';
 import { windAt, windBearingFromDeg, windCompassLabel, windForecastAt } from '../../src/world/wind.js';
 import { createRenderEngine } from '../../src/render/scene.js';
 import { createMissionController } from '../../src/ui/controller.js';
-import { createNoopGnc } from '../../src/gnc/noop.js';
+import { createGncFactory } from '../../src/gnc/missions/registry.js';
 import { loadLaunchHandoff, createControllerFromHandoff, orbitApsides, describeTargetOrbit } from '../../src/ui/fleet/mission-store.js';
 import { loadZadsFont } from '../../src/ui/zads-font.js';
 import { loadHardwareOverrides } from '../../src/config/hardware-specs.js';
@@ -149,7 +149,11 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
   const flight = group('flight', 'Flight controls');
   const mainBtn = button(flight, '', () => {
     if (replay) togglePlay();
-    else if (controller.getUiState().clampsEngaged) { controller.ignite({ throttle: 1 }); controller.releaseClamps(); controller.play(); } else controller.togglePause();
+    else if (controller.getUiState().clampsEngaged) {
+      // Guidance owns ignition and clamp release when engaged; Launch then only runs or pauses time.
+      if (controller.getGuidanceState?.().engaged) controller.togglePause();
+      else { controller.ignite({ throttle: 1 }); controller.releaseClamps(); controller.play(); }
+    } else controller.togglePause();
   }, 'Launch / pause (Space)');
   mainBtn.classList.add('pp-primary');
   const resetBtn = button(flight, '', () => load(), 'Restart the mission (R)');
@@ -159,14 +163,14 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
   decorate(guideBtn, 'caret', 'Guidance');
   flight.prepend(guideBtn);
   const guidePanel = popovers.attach(guideBtn, 'Guidance');
-  const READY = 'Guidance interface wired (noop stub active until GNC modules are added).';
+  const READY = 'F9B5 Ascent Test #1: open-loop pitch kick, then zero-AoA hold to MECO.';
   const syncGuidanceUi = () => {
     const g = controller.getGuidanceState?.() ?? { engaged: false, id: null, phase: null };
     engageBtn.textContent = g.engaged ? 'Disengage' : 'Engage';
     engageBtn.setAttribute('aria-pressed', String(g.engaged));
     guideBtn.classList.toggle('pp-on', g.engaged);
     guideNote.textContent = g.engaged
-      ? (g.phase ? 'Engaged: ' + g.phase : 'Engaged (' + (g.id ?? 'noop') + '). Auto-flight steering coming next.')
+      ? (g.failedBodies?.length ? 'Guidance failed; see flight report.' : 'Engaged: ' + (g.phase ?? g.id))
       : READY;
   };
   const engageBtn = button(guidePanel, 'Engage', () => {
@@ -175,9 +179,10 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
       controller.disengageGuidance?.();
     } else {
       controller.engageGuidance?.({
-        factory: () => createNoopGnc(),
+        factory: createGncFactory('f9b5-ascent-test1'),
         config: { targetOrbit: flights.current.targetOrbit },
       });
+      if (controller.getUiState().clampsEngaged) controller.play();
     }
     syncGuidanceUi();
   });

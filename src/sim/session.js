@@ -1222,6 +1222,7 @@ export function createFlightSession(sim, options = {}) {
         accTicks: entry.accTicks,
         ackBuffer: entry.ackBuffer.map((ack) => ({ ...ack })),
       };
+      if (entry.sensorModel?.exportState) out[bodyId].sensor = entry.sensorModel.exportState();
     }
     return out;
   }
@@ -1344,6 +1345,7 @@ export function createFlightSession(sim, options = {}) {
         entry.ackBuffer = Array.isArray(gncSnap.ackBuffer)
           ? gncSnap.ackBuffer.filter(isObject).map((ack) => Object.freeze({ ...ack }))
           : [];
+        entry.sensorModel?.importState?.(gncSnap.sensor);
         if (gncSnap.state !== null && gncSnap.state !== undefined) {
           try { entry.instance.importState?.(gncSnap.state); } catch {
             // A GNC instance that cannot accept the saved state remains isolated.
