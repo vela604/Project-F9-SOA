@@ -1265,8 +1265,17 @@ export function createFlightSession(sim, options = {}) {
       recorder: recorder.exportState(),
       bus: bus.exportState(),
       lastCommandAcks: lastCommandAcks.map((ack) => ({ ...ack })),
-    };
-  }
+      lastImu: sim.lastImu instanceof Map
+        ? Object.fromEntries([...sim.lastImu.entries()].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([id, imu]) => [id, {
+          dvBody: Array.from(imu.dvBody),
+          dthetaBody: Array.from(imu.dthetaBody),
+          specificForceBody: Array.from(imu.specificForceBody),
+          gyroBody: Array.from(imu.gyroBody),
+          valid: imu.valid === true,
+        }]))
+        : null,
+      };
+      }
 
   /** S15: restore a payload produced by exportSessionState(). */
   function importSessionState(snap) {
@@ -1356,6 +1365,30 @@ export function createFlightSession(sim, options = {}) {
     lastCommandAcks = Array.isArray(snap.lastCommandAcks)
       ? Object.freeze(snap.lastCommandAcks.map((ack) => Object.freeze({ ...ack })))
       : Object.freeze([]);
+    if (isObject(snap.lastImu) && sim.lastImu instanceof Map) {
+      for (const existingId of [...sim.lastImu.keys()]) {
+        if (!Object.prototype.hasOwnProperty.call(snap.lastImu, existingId)) sim.lastImu.delete(existingId);
+      }
+      for (const [id, saved] of Object.entries(snap.lastImu)) {
+        if (!isObject(saved)) continue;
+        let imu = sim.lastImu.get(id);
+        if (!imu) {
+          imu = {
+            dvBody: new Float64Array(3),
+            dthetaBody: new Float64Array(3),
+            specificForceBody: new Float64Array(3),
+            gyroBody: new Float64Array(3),
+            valid: false,
+          };
+          sim.lastImu.set(id, imu);
+        }
+        if (Array.isArray(saved.dvBody) && saved.dvBody.length === 3) imu.dvBody.set(saved.dvBody);
+        if (Array.isArray(saved.dthetaBody) && saved.dthetaBody.length === 3) imu.dthetaBody.set(saved.dthetaBody);
+        if (Array.isArray(saved.specificForceBody) && saved.specificForceBody.length === 3) imu.specificForceBody.set(saved.specificForceBody);
+        if (Array.isArray(saved.gyroBody) && saved.gyroBody.length === 3) imu.gyroBody.set(saved.gyroBody);
+        imu.valid = saved.valid === true;
+      }
+    }
     lastContact.clear();
     return session;
   }

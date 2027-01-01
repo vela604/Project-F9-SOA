@@ -9,6 +9,8 @@ import { windAt, windBearingFromDeg, windCompassLabel, windForecastAt } from '..
 import { createRenderEngine } from '../../src/render/scene.js';
 import { createMissionController } from '../../src/ui/controller.js';
 import { createGncFactory } from '../../src/gnc/missions/registry.js';
+import { createSensorModel } from '../../src/sensors/models.js';
+import { createGuidancePanel, FULL_DIFFICULTY_NOISE } from './sim-pro-guidance.js';
 import { loadLaunchHandoff, createControllerFromHandoff, orbitApsides, describeTargetOrbit } from '../../src/ui/fleet/mission-store.js';
 import { loadZadsFont } from '../../src/ui/zads-font.js';
 import { loadHardwareOverrides } from '../../src/config/hardware-specs.js';
@@ -162,31 +164,42 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
   const guideBtn = add(flight, 'button', { class: 'pp-btn pp-guide', type: 'button', title: 'Guidance' });
   decorate(guideBtn, 'caret', 'Guidance');
   flight.prepend(guideBtn);
-  const guidePanel = popovers.attach(guideBtn, 'Guidance');
-  const READY = 'F9B5 Ascent Test #1: open-loop pitch kick, then zero-AoA hold to MECO.';
-  const syncGuidanceUi = () => {
-    const g = controller.getGuidanceState?.() ?? { engaged: false, id: null, phase: null };
-    engageBtn.textContent = g.engaged ? 'Disengage' : 'Engage';
-    engageBtn.setAttribute('aria-pressed', String(g.engaged));
-    guideBtn.classList.toggle('pp-on', g.engaged);
-    guideNote.textContent = g.engaged
-      ? (g.failedBodies?.length ? 'Guidance failed; see flight report.' : 'Engaged: ' + (g.phase ?? g.id))
-      : READY;
-  };
-  const engageBtn = button(guidePanel, 'Engage', () => {
-    const g = controller.getGuidanceState?.() ?? { engaged: false };
-    if (g.engaged) {
-      controller.disengageGuidance?.();
-    } else {
+  const guidePanel = popovers.attach(guideBtn, 'Guidance', () => guidanceUi.sync());
+  const guidanceUi = createGuidancePanel({
+    panel: guidePanel,
+    anchorBtn: guideBtn,
+    storage: safeStorage,
+    notify: (msg) => status(msg),
+    getContext: () => {
+      const bodyId = controller.session?.activeBodyId ?? null;
+      let descriptor = null;
+      if (bodyId && typeof controller.session?.effectorDescriptor === 'function') {
+        try { descriptor = controller.session.effectorDescriptor(bodyId); } catch { descriptor = null; }
+      }
+      return {
+        vehicleId: flights.current.vehicleId,
+        vehicleName: flights.current.vehicleName,
+        descriptor,
+        guidanceState: controller.getGuidanceState?.() ?? { engaged: false, id: null, phase: null },
+        clampsEngaged: Boolean(controller.getUiState?.().clampsEngaged),
+        targetOrbit: flights.current.targetOrbit,
+      };
+    },
+    onEngage: ({ missionId, params: gncParams, noisySensors }) => {
       controller.engageGuidance?.({
-        factory: createGncFactory('f9b5-ascent-test1'),
+        factory: createGncFactory(missionId, { params: gncParams }),
         config: { targetOrbit: flights.current.targetOrbit },
+        ...(noisySensors ? { sensorModel: createSensorModel(FULL_DIFFICULTY_NOISE) } : {}),
       });
       if (controller.getUiState().clampsEngaged) controller.play();
-    }
-    syncGuidanceUi();
+      refresh();
+    },
+    onDisengage: () => {
+      controller.disengageGuidance?.();
+      refresh();
+    },
   });
-  const guideNote = add(guidePanel, 'p', { class: 'soft', text: READY });
+  const syncGuidanceUi = () => guidanceUi.sync();
   const time = group('time', 'Time', footBar);
   const warp = cycle(time, 'Time warp', [[1, '1×'], [2, '2×'], [5, '5×'], [10, '10×']],
     () => controller.timeScale, (v) => controller.setTimeScale(v));
@@ -690,7 +703,8 @@ function mountShell({ root, controller, engine, flights, audio = null, audioStat
     }
     missionSel.value = flights.selected();
     stats = freshStats();
-  }
+    guidanceUi.onVehicleChange();
+    }
   function refreshMissions() {
     missionSel.setOptions(flights.options());
     missionSel.value = flights.selected();

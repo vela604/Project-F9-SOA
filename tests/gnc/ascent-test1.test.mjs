@@ -1,16 +1,16 @@
 // F9B5 Ascent Test #1: schema/registry, bit-identical rewind, Pad-to-MECO flights.
 import { test, assert } from '../harness.mjs';
 import { G0, SIM_HZ } from '../../src/config/constants.js';
-import { RAD } from '../../src/config/units.js';
+import { DEG } from '../../src/config/units.js';
 import * as vec3 from '../../src/math/vec3.js';
 import { createScenario } from '../../src/sim/scenarios.js';
 import { stepSimulation } from '../../src/sim/core.js';
 import { createSnapshot, restoreSnapshot, serializeSnapshot, deserializeSnapshot } from '../../src/sim/snapshot.js';
 import { createSensorModel } from '../../src/sensors/models.js';
 import { localEnuBasisEci, orbitalElementsEci } from '../../src/gnc/helpers.js';
-import { resolveParams } from '../../src/gnc/params/schema.js';
+import { resolveParams, validateParams, diffParams } from '../../src/gnc/params/schema.js';
 import { F9B5_ASCENT_SCHEMA } from '../../src/gnc/params/f9b5-ascent.js';
-import { createGncFactory } from '../../src/gnc/missions/registry.js';
+import { createGncFactory, listMissionsForVehicle, validateMissionParams, getMissionDefaults } from '../../src/gnc/missions/registry.js';
 import { loadVehicleData } from '../vehicle/vehicle-data.mjs';
 import { loadSitesFile } from '../../src/sim/runner-node.js';
 
@@ -50,7 +50,7 @@ function fly(opts) {
       // Target plane: pad position and the un-offset inclination heading.
       const obs = session.observe(body.id);
       const { east, north } = localEnuBasisEci(obs);
-      const az = Math.asin(Math.min(1, Math.cos(INCLINATION_DEG / RAD) / Math.cos(obs.nav.latRad)));
+      const az = Math.asin(Math.max(-1, Math.min(1, Math.cos(INCLINATION_DEG * DEG) / Math.cos(obs.nav.latRad))));
       const dir = [0, 1, 2].map((i) => east[i] * Math.sin(az) + north[i] * Math.cos(az));
       targetNormal = vec3.normalize(new Float64Array(3), vec3.cross(new Float64Array(3), body.r, dir));
     }
@@ -59,7 +59,7 @@ function fly(opts) {
     if (liftoff && ticks % 8 === 0) {
       const air = session.observe(body.id).airData;
       peak.qPa = Math.max(peak.qPa, air.dynamicPressurePa);
-      if (air.airspeedMps > 40) peak.qAlphaPaDeg = Math.max(peak.qAlphaPaDeg, air.dynamicPressurePa * air.alphaRad * RAD);
+      if (air.airspeedMps > 40) peak.qAlphaPaDeg = Math.max(peak.qAlphaPaDeg, air.dynamicPressurePa * (air.alphaRad / DEG));
     }
   }
   assert.ok(gnc.status().done, `no MECO after ${ticks} ticks, phase ${gnc.getPhase()}`);
@@ -73,11 +73,11 @@ function fly(opts) {
     altKm: +(obs.nav.altM / 1000).toFixed(2),
     airspeedMps: +obs.airData.airspeedMps.toFixed(1),
     inertialSpeedMps: +vec3.length(body.v).toFixed(1),
-    flightPathDeg: +(Math.atan2(orbit.radialSpeedMps, orbit.horizontalSpeedMps) * RAD).toFixed(2),
+    flightPathDeg: +(Math.atan2(orbit.radialSpeedMps, orbit.horizontalSpeedMps) / DEG).toFixed(2),
     apogeeKm: +(orbit.apogeeM / 1000).toFixed(2),
     perigeeKm: +(orbit.perigeeM / 1000).toFixed(1),
     inclinationDeg: +orbit.inclinationDeg.toFixed(3),
-    planeOffsetDeg: +(Math.acos(Math.min(1, vec3.dot(orbit.orbitalPlaneNormalEci, targetNormal))) * RAD).toFixed(3),
+    planeOffsetDeg: +(Math.acos(Math.max(-1, Math.min(1, vec3.dot(orbit.orbitalPlaneNormalEci, targetNormal)))) / DEG).toFixed(3),
     peakQkPa: +(peak.qPa / 1000).toFixed(2),
     peakQAlphaKPaDeg: +(peak.qAlphaPaDeg / 1000).toFixed(1),
     peakG: +peak.g.toFixed(2),
@@ -119,3 +119,32 @@ for (const full of [false, true]) {
     assert.ok(m.mecoS > 60 && m.altKm > 10);
   });
 }
+
+test('gnc/registry vehicle-scoped discovery and non-throwing parameter validation', () => {
+  const f9List = listMissionsForVehicle('f9b5', { stages: ['s1', 's2'] });
+  assert.equal(f9List.length, 1, 'f9b5 lists its registered main guidance system');
+  assert.equal(f9List[0].id, 'f9b5-ascent-test1');
+  assert.ok(f9List[0].importantFields.includes('kickAmplitudeDeg'));
+  assert.equal(f9List[0].stackReady, true);
+
+  const fhList = listMissionsForVehicle('fh', { stages: ['core', 'sl-b', 'sr-b', 's2'] });
+  assert.equal(fhList.length, 0, 'Falcon Heavy must not receive F9B5-only guidance');
+  assert.equal(createGncFactory('f9b5-ascent-test1')('x', 'stack', { stages: ['core', 's1', 's2'] }).getPhase(), 'idle');
+
+  const customF9 = listMissionsForVehicle('my-custom-f9', { stages: ['s1', 's2'] });
+  assert.equal(customF9.length, 1, 'custom single-core F9 stack inherits compatible F9B5 guidance');
+  const customFh = listMissionsForVehicle('my-custom-fh', { stages: ['core', 'sl-b', 'sr-b', 's2'] });
+  assert.equal(customFh.length, 0, 'custom heavy stack does not inherit F9B5 guidance');
+
+  const valid = validateMissionParams('f9b5-ascent-test1', { kickAmplitudeDeg: 1.25, kickPeriodS: 4 });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.values.kickAmplitudeDeg, 1.25);
+  const diff = diffParams(F9B5_ASCENT_SCHEMA, valid.values);
+  assert.deepEqual(Object.keys(diff).sort(), ['kickAmplitudeDeg', 'kickPeriodS']);
+
+  const bad = validateMissionParams('f9b5-ascent-test1', { kickPeriodS: 0, kickAmplitudeDeg: 99 });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.errors.length, 2);
+  assert.equal(getMissionDefaults('f9b5-ascent-test1').kickPeriodS, 3);
+  assert.equal(validateParams(F9B5_ASCENT_SCHEMA, { southbound: true }).values.southbound, true);
+});

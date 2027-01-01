@@ -3,7 +3,7 @@
 // 1-tick prediction, online CoP estimation, torque-to-gimbal allocation, or frame math.
 
 import { DEFAULTS, DT, EARTH, WIND } from '../config/constants.js';
-import { DEG, RAD } from '../config/units.js';
+import { DEG } from '../config/units.js';
 import * as vec3 from '../math/vec3.js';
 import * as mat3 from '../math/mat3.js';
 import * as quat from '../math/quat.js';
@@ -413,7 +413,7 @@ export function estimateWindEnu(obs) {
   const n = vec3.dot(windEci, north);
   const u = vec3.dot(windEci, up);
   const speedMps = Math.hypot(e, n);
-  const fromDeg = speedMps > EPS ? (((Math.atan2(-e, -n) * RAD) % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG : 0;
+  const fromDeg = speedMps > EPS ? (((Math.atan2(-e, -n) / DEG) % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG : 0;
   return { east: e, north: n, up: u, speedMps, fromDeg };
 }
 
@@ -440,7 +440,7 @@ export function forecastWindRangeAt(altitudeM, windScale = 1) {
         const e = e0 + t * (e1 - e0);
         const n = n0 + t * (n1 - n0);
         meanSpeed = Math.hypot(e, n);
-        fromDeg = meanSpeed > EPS ? (((Math.atan2(-e, -n) * RAD) % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG : p.fromDeg[i];
+        fromDeg = meanSpeed > EPS ? (((Math.atan2(-e, -n) / DEG) % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG : p.fromDeg[i];
         break;
       }
     }
@@ -578,7 +578,7 @@ export function orbitalElementsEci(rEci, vEci) {
     semiMajorAxisM,
     eccentricity,
     inclinationRad,
-    inclinationDeg: inclinationRad * RAD,
+    inclinationDeg: inclinationRad / DEG,
     radialSpeedMps,
     horizontalSpeedMps,
     orbitalPlaneNormalEci: planeNormalEci,

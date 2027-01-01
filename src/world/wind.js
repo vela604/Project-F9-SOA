@@ -25,7 +25,7 @@
 //   with random centre, thickness and (east, north) jump. Time `t` is simulation time [s].
 
 import { DEFAULTS, WIND } from '../config/constants.js';
-import { DEG, RAD, REV } from '../config/units.js';
+import { DEG, REV } from '../config/units.js';
 import { createTable1D, interp1D, smoothstep } from '../math/interp.js';
 import * as mat3 from '../math/mat3.js';
 import { createPrng } from '../math/prng.js';
@@ -230,7 +230,7 @@ const COMPASS_STEP_DEG = FULL_TURN_DEG / COMPASS_16.length;
 /** Meteorological bearing the wind blows FROM [deg, 0..360) for horizontal [east, north]. */
 export function windBearingFromDeg(east, north) {
   if (!(Math.hypot(east, north) > DEFAULTS.tolerance.absolute)) return 0;
-  return (((Math.atan2(-east, -north) * RAD) % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG;
+  return (((Math.atan2(-east, -north) / DEG) % FULL_TURN_DEG) + FULL_TURN_DEG) % FULL_TURN_DEG;
 }
 
 /** 16-point compass abbreviation (e.g. 270 -> "W", 200 -> "SSW"). */

@@ -113,6 +113,7 @@ test('gnc/helpers estimateWindEnu and windForecastAt track stochastic wind witho
   const errN = Math.abs(estWind.north - trueEnu[1]);
   assert.ok(errE < 0.05 && errN < 0.05, 'estimated ENU wind must match true wind: err=(' + errE + ', ' + errN + ')');
 
+  assert.ok(estWind.fromDeg >= 0 && estWind.fromDeg < 360, 'wind fromDeg must be in degrees');
   const orb = orbitalElementsEci(obs.nav.positionEci, obs.nav.velocityEci);
-  assert.ok(Number.isFinite(orb.apogeeM) && Number.isFinite(orb.inclinationDeg), 'orbitalElementsEci returns finite elements');
+  assert.ok(Number.isFinite(orb.apogeeM) && orb.inclinationDeg > 20 && orb.inclinationDeg < 45, 'orbitalElementsEci returns degrees, got ' + orb.inclinationDeg);
 });

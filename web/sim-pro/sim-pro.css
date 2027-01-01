@@ -209,3 +209,28 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--mist);
 .pp-keys kbd { min-width: 24px; padding: 2px 7px; border: 1px solid var(--edge); border-bottom-width: 2px; border-radius: 6px; background: var(--surface); font: 500 11.5px var(--f-num); text-align: center; }
 .pp-cues dt { font-weight: 600; }
 @media (max-width: 560px) { .pp-keys { grid-template-columns: max-content minmax(0, 1fr); } }
+
+/* Vehicle-scoped Guidance picker & live parameter editor */
+.pp-guide-panel { width: min(360px, calc(100vw - 16px)); max-width: min(360px, calc(100vw - 16px)); gap: 8px; padding: 10px; }
+.pp-gnc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pp-gnc-head b { font-size: 13px; }
+.pp-gnc-list { display: flex; flex-direction: column; gap: 4px; max-height: 112px; overflow: auto; }
+.sp-root .pp-btn.pp-gnc-item { justify-content: flex-start; width: 100%; height: 30px; padding: 0 10px; font-size: 12px; }
+.sp-root .pp-btn.pp-gnc-item[aria-selected="true"] { border-color: var(--accent); background: var(--wash); color: var(--accent); font-weight: 600; }
+.pp-gnc-desc, .pp-gnc-empty, .pp-gnc-msg { margin: 0; font-size: 11.5px; line-height: 1.35; }
+.pp-gnc-msg.pp-gnc-err { color: var(--warn); font-weight: 500; }
+.pp-gnc-params { display: flex; flex-direction: column; gap: 5px; max-height: 36vh; overflow: auto; padding-right: 2px; }
+.pp-gnc-sec { margin-top: 4px; color: var(--soft); font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.pp-gnc-field { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 4px; border-radius: 7px; }
+.pp-gnc-field.pp-gnc-mod { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.pp-gnc-label { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+.pp-gnc-label span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-gnc-label small { color: var(--soft); font-size: 10px; font-family: var(--f-num); }
+.sp-root input.pp-gnc-num { width: 88px; height: 28px; margin: 0; padding: 0 7px; border: 1px solid var(--line); border-radius: 7px; background: var(--raise); color: var(--ink); font: 500 12px var(--f-num); text-align: right; }
+.sp-root input.pp-gnc-num.pp-gnc-bad { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
+.sp-root input.pp-gnc-check { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.pp-gnc-more { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 5px; }
+.pp-gnc-more summary { cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--soft); user-select: none; }
+.pp-gnc-toggle { display: flex; align-items: center; gap: 7px; padding-top: 4px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--soft); cursor: pointer; }
+.pp-gnc-toggle input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.pp-gnc-actions { padding-top: 4px; border-top: 1px solid var(--line); }
